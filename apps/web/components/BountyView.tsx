@@ -47,10 +47,10 @@ export function BountyView({ b }: { b: PublicBounty }) {
           )}
         </p>
 
-        <p className="lede bounty-brief">{b.brief}</p>
+        <p className="lede bounty-brief bounty-text">{b.brief}</p>
         <dl className="bounty-facts">
           <dt>Hand in</dt>
-          <dd>{b.result}</dd>
+          <dd className="bounty-text">{b.result}</dd>
           {b.handIn && (b.handIn.repo || b.handIn.payment || b.handIn.result) ? (
             <>
               <dt>Nomad checks</dt>

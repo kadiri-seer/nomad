@@ -2378,3 +2378,6 @@ html[data-theme="dark"] .acct-balance { background: #2a2925; color: #f3f2ee; }
 .bounty-how .bounty-steps {
   line-height: 1.55;
 }
+.bounty-text {
+  white-space: pre-line;
+}
