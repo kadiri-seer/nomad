@@ -5,7 +5,10 @@ import { encodeDeferredActionWithSignature, PermissionBuilder, PermissionType, t
 import { robinhood } from "../../apps/web/lib/accounts/client";
 import { STOA_ROUTER } from "../../apps/web/lib/accounts/chain";
 import { grantSigns, SESSION_FUNCTIONS } from "../../apps/web/lib/agents/wallet";
-import { applyPayGrant } from "../../apps/web/lib/server/agent-api";
+import { agentPayWallet, applyPayGrant, setUpPaying, signingAllowed } from "../../apps/web/lib/server/agent-api";
+import { mergeAfterRun } from "../../apps/web/lib/server/runner";
+import { agentStore } from "../../apps/web/lib/server/agents-store";
+import { MemoryRedis } from "../../apps/web/lib/redis";
 import type { AgentRecord } from "../../apps/web/lib/agents/shared";
 
 const SESSION = privateKeyToAccount(`0x${"22".repeat(32)}`).address;
@@ -73,5 +76,100 @@ describe("agent wallets: a grant that signs", () => {
     expect(() => applyPayGrant(agent({ sessionAddress: "0x1111111111111111111111111111111111111111" }), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/runner key/);
     expect(() => applyPayGrant(agent(), { deferredAction: g, sessionEntityId: 2, sessionDeadline: NOW / 1000 - 1 }, NOW)).toThrow(/deadline/);
     expect(() => applyPayGrant(agent({ sessionSigns: true }), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/already pays/);
+  });
+});
+
+describe("agent wallets: putting the signing grant on chain", () => {
+  const regranted = () => ({ ...agent(), deferredAction: "0xbeef" as Hex, sessionEntityId: 2, sessionSigns: true, prevSession: { deferredAction: "0xdead" as Hex, entityId: 1, deadline: 2_000_000_000 } });
+  async function world(a: AgentRecord) {
+    const store = agentStore(new MemoryRedis());
+    await store.save(a);
+    const env = { store, secret: `0x${"77".repeat(32)}` as Hex, sponsor: {} as never, bundlerUrl: "" };
+    return { store, env };
+  }
+
+  it("does nothing when the wallet already signs, and forgets the old grant", async () => {
+    const a = regranted();
+    const { store, env } = await world(a);
+    const sent: unknown[] = [];
+    expect(await setUpPaying(env, a, { canSign: async () => true, send: async (_a, c) => sent.push(c) })).toBe(true);
+    expect(sent).toEqual([]);
+    expect((await store.get("4"))!.prevSession).toBeUndefined();
+  });
+
+  it("sends one harmless operation, then checks signing again; once a day at most", async () => {
+    const a = regranted();
+    const { env } = await world(a);
+    let signs = false;
+    const sent: { to: Address; data: Hex }[][] = [];
+    const io = { canSign: async () => signs, send: async (_a: AgentRecord, c: { to: Address; data: Hex }[]) => ((signs = true), sent.push(c)), today: "2026-11-29" };
+    expect(await setUpPaying(env, a, io)).toBe(true);
+    expect(sent[0][0].data.slice(0, 10)).toBe("0x095ea7b3");
+    expect(sent[0][0].data.endsWith("0".repeat(64))).toBe(true);
+    signs = false;
+    expect(await setUpPaying(env, a, io)).toBe(false);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("goes back to the old grant when the operation went through but signing still fails", async () => {
+    const a = regranted();
+    const { store, env } = await world(a);
+    expect(await setUpPaying(env, a, { canSign: async () => false, send: async () => "ok" })).toBe(false);
+    const saved = (await store.get("4"))!;
+    expect([saved.deferredAction, saved.sessionEntityId, saved.sessionSigns, saved.prevSession]).toEqual(["0xdead", 1, undefined, undefined]);
+    expect([a.deferredAction, a.sessionSigns]).toEqual(["0xdead", undefined]);
+    expect((await store.moves("4", 5))[0].text).toMatch(/keeps its earlier key/);
+  });
+
+  it("when the operation itself fails, waits a day before going back", async () => {
+    const a = regranted();
+    const { store, env } = await world(a);
+    const io = (today: string) => ({ canSign: async () => false, send: async () => Promise.reject(new Error("bundler down")), today });
+    expect(await setUpPaying(env, a, io("2026-11-29"))).toBe(false);
+    expect((await store.get("4"))!.prevSession?.fails).toBe(1);
+    expect(a.sessionSigns).toBe(true);
+    expect(await setUpPaying(env, a, io("2026-11-30"))).toBe(false);
+    expect((await store.get("4"))!.sessionEntityId).toBe(1);
+  });
+
+  it("undoes nothing when the chain cannot be asked", async () => {
+    const a = regranted();
+    const { store, env } = await world(a);
+    let n = 0;
+    const io = { canSign: async () => (n++ === 0 ? false : Promise.reject(new Error("rpc down"))), send: async () => "ok" };
+    expect(await setUpPaying(env, a, io)).toBe(false);
+    expect((await store.get("4"))!.sessionEntityId).toBe(2);
+    expect((await store.get("4"))!.sessionSigns).toBe(true);
+  });
+
+  it("keeps a pause its creator made while the run was setting up", async () => {
+    const a = regranted();
+    const { store, env } = await world(a);
+    await store.save({ ...a, status: "paused" });
+    await setUpPaying(env, a, { canSign: async () => true });
+    expect((await store.get("4"))!.status).toBe("paused");
+  });
+});
+
+describe("a run's save keeps what the creator changed meanwhile", () => {
+  it("takes pause, paid help and a new grant from the stored record, and keeps the run's own state", () => {
+    const start = agent();
+    const grantAtStart = JSON.stringify(["0xdead", 1, 2_000_000_000, null, null]);
+    const ran = { ...start, lastRunAt: 99, tradesToday: 2 };
+    const stored = { ...start, status: "paused" as const, hires: { perDay: 1, maxUsd: "0.25" }, deferredAction: "0xbeef" as Hex, sessionEntityId: 2, sessionSigns: true };
+    const out = mergeAfterRun(ran, stored, grantAtStart);
+    expect(out).toMatchObject({ status: "paused", hires: { perDay: 1, maxUsd: "0.25" }, deferredAction: "0xbeef", sessionEntityId: 2, sessionSigns: true, lastRunAt: 99, tradesToday: 2 });
+    const off = mergeAfterRun({ ...start, hires: { perDay: 1, maxUsd: "0.25" } }, start, grantAtStart);
+    expect("hires" in off).toBe(false);
+  });
+});
+
+describe("agent wallets: signing stops at the grant's deadline", () => {
+  it("Nomad does not sign for a wallet past its deadline, or without a signing grant", async () => {
+    const a = agent({ sessionSigns: true, sessionDeadline: 1_900_000_000 });
+    expect(signingAllowed(a, 1_899_999_999_000)).toBe(true);
+    expect(signingAllowed(a, 1_900_000_000_000)).toBe(false);
+    expect(signingAllowed(agent(), NOW)).toBe(false);
+    expect(await agentPayWallet(a, `0x${"77".repeat(32)}`, 1_900_000_001_000)).toBeNull();
   });
 });

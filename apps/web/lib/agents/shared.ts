@@ -165,9 +165,10 @@ export type AgentRecord = {
   sessionSigns?: boolean;
   /**
    * The grant it had before its creator re-granted with signing (the new one is installed by the runner's next
-   * operation). Kept until that operation goes through, to go back to if it does not.
+   * operation). Kept until signing is seen to work, to go back to if it does not; `fails` counts the days setting it
+   * up failed.
    */
-  prevSession?: { deferredAction: Hex; entityId: number; deadline: number };
+  prevSession?: { deferredAction: Hex; entityId: number; deadline: number; fails?: number };
   packageHash: Hex;
   mintTx: Hex;
   createdAt: number;

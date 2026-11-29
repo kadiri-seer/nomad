@@ -252,28 +252,46 @@ function payStoa(payer: ReturnType<typeof idlexPayer>) {
   const client = serverClient();
   const wallet = createWalletClient({ account: payer, chain: robinhood, transport: http(PUBLIC_RPC) });
   const signedArgs = (a: SignedAuthorization) => [a.from, a.to, a.value, a.validAfter, a.validBefore, a.nonce, a.signature] as const;
-  const settle = async (tx: Hex) => {
+  // Paid only when the receipt shows the USDG moving: USDG does not revert on an authorization already used, it just
+  // moves nothing (seen on Nov 29, 2026).
+  const settle = async (tx: Hex, want: { from: Address; to: Address; value: bigint }) => {
     const r = await client.waitForTransactionReceipt({ hash: tx, timeout: 60_000 });
-    return { tx, ok: r.status === "success", gasWei: r.gasUsed * r.effectiveGasPrice };
+    const moved = r.logs.some((l) => {
+      if (l.address.toLowerCase() !== USDG.toLowerCase()) return false;
+      try {
+        const ev = decodeEventLog({ abi: TRANSFER_EVENT, data: l.data, topics: l.topics });
+        return ev.args.from.toLowerCase() === want.from.toLowerCase() && ev.args.to.toLowerCase() === want.to.toLowerCase() && ev.args.value === want.value;
+      } catch {
+        return false;
+      }
+    });
+    return { tx, ok: r.status === "success" && moved, gasWei: r.gasUsed * r.effectiveGasPrice };
   };
   return stoaServices(payer, {
     gasBalance: () => client.getBalance({ address: payer.address }),
     async submit(args) {
-      return settle(await wallet.writeContract({ address: USDG, abi: USDG_3009_ABI, functionName: "transferWithAuthorization", args }));
+      return settle(await wallet.writeContract({ address: USDG, abi: USDG_3009_ABI, functionName: "transferWithAuthorization", args }), { from: args[0], to: args[1], value: args[2] });
     },
     async check(a) {
       await client.simulateContract({ account: payer.address, address: USDG, abi: USDG_3009_BYTES_ABI, functionName: "transferWithAuthorization", args: signedArgs(a) });
       return true;
     },
     async submitSigned(a) {
-      return settle(await wallet.writeContract({ address: USDG, abi: USDG_3009_BYTES_ABI, functionName: "transferWithAuthorization", args: signedArgs(a) }));
+      return settle(await wallet.writeContract({ address: USDG, abi: USDG_3009_BYTES_ABI, functionName: "transferWithAuthorization", args: signedArgs(a) }), a);
     }
   });
 }
 
+/**
+ * Whether Nomad may use the runner key's signing for this agent now. The wallet itself keeps accepting the key's
+ * signature after the grant's deadline (the deadline limits operations only, not signatures: simulated on Nov 29,
+ * 2026), so Nomad's code stops signing at the deadline.
+ */
+export const signingAllowed = (agent: AgentRecord, now = Date.now()) => !!agent.sessionSigns && now < agent.sessionDeadline * 1000;
+
 /** An agent's own wallet as a Stoa payer: its session key signs for it, as the wallet's grant allows. */
-export async function agentPayWallet(agent: AgentRecord, secret: Hex): Promise<PayWallet | null> {
-  if (!agent.sessionSigns) return null;
+export async function agentPayWallet(agent: AgentRecord, secret: Hex, now = Date.now()): Promise<PayWallet | null> {
+  if (!signingAllowed(agent, now)) return null;
   const acct = await toModularAccountV2({
     client: serverClient(),
     owner: sessionSigner(secret, agent.account),
@@ -283,36 +301,86 @@ export async function agentPayWallet(agent: AgentRecord, secret: Hex): Promise<P
   return { address: agent.account, signTypedData: (td) => acct.signTypedData(td) };
 }
 
+/** Whether an agent's wallet is on chain and its runner key's signature for it is accepted (ERC-1271), right now. */
+export async function walletCanSign(agent: AgentRecord, secret: Hex): Promise<boolean> {
+  if (!signingAllowed(agent)) return false;
+  const client = serverClient();
+  // Only a deployed wallet: USDG does not take the wrapped signature of one that is not on chain yet (ERC-6492).
+  if (!(await client.getCode({ address: agent.account }))) return false;
+  const acct = await toModularAccountV2({ client, owner: sessionSigner(secret, agent.account), accountAddress: agent.account, signerEntity: { entityId: agent.sessionEntityId, isGlobalValidation: false } });
+  const message = `Nomad: can the runner sign for ${agent.account.toLowerCase()}`;
+  return client.verifyMessage({ address: agent.account, message, signature: await acct.signMessage({ message }) });
+}
+
 /**
- * Puts an agent's signing grant on chain, so its wallet can sign payments: one operation that changes nothing (it
- * sets the wallet's USDG allowance for Stoa's router to 0; a swap approves what it needs again), which deploys the
- * wallet if needed and installs the grant with it. Its gas is the creator's, like any of the agent's operations. At
- * most once a day. If the operation fails and the agent had an earlier grant, it goes back to that one.
+ * Changes an agent's grant fields on the copy a run holds and on the stored record, so a change its creator made in
+ * the meantime (a pause, new limits) is kept.
  */
-export async function setUpPaying(env: NonNullable<ReturnType<typeof agentEnv>>, agent: AgentRecord): Promise<boolean> {
+async function changeGrant(env: Pick<NonNullable<ReturnType<typeof agentEnv>>, "store">, agent: AgentRecord, change: (a: AgentRecord) => void) {
+  change(agent);
+  const latest = await env.store.get(agent.id);
+  if (!latest) return;
+  change(latest);
+  await env.store.save(latest);
+}
+
+const rollBack = (a: AgentRecord) => {
+  if (!a.prevSession) return;
+  a.deferredAction = a.prevSession.deferredAction;
+  a.sessionEntityId = a.prevSession.entityId;
+  a.sessionDeadline = a.prevSession.deadline;
+  delete a.prevSession;
+  delete a.sessionSigns;
+};
+
+/**
+ * Makes sure an agent's wallet can sign payments. If it cannot yet, one operation that changes nothing (it sets the
+ * wallet's USDG allowance for Stoa's router to 0; a swap approves what it needs again) deploys the wallet if needed
+ * and installs the grant with it; its gas is the creator's, like any of the agent's operations; at most once a day.
+ * Signing is then checked again. A re-granted agent whose new grant did not take goes back to its earlier one: at
+ * once when the operation went through but signing still fails, or on the second day the operation itself failed.
+ */
+export async function setUpPaying(
+  env: Pick<NonNullable<ReturnType<typeof agentEnv>>, "store" | "secret" | "sponsor" | "bundlerUrl">,
+  agent: AgentRecord,
+  io: { canSign?: (a: AgentRecord) => Promise<boolean | null>; send?: (a: AgentRecord, calls: { to: Address; data: Hex }[]) => Promise<unknown>; today?: string } = {}
+): Promise<boolean> {
   if (!agent.sessionSigns) return false;
-  const day = new Date().toISOString().slice(0, 10);
-  if (!(await env.store.lock(`pay-setup:${agent.id}:${day}`, 86_400))) return false;
-  try {
-    const sender = await agentSender(agent, env.secret, env.sponsor, env.bundlerUrl);
-    await sender.send([{ to: USDG, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [STOA_ROUTER, 0n] }) }]);
-    if (agent.prevSession) {
-      delete agent.prevSession;
-      await env.store.save(agent);
-    }
+  // null when the chain could not be asked: nothing is undone on a guess.
+  const canSign = () => (io.canSign ?? ((a: AgentRecord) => walletCanSign(a, env.secret)))(agent).catch(() => null);
+  const send = io.send ?? (async (a: AgentRecord, calls: { to: Address; data: Hex }[]) => (await agentSender(a, env.secret, env.sponsor, env.bundlerUrl)).send(calls));
+  const done = async () => {
+    if (agent.prevSession) await changeGrant(env, agent, (a) => void delete a.prevSession);
     return true;
+  };
+  const before = await canSign();
+  if (before) return done();
+  if (before === null) return false;
+  const day = io.today ?? new Date().toISOString().slice(0, 10);
+  if (!(await env.store.lock(`pay-setup:${agent.id}:${day}`, 86_400))) return false;
+  let sent = true;
+  try {
+    await send(agent, [{ to: USDG, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [STOA_ROUTER, 0n] }) }]);
   } catch {
-    if (agent.prevSession) {
-      agent.deferredAction = agent.prevSession.deferredAction;
-      agent.sessionEntityId = agent.prevSession.entityId;
-      agent.sessionDeadline = agent.prevSession.deadline;
-      delete agent.prevSession;
-      delete agent.sessionSigns;
-      await env.store.save(agent);
-      await env.store.addMove(agent.id, { at: Date.now(), text: "Could not set up paying from its own wallet, so it keeps its earlier key. Paid help is paid by Nomad from your credits. Try again from its page." });
+    sent = false;
+  }
+  const after = sent ? await canSign() : false;
+  if (after) return done();
+  if (after === null) return false;
+  if (!agent.prevSession) {
+    // A grant from creation that cannot sign once on chain: pay through Nomad, and say so.
+    if (sent) {
+      await changeGrant(env, agent, (a) => void delete a.sessionSigns);
+      await env.store.addMove(agent.id, { at: Date.now(), text: "Its wallet could not sign payments, so Paid help is paid by Nomad from your credits." });
     }
     return false;
   }
+  const fails = (agent.prevSession.fails ?? 0) + 1;
+  if (sent || fails >= 2) {
+    await changeGrant(env, agent, rollBack);
+    await env.store.addMove(agent.id, { at: Date.now(), text: "Could not set up paying from its own wallet, so it keeps its earlier key. Paid help is paid by Nomad from your credits. Try again from its page." });
+  } else await changeGrant(env, agent, (a) => void (a.prevSession && (a.prevSession.fails = fails)));
+  return false;
 }
 
 /**

@@ -214,9 +214,32 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
   return { action, symbol: action === "hold" ? null : (m[2] ?? null), reason };
 }
 
+/** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits"] as const;
+/** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
+const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
+const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
+
+/**
+ * The record a run saves: its own state, with what the creator changed while it ran (pause, schedule, limits, paid
+ * help, instructions, a new grant) taken from the stored record.
+ */
+export function mergeAfterRun(ran: AgentRecord, stored: AgentRecord | null, grantAtStart: string): AgentRecord {
+  if (!stored) return ran;
+  const out = { ...ran } as Record<string, unknown>;
+  const from = stored as unknown as Record<string, unknown>;
+  const keys: readonly string[] = grantOf(stored) !== grantAtStart ? [...OWNER_FIELDS, ...GRANT_FIELDS] : OWNER_FIELDS;
+  for (const k of keys) {
+    if (from[k] === undefined) delete out[k];
+    else out[k] = from[k];
+  }
+  return out as unknown as AgentRecord;
+}
+
 /** Runs one agent once. Returns what it did, also written to its moves. */
 export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<string[]> {
   const now = d.now();
+  const grantAtStart = grantOf(agent);
   const lines: string[] = [];
   const aiAtStart = d.ai?.spentMicros?.() ?? 0;
   const rec: RunRecord = { id: `${agent.id}-${now}`, agentId: agent.id, startedAt: now, endedAt: now, calls: [], lines, txs: [] };
@@ -421,6 +444,9 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     rec.endedAt = Math.max(now, d.now());
     await d.store.addRun(agent.id, rec).catch(() => undefined);
     agent.lastRunAt = now;
+    const merged = mergeAfterRun(agent, await d.store.get(agent.id).catch(() => null), grantAtStart);
+    for (const k of [...OWNER_FIELDS, ...GRANT_FIELDS]) if (!(k in merged)) delete (agent as unknown as Record<string, unknown>)[k];
+    Object.assign(agent, merged);
     await d.store.save(agent);
     if (agent.status === "active") await d.store.schedule(agent.id, now + (agent.pendingJob ? PENDING_RECHECK_MS : agent.runEveryHours * HOUR));
     return lines;

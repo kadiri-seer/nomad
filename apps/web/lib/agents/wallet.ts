@@ -39,7 +39,11 @@ export const SESSION_FUNCTIONS = {
  * guards every agent wallet. Checked against Robinhood Chain's real contracts: approve-and-swap from the runner's key
  * is accepted; a transfer, a swap call to any other contract, an ETH transfer and an upgrade are refused; any other key
  * is refused; and USDG accepts the key's signature for the wallet only when the grant includes signing (simulated
- * Nov 29, 2026: a fresh wallet, the grant installed, a zero-value transferWithAuthorization).
+ * Nov 29, 2026 with a fresh wallet: the grant installed by the runner's first operation, a plain USDG transfer from
+ * the key refused, a 0.01 USDG transferWithAuthorization signed by the key and sent by another wallet accepted, the
+ * same signed by another key refused). The deadline ends the key's operations but not its signatures (the wallet still
+ * accepted one after it in that simulation), so Nomad's code stops signing at the deadline itself
+ * (lib/server/agent-api.ts signingAllowed); only the owner removing the key ends it on chain.
  */
 export async function grantSession(account: SmartAccount, sessionAddress: Address, nowSeconds = Math.floor(Date.now() / 1000)) {
   const client = createClient({ account, chain: robinhood, transport: http(PUBLIC_RPC) }) as unknown as Client<Transport, Chain, SmartAccount>;
