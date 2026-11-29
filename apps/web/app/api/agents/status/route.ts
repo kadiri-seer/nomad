@@ -51,6 +51,18 @@ export async function GET(req: Request) {
       })
     );
   }
+  if (check === "github") {
+    // Whether bounty repo checks run with GITHUB_TOKEN: GitHub's own count of what is left this hour (asking it is
+    // free). The token itself is never sent back.
+    const token = process.env.GITHUB_TOKEN?.trim();
+    const r = await fetch("https://api.github.com/rate_limit", {
+      headers: { accept: "application/vnd.github+json", "user-agent": "nomad-bounty-check", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      signal: AbortSignal.timeout(10_000),
+      cache: "no-store"
+    }).catch(() => null);
+    const core = r?.ok ? ((await r.json()) as { resources?: { core?: { limit?: number; remaining?: number } } }).resources?.core : null;
+    return json({ tokenSet: !!token, tokenWorks: !!token && !!r?.ok && (core?.limit ?? 0) > 60, limit: core?.limit ?? null, remaining: core?.remaining ?? null, ...(r && !r.ok ? { status: r.status } : {}) });
+  }
   if (check === "research") {
     const env = agentEnv();
     if (!env) return json({ ready: false });
