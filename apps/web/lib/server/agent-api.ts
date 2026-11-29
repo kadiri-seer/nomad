@@ -1,11 +1,11 @@
 /** What the agent routes share: building the runner from the deployment's settings, and checking a registration. */
-import { decodeEventLog, getAddress, isAddress, parseAbi, verifyMessage, type Address, type Hex } from "viem";
+import { createWalletClient, decodeEventLog, getAddress, http, isAddress, parseAbi, verifyMessage, type Address, type Hex } from "viem";
 import { AGENTS_CONTRACT } from "../economy";
 import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, RUN_EVERY_HOURS, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type RunRecord, type Template } from "../agents/shared";
-import { NOMAD, TREASURY, USDG } from "../accounts/chain";
+import { NOMAD, PUBLIC_RPC, TREASURY, USDG } from "../accounts/chain";
 import { redisFromEnv } from "../redis";
-import { balanceOf as creditBalance, chargeRun, refundRun } from "./credits";
-import { sponsorDeps } from "./account-routes";
+import { balanceOf as creditBalance, chargeRun, gasCharge, refundRun } from "./credits";
+import { ethUsd, sponsorDeps } from "./account-routes";
 import { agentStore } from "./agents-store";
 import { agentSender, expectedAgentWallet, mainAccountOf, serverClient } from "./agent-exec";
 import { gemini, type ResearchLimits } from "./gemini";
@@ -18,6 +18,8 @@ import { idlexPayer, runnerSecret, sessionSigner } from "./runner-keys";
 import { buildCandidates, buildStockCandidates, type RunnerDeps } from "./runner";
 import { stoa } from "./stoa";
 import { zerolux, ZEROLUX_FACTORY_ABI } from "./zerolux";
+import { stoaServices, USDG_3009_ABI } from "./stoa-services";
+import { robinhood } from "../accounts/client";
 import { isBetaTester } from "./beta";
 import { CREATE_BETA_ONLY } from "../agents/beta";
 import { bountyEnv } from "./bounty-env";
@@ -79,6 +81,9 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     ...(process.env.ODDSENGINE_API_KEY?.trim() ? { oddsEngine: cappedOddsEngine(env.store, oddsEngine(process.env.ODDSENGINE_API_KEY.trim())) } : {}),
     idlex: idlexOn ? idlex(idlexPayer(env.secret)) : null,
     // Hires are paid from the same small x402 wallet as Idlex jobs, and taken from the creator's credits first.
+    // Stoa's agent services are paid from the same wallet, which also sends the payment (its gas is the creator's).
+    stoa: process.env.AGENT_STOA_SERVICES !== "off" ? payStoa(idlexPayer(env.secret)) : null,
+    gasMicros: async (wei) => gasCharge(wei, await ethUsd()),
     zerolux: process.env.AGENT_ZEROLUX !== "off" ? zerolux(idlexPayer(env.secret), { isAgentWallet: (factory, wallet) => client.readContract({ address: factory, abi: ZEROLUX_FACTORY_ABI, functionName: "isAgentWallet", args: [wallet] }) }) : null
   };
 }
@@ -229,4 +234,18 @@ export async function checkRegistration(env: NonNullable<ReturnType<typeof agent
     createdAt: now,
     ...(template === "stocks" ? { stocksConfirmedAt: now } : {})
   };
+}
+
+/** Stoa's agent services, paid from Nomad's x402 wallet, which sends each payment itself. */
+function payStoa(payer: ReturnType<typeof idlexPayer>) {
+  const client = serverClient();
+  const wallet = createWalletClient({ account: payer, chain: robinhood, transport: http(PUBLIC_RPC) });
+  return stoaServices(payer, {
+    gasBalance: () => client.getBalance({ address: payer.address }),
+    async submit(args) {
+      const tx = await wallet.writeContract({ address: USDG, abi: USDG_3009_ABI, functionName: "transferWithAuthorization", args });
+      const r = await client.waitForTransactionReceipt({ hash: tx, timeout: 60_000 });
+      return { tx, ok: r.status === "success", gasWei: r.gasUsed * r.effectiveGasPrice };
+    }
+  });
 }

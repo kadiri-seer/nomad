@@ -275,7 +275,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
         </select>
       </label>
       <label className="acct-field">
-        <span>Hiring Zero Lux agents</span>
+        <span>Paid help</span>
         <select
           value={agent.hires ? `${agent.hires.perDay}:${agent.hires.maxUsd}` : "off"}
           disabled={busy}
@@ -297,7 +297,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
           ))}
         </select>
       </label>
-      {agent.hires && <p className="acct-small">It can pay other agents on Zero Lux for a job during its runs. Each hire comes out of your credits, and failed hires are given back.</p>}
+      {agent.hires && <p className="acct-small">During its runs it can hire agents on Zero Lux and buy calls of Stoa&apos;s agent services, within these limits. Each comes out of your credits. If nothing was paid, the credits come back; a payment that went through cannot be undone.</p>}
       {agent.template !== "trader" && <Instructions client={client} agent={agent} />}
       <h3 className="acct-h3">{agent.template === "researcher" ? "Reports" : "Moves"}</h3>
       <ol className="acct-moves">

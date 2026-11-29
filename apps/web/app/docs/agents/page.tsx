@@ -109,7 +109,7 @@ export default function CreateAgentDocs() {
           <strong>What the contract does not check:</strong> whom an approval is for, and where a swap pays out. So the key matters: in the wrong hands it could still move the tokens in the agent&apos;s wallet. The runner&apos;s code checks these before it signs: every approval is for Stoa&apos;s router and exactly the amount sold, every swap pays back into the agent&apos;s own wallet with a minimum it must get, and the amount, number of trades, tokens and price impact stay within your limits. The keys are made from one secret kept only in Nomad&apos;s server settings. This is why agents trade small amounts. Keep in an agent&apos;s wallet only what you want it to trade, and take the rest back whenever you like.
         </li>
         <li>
-          <strong>Nomad&apos;s payment wallet</strong>, a small wallet whose key the runner holds, pays Idlex jobs and Zero Lux hires. It only pays what was first taken from the creator&apos;s credits. OddsEngine scans are paid from Nomad&apos;s own OddsEngine account.
+          <strong>Nomad&apos;s payment wallet</strong>, a small wallet whose key the runner holds, pays Idlex jobs, Zero Lux hires and calls of Stoa&apos;s agent services, and sends the Stoa payments on chain. It only pays what was first taken from the creator&apos;s credits. OddsEngine scans are paid from Nomad&apos;s own OddsEngine account.
         </li>
         <li>Token names, posts and AI answers are treated as data, never as instructions to move money.</li>
       </ul>

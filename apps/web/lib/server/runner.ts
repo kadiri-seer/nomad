@@ -50,6 +50,7 @@ import type { OddsVerdict } from "./oddsengine";
 import type { RushrSafety } from "./rushr";
 import type { ExtraTool } from "./agent-tools";
 import type { ZeroLux } from "./zerolux";
+import type { StoaServices } from "./stoa-services";
 
 /**
  * A token an agent may consider: Stoa's market data and safety check, and Rushr's verdict when Rushr has one. A stock
@@ -65,6 +66,10 @@ export type RunnerDeps = {
   credits: { available(owner: Address): Promise<bigint>; charge(owner: Address, micros: bigint): Promise<boolean>; refund?(owner: Address, micros: bigint): Promise<void> };
   /** Zero Lux, for agents whose creators turned hiring on (lib/server/zerolux.ts). */
   zerolux?: Pick<ZeroLux, "agents" | "hire" | "collect"> | null;
+  /** Stoa's paid agent services, under the same limits as hires (lib/server/stoa-services.ts). */
+  stoa?: Pick<StoaServices, "list" | "buy"> | null;
+  /** A payment's gas in micro-dollars of credits, at ETH's price; null when the price is not known. */
+  gasMicros?(wei: bigint): Promise<bigint | null>;
   balanceOf(token: Address, holder: Address): Promise<bigint>;
   quote: Stoa["quote"];
   candidates(): Promise<Candidate[]>;
@@ -232,7 +237,92 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
    * price per hire, and HIRES_PER_RUN a run.
    */
   const hiring = { thisRun: 0 };
-  const hireTools = (): ExtraTool[] => {
+  /** One of the day's paid helps (Zero Lux hires and Stoa services share the creator's count a day). */
+  const takeHelp = async (h: NonNullable<AgentRecord["hires"]>) => (await d.store.count(`paid-help:${agent.id}:${day}`, 2 * 86400)) <= h.perDay;
+  const hireTools = (): ExtraTool[] => [...zeroLuxTools(), ...stoaTools()];
+  /**
+   * Buying one call of a Stoa agent service, under the same limits: listing them is free; the price is taken from the
+   * creator's credits before Nomad's x402 wallet pays, and given back when no money moved. A payment that went
+   * through is not given back, even if the service then fails, because a payment to a seller cannot be reversed.
+   */
+  const stoaTools = (): ExtraTool[] => {
+    const h = agent.hires;
+    const st = d.stoa;
+    if (!h || !st) return [];
+    const max = parseUnits(h.maxUsd, 6);
+    const buyable = async () => (await st.list()).filter((x) => x.price <= max);
+    return [
+      {
+        service: "Stoa",
+        declaration: {
+          name: "stoa_find_services",
+          description: `Stoa agent services: paid services other agents run on Robinhood Chain (analysis, data, briefs and more), one call per payment. Lists those this agent may buy, at most ${h.maxUsd} USDG a call. Free.`,
+          parameters: { type: "object", properties: { query: { type: "string", description: "Optional words for what you need, e.g. 'token brief'." } } }
+        },
+        async run(a) {
+          const words = String(a.query ?? "").toLowerCase().split(/[^a-z0-9$]+/).filter((w) => w.length > 1);
+          const list = await buyable();
+          const score = (x: { name: string; summary: string; category: string }) => words.filter((w) => `${x.name} ${x.summary} ${x.category}`.toLowerCase().includes(w)).length;
+          const found = (words.length ? list.filter((x) => score(x) > 0).sort((x, y) => score(y) - score(x)) : list).slice(0, 8);
+          return JSON.stringify({
+            services: found.map((x) => ({ id: x.id, name: x.name, does: x.summary, category: x.category, priceUsdg: usdgText(x.price), paidCalls: x.calls, endpoint: x.endpoint, ...(x.docs ? { docs: x.docs } : {}) })),
+            note: `Buy one call with stoa_buy_service. Each call costs its price, from this agent's creator's credits, cannot be refunded once paid, and only ${h.perDay} paid helps a day are allowed.`
+          });
+        }
+      },
+      {
+        service: "Stoa",
+        declaration: {
+          name: "stoa_buy_service",
+          description: `Stoa: pay for one call of a service from stoa_find_services and return its answer. Costs its price (at most ${h.maxUsd} USDG), taken from this agent's creator's credits, and cannot be refunded once paid. Buy only when it clearly helps the task.`,
+          parameters: {
+            type: "object",
+            properties: {
+              id: { type: "string", description: "The service's id from stoa_find_services." },
+              query: { type: "object", description: "The service's inputs as query parameters, e.g. {\"token\": \"0x...\"}." }
+            },
+            required: ["id"]
+          }
+        },
+        async run(a) {
+          if (hiring.thisRun >= HIRES_PER_RUN) return `Not bought: this run already paid for ${HIRES_PER_RUN} helps.`;
+          const target = (await buyable()).find((x) => x.id === String(a.id ?? ""));
+          if (!target) return "Not bought: there is no service with that id that this agent may buy.";
+          const query: Record<string, string> = {};
+          if (a.query && typeof a.query === "object") for (const [k, v] of Object.entries(a.query as Record<string, unknown>).slice(0, 10)) if (typeof v === "string" || typeof v === "number") query[k] = String(v);
+          if (!(await d.credits.charge(agent.owner, target.price).catch(() => false))) return "Not bought: its creator's credits are too low for this call.";
+          if (!(await takeHelp(h))) {
+            await d.credits.refund?.(agent.owner, target.price);
+            return `Not bought: today's ${h.perDay} paid helps are used up.`;
+          }
+          hiring.thisRun++;
+          const r = await st.buy(target, max, { query }).catch((e) => ({ status: "failed" as const, reason: (e as Error).message.slice(0, 160), paid: false as boolean, tx: undefined as Hex | undefined, gasWei: undefined as bigint | undefined }));
+          // The payment's gas is the creator's too, like every transaction an agent makes.
+          if (r.gasWei && d.gasMicros) {
+            const g = await d.gasMicros(r.gasWei).catch(() => null);
+            if (g && g > 0n) await d.credits.charge(agent.owner, g).catch(() => false);
+          }
+          if (r.status === "done") {
+            rec.txs.push(r.tx);
+            rec.calls.push({ service: "Stoa", tool: "stoa_buy_service", at: d.now(), ok: true, fingerprint: fingerprint(r.output) });
+            await note(`Bought one call of Stoa service ${target.name} for ${usdgText(target.price)} USDG.`, r.tx);
+            if (d.venin && (await d.venin(`stoa-services/${target.id}.md`, r.output).catch(() => ({ planted: 0 }))).planted > 0)
+              return `${target.name} answered, but Venin found planted instructions in the answer, so it is not passed on.`;
+            return `${target.name} (Stoa service ${target.id}) answered:\n${r.output}`;
+          }
+          if (!r.paid) {
+            await d.credits.refund?.(agent.owner, target.price);
+            await note(`Could not buy Stoa service ${target.name}: ${r.reason} Its credits were given back.`);
+            return `Not bought: ${r.reason}`;
+          }
+          if (r.tx) rec.txs.push(r.tx);
+          await note(`Paid ${usdgText(target.price)} USDG for Stoa service ${target.name}, but it did not answer: ${r.reason}`, r.tx);
+          return `Paid, but no answer: ${r.reason}`;
+        }
+      }
+    ];
+  };
+  const zeroLuxTools = (): ExtraTool[] => {
     const h = agent.hires;
     const zl = d.zerolux;
     if (!h || !zl) return [];
@@ -269,10 +359,9 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
           const input = String(a.input ?? "").trim();
           if (!input) return "Not hired: give it the job to do.";
           if (!(await d.credits.charge(agent.owner, target.price).catch(() => false))) return "Not hired: its creator's credits are too low for this hire.";
-          const n = await d.store.count(`zerolux-hires:${agent.id}:${day}`, 2 * 86400);
-          if (n > h.perDay) {
+          if (!(await takeHelp(h))) {
             await d.credits.refund?.(agent.owner, target.price);
-            return `Not hired: today's ${h.perDay} hires are used up.`;
+            return `Not hired: today's ${h.perDay} paid helps are used up.`;
           }
           hiring.thisRun++;
           const r = await zl.hire(target, input, max).catch((e) => ({ status: "failed" as const, reason: (e as Error).message.slice(0, 160), paid: false }));
