@@ -14,6 +14,7 @@ import { parseMcpAnswer } from "./mcp";
 import { BULL_MCP, createdAgreement } from "../bounties/bull";
 import { madeBy, type StoaService } from "../bounties/proof";
 import { repoChecker } from "./repo-check";
+import { idlexPayer, runnerSecret } from "./runner-keys";
 
 const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)"]);
 const TRANSFER = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
@@ -110,6 +111,8 @@ export function bountyEnv() {
       await agents.cacheSet("stoa-services", list, 600);
       return list;
     },
+    // Only its address: the wallet that pays Stoa calls for hosted agents, so their runs' payments can be checked.
+    ...(runnerSecret() ? { nomadPayer: idlexPayer(runnerSecret()!).address } : {}),
     venin: async (path, text) => (await veninCheck(path, text)).planted,
     secrets: (text) => scanText(text, "submission.md").length
   });

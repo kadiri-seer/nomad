@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { createClient, custom, type Address, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { encodeDeferredActionWithSignature, PermissionBuilder, PermissionType, toModularAccountV2 } from "@alchemy/smart-accounts";
+import { robinhood } from "../../apps/web/lib/accounts/client";
+import { STOA_ROUTER } from "../../apps/web/lib/accounts/chain";
+import { grantSigns, SESSION_FUNCTIONS } from "../../apps/web/lib/agents/wallet";
+import { applyPayGrant } from "../../apps/web/lib/server/agent-api";
+import type { AgentRecord } from "../../apps/web/lib/agents/shared";
+
+const SESSION = privateKeyToAccount(`0x${"22".repeat(32)}`).address;
+const WALLET = "0x3d15ea4e11cae7cb5dfe30274140c0a5db10054a" as Address;
+const NOW = 1_800_000_000_000;
+const DEADLINE = NOW / 1000 + 300 * 86_400;
+
+/** A grant built the way the account page builds one (no chain needed for this part), with signing on or off. */
+async function grant(signs: boolean, entityId = 2) {
+  const transport = custom({ async request({ method }) { if (method === "eth_chainId") return "0x1237"; if (method === "eth_getCode") return "0x"; throw new Error(`no ${method} here`); } });
+  const owner = privateKeyToAccount(`0x${"11".repeat(32)}`);
+  const account = await toModularAccountV2({ client: createClient({ chain: robinhood, transport }), owner, accountAddress: WALLET });
+  const client = createClient({ account, chain: robinhood, transport }) as never;
+  const b = new PermissionBuilder({ client, key: { publicKey: SESSION, type: "secp256k1" }, entityId, nonce: 1n, deadline: Math.floor(Date.now() / 1000) + 86_400 * 300 }).addPermissions({
+    permissions: [
+      { type: PermissionType.FUNCTIONS_ON_ALL_CONTRACTS, data: { functions: [SESSION_FUNCTIONS.approve] } },
+      { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: STOA_ROUTER, functions: [SESSION_FUNCTIONS.stoaSwap] } }
+    ]
+  });
+  (b as unknown as { validationConfig: { isSignatureValidation: boolean } }).validationConfig.isSignatureValidation = signs;
+  const { typedData, fullPreSignatureDeferredActionPayload } = await b.compileDeferred();
+  const sig = await account.signTypedData(typedData as never);
+  return encodeDeferredActionWithSignature({ fullPreSignatureDeferredActionPayload, sig }) as Hex;
+}
+
+const agent = (over: Partial<AgentRecord> = {}): AgentRecord => ({
+  id: "4",
+  name: "Scout",
+  template: "researcher",
+  limits: { perTradeUsd: "0.30", tradesPerDay: 3 },
+  runEveryHours: 6,
+  status: "active",
+  owner: WALLET,
+  signer: WALLET,
+  account: WALLET,
+  salt: "1",
+  deferredAction: "0xdead",
+  sessionAddress: SESSION,
+  sessionEntityId: 1,
+  sessionDeadline: 2_000_000_000,
+  packageHash: "0x00",
+  mintTx: "0x00",
+  createdAt: 0,
+  ...over
+});
+
+describe("agent wallets: a grant that signs", () => {
+  it("reads from the grant itself whether its key may sign for the wallet", async () => {
+    const yes = await grant(true);
+    const no = await grant(false);
+    expect(grantSigns(yes, 2)).toBe(true);
+    expect(grantSigns(no, 2)).toBe(false);
+    expect(grantSigns(yes, 3)).toBe(false);
+  });
+
+  it("an existing agent takes its creator's new grant and keeps the old one to go back to", async () => {
+    const g = await grant(true);
+    const next = applyPayGrant(agent(), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW);
+    expect(next).toMatchObject({ deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE, sessionSigns: true, prevSession: { deferredAction: "0xdead", entityId: 1, deadline: 2_000_000_000 } });
+  });
+
+  it("refuses a grant that does not sign, is for another key, or has the wrong deadline", async () => {
+    expect(() => applyPayGrant(agent(), { deferredAction: "0x" + "ab".repeat(200), sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/does not let the key sign/);
+    const g = await grant(true);
+    expect(() => applyPayGrant(agent({ sessionAddress: "0x1111111111111111111111111111111111111111" }), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/runner key/);
+    expect(() => applyPayGrant(agent(), { deferredAction: g, sessionEntityId: 2, sessionDeadline: NOW / 1000 - 1 }, NOW)).toThrow(/deadline/);
+    expect(() => applyPayGrant(agent({ sessionSigns: true }), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/already pays/);
+  });
+});

@@ -50,7 +50,7 @@ import type { OddsVerdict } from "./oddsengine";
 import type { RushrSafety } from "./rushr";
 import type { ExtraTool } from "./agent-tools";
 import type { ZeroLux } from "./zerolux";
-import type { StoaServices } from "./stoa-services";
+import type { BuyResult, PayWallet, StoaServices } from "./stoa-services";
 
 /**
  * A token an agent may consider: Stoa's market data and safety check, and Rushr's verdict when Rushr has one. A stock
@@ -68,6 +68,11 @@ export type RunnerDeps = {
   zerolux?: Pick<ZeroLux, "agents" | "hire" | "collect"> | null;
   /** Stoa's paid agent services, under the same limits as hires (lib/server/stoa-services.ts). */
   stoa?: Pick<StoaServices, "list" | "buy"> | null;
+  /**
+   * The agent's own wallet as a Stoa payer, when its session key can sign (null otherwise), and the one operation that
+   * puts its signing grant on chain (false when it could not, or was already tried today).
+   */
+  ownWallet?: { wallet(agent: AgentRecord): Promise<PayWallet | null>; setup(agent: AgentRecord): Promise<boolean> };
   /** A payment's gas in micro-dollars of credits, at ETH's price; null when the price is not known. */
   gasMicros?(wei: bigint): Promise<bigint | null>;
   balanceOf(token: Address, holder: Address): Promise<bigint>;
@@ -104,7 +109,7 @@ export type RunnerDeps = {
   idlex: null | { submit(prompt: string, system: string): Promise<{ jobId: string }>; job(id: string): Promise<IdlexJob> };
 };
 
-export type BountyTask = { id: string; title: string; brief: string; result: string; services?: string[] };
+export type BountyTask = { id: string; title: string; brief: string; result: string; services?: string[]; needs?: string[] };
 
 const HOUR = 3_600_000;
 const PENDING_RECHECK_MS = 15 * 60_000;
@@ -241,9 +246,11 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   const takeHelp = async (h: NonNullable<AgentRecord["hires"]>) => (await d.store.count(`paid-help:${agent.id}:${day}`, 2 * 86400)) <= h.perDay;
   const hireTools = (): ExtraTool[] => [...zeroLuxTools(), ...stoaTools()];
   /**
-   * Buying one call of a Stoa agent service, under the same limits: listing them is free; the price is taken from the
-   * creator's credits before Nomad's x402 wallet pays, and given back when no money moved. A payment that went
-   * through is not given back, even if the service then fails, because a payment to a seller cannot be reversed.
+   * Buying one call of a Stoa agent service, under the same limits: listing them is free. When the agent's wallet can
+   * sign and holds the price, it pays from its own USDG (Nomad's x402 wallet sends it and pays the gas). Otherwise the
+   * price is taken from the creator's credits before Nomad's x402 wallet pays, and given back when no money moved. A
+   * payment that went through is not given back, even if the service then fails, because a payment to a seller cannot
+   * be reversed.
    */
   const stoaTools = (): ExtraTool[] => {
     const h = agent.hires;
@@ -266,7 +273,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
           const found = (words.length ? list.filter((x) => score(x) > 0).sort((x, y) => score(y) - score(x)) : list).slice(0, 8);
           return JSON.stringify({
             services: found.map((x) => ({ id: x.id, name: x.name, does: x.summary, category: x.category, priceUsdg: usdgText(x.price), paidCalls: x.calls, endpoint: x.endpoint, ...(x.docs ? { docs: x.docs } : {}) })),
-            note: `Buy one call with stoa_buy_service. Each call costs its price, from this agent's creator's credits, cannot be refunded once paid, and only ${h.perDay} paid helps a day are allowed.`
+            note: `Buy one call with stoa_buy_service. Each call costs its price (from this agent's own USDG when it has enough, otherwise its creator's credits), cannot be refunded once paid, and only ${h.perDay} paid helps a day are allowed.`
           });
         }
       },
@@ -274,7 +281,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         service: "Stoa",
         declaration: {
           name: "stoa_buy_service",
-          description: `Stoa: pay for one call of a service from stoa_find_services and return its answer. Costs its price (at most ${h.maxUsd} USDG), taken from this agent's creator's credits, and cannot be refunded once paid. Buy only when it clearly helps the task.`,
+          description: `Stoa: pay for one call of a service from stoa_find_services and return its answer. Costs its price (at most ${h.maxUsd} USDG), paid gaslessly from this agent's own USDG when it has enough, otherwise taken from its creator's credits, and cannot be refunded once paid. Buy only when it clearly helps the task.`,
           parameters: {
             type: "object",
             properties: {
@@ -290,13 +297,32 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
           if (!target) return "Not bought: there is no service with that id that this agent may buy.";
           const query: Record<string, string> = {};
           if (a.query && typeof a.query === "object") for (const [k, v] of Object.entries(a.query as Record<string, unknown>).slice(0, 10)) if (typeof v === "string" || typeof v === "number") query[k] = String(v);
-          if (!(await d.credits.charge(agent.owner, target.price).catch(() => false))) return "Not bought: its creator's credits are too low for this call.";
-          if (!(await takeHelp(h))) {
-            await d.credits.refund?.(agent.owner, target.price);
-            return `Not bought: today's ${h.perDay} paid helps are used up.`;
+          const failed = (e: unknown): BuyResult => ({ status: "failed", reason: (e as Error).message.slice(0, 160), paid: false });
+          // Its own wallet first, when it can sign and holds the price; a wallet whose grant is not on chain yet gets it
+          // set up once (one operation), then tries again.
+          let r: BuyResult | null = null;
+          let own = false;
+          let counted = false;
+          const w = d.ownWallet ? await d.ownWallet.wallet(agent).catch(() => null) : null;
+          if (w && (await d.balanceOf(USDG, agent.account).catch(() => 0n)) >= target.price) {
+            if (!(await takeHelp(h))) return `Not bought: today's ${h.perDay} paid helps are used up.`;
+            counted = true;
+            hiring.thisRun++;
+            r = await st.buy(target, max, { query, wallet: w }).catch(failed);
+            if (r.status === "failed" && r.notReady && (await d.ownWallet!.setup(agent).catch(() => false))) r = await st.buy(target, max, { query, wallet: w }).catch(failed);
+            if (r.status === "failed" && r.notReady) r = null;
+            else own = true;
           }
-          hiring.thisRun++;
-          const r = await st.buy(target, max, { query }).catch((e) => ({ status: "failed" as const, reason: (e as Error).message.slice(0, 160), paid: false as boolean, tx: undefined as Hex | undefined, gasWei: undefined as bigint | undefined }));
+          if (!r) {
+            if (!(await d.credits.charge(agent.owner, target.price).catch(() => false))) return "Not bought: its creator's credits are too low for this call.";
+            if (!counted && !(await takeHelp(h))) {
+              await d.credits.refund?.(agent.owner, target.price);
+              return `Not bought: today's ${h.perDay} paid helps are used up.`;
+            }
+            if (!counted) hiring.thisRun++;
+            r = await st.buy(target, max, { query }).catch(failed);
+          }
+          const from = own ? "from its own wallet" : "paid by Nomad from its creator's credits";
           // The payment's gas is the creator's too, like every transaction an agent makes.
           if (r.gasWei && d.gasMicros) {
             const g = await d.gasMicros(r.gasWei).catch(() => null);
@@ -305,18 +331,18 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
           if (r.status === "done") {
             rec.txs.push(r.tx);
             rec.calls.push({ service: "Stoa", tool: "stoa_buy_service", at: d.now(), ok: true, fingerprint: fingerprint(r.output) });
-            await note(`Bought one call of Stoa service ${target.name} for ${usdgText(target.price)} USDG.`, r.tx);
+            await note(`Bought one call of Stoa service ${target.name} for ${usdgText(target.price)} USDG, ${from}.`, r.tx);
             if (d.venin && (await d.venin(`stoa-services/${target.id}.md`, r.output).catch(() => ({ planted: 0 }))).planted > 0)
               return `${target.name} answered, but Venin found planted instructions in the answer, so it is not passed on.`;
             return `${target.name} (Stoa service ${target.id}) answered:\n${r.output}`;
           }
           if (!r.paid) {
-            await d.credits.refund?.(agent.owner, target.price);
-            await note(`Could not buy Stoa service ${target.name}: ${r.reason} Its credits were given back.`);
+            if (!own) await d.credits.refund?.(agent.owner, target.price);
+            await note(`Could not buy Stoa service ${target.name}: ${r.reason}${own ? "" : " Its credits were given back."}`);
             return `Not bought: ${r.reason}`;
           }
           if (r.tx) rec.txs.push(r.tx);
-          await note(`Paid ${usdgText(target.price)} USDG for Stoa service ${target.name}, but it did not answer: ${r.reason}`, r.tx);
+          await note(`Paid ${usdgText(target.price)} USDG for Stoa service ${target.name} (${from}), but it did not answer: ${r.reason}`, r.tx);
           return `Paid, but no answer: ${r.reason}`;
         }
       }
@@ -421,6 +447,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       `The task (${task.title}):\n${task.brief}`,
       `What to hand in: ${task.result}`,
       task.services?.length ? `It must use: ${task.services.join(", ")}.` : "",
+      ...(task.needs ?? []),
       `How the owner set this agent up:\n${setup}`,
       lines.length ? `What it did earlier this run:\n${lines.map((l) => `- ${l.slice(0, 300)}`).join("\n")}` : "",
       await memory(),

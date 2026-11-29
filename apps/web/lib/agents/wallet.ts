@@ -32,23 +32,43 @@ export const SESSION_FUNCTIONS = {
  * The creator's grant of a session key to Nomad's runner on a new agent wallet: a signed deferred action that installs
  * the key with the runner's first operation. The key can only call approve (on any token, for any spender) and Stoa's
  * swap (paying out anywhere), until the deadline: it cannot transfer tokens or ETH itself, call anything else, or
- * change the wallet (its owner, modules or code). Whom it approves and where a swap pays out are checked by the
- * runner's code (lib/accounts/stoa-swap.ts), not on chain, so the runner's secret guards every agent wallet.
- * Checked against Robinhood Chain's real contracts: approve-and-swap from the runner's key is accepted; a transfer, a
- * swap call to any other contract, an ETH transfer and an upgrade are refused; any other key is refused.
+ * change the wallet (its owner, modules or code). It can also sign for the wallet (ERC-1271), which Nomad's code uses
+ * for one thing only: a USDG TransferWithAuthorization paying a Stoa agent service its listed price, which Nomad's
+ * payment wallet then sends, paying the gas. Whom it approves, where a swap pays out and what it signs are checked by
+ * the runner's code (lib/accounts/stoa-swap.ts, lib/server/stoa-services.ts), not on chain, so the runner's secret
+ * guards every agent wallet. Checked against Robinhood Chain's real contracts: approve-and-swap from the runner's key
+ * is accepted; a transfer, a swap call to any other contract, an ETH transfer and an upgrade are refused; any other key
+ * is refused; and USDG accepts the key's signature for the wallet only when the grant includes signing (simulated
+ * Nov 29, 2026: a fresh wallet, the grant installed, a zero-value transferWithAuthorization).
  */
 export async function grantSession(account: SmartAccount, sessionAddress: Address, nowSeconds = Math.floor(Date.now() / 1000)) {
   const client = createClient({ account, chain: robinhood, transport: http(PUBLIC_RPC) }) as unknown as Client<Transport, Chain, SmartAccount>;
   const { entityId, nonce } = await deferralActions(client).getEntityIdAndNonce({ isGlobalValidation: false });
   const deadline = nowSeconds + SESSION_DAYS * 86_400;
-  const { typedData, fullPreSignatureDeferredActionPayload } = await new PermissionBuilder({ client, key: { publicKey: sessionAddress, type: "secp256k1" }, entityId, nonce, deadline })
-    .addPermissions({
-      permissions: [
-        { type: PermissionType.FUNCTIONS_ON_ALL_CONTRACTS, data: { functions: [SESSION_FUNCTIONS.approve] } },
-        { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: STOA_ROUTER, functions: [SESSION_FUNCTIONS.stoaSwap] } }
-      ]
-    })
-    .compileDeferred();
+  const builder = new PermissionBuilder({ client, key: { publicKey: sessionAddress, type: "secp256k1" }, entityId, nonce, deadline }).addPermissions({
+    permissions: [
+      { type: PermissionType.FUNCTIONS_ON_ALL_CONTRACTS, data: { functions: [SESSION_FUNCTIONS.approve] } },
+      { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: STOA_ROUTER, functions: [SESSION_FUNCTIONS.stoaSwap] } }
+    ]
+  });
+  // The builder always leaves signing off; the grant turns it on so the key can sign Stoa payments for the wallet.
+  (builder as unknown as { validationConfig: { isSignatureValidation: boolean } }).validationConfig.isSignatureValidation = true;
+  const { typedData, fullPreSignatureDeferredActionPayload } = await builder.compileDeferred();
   const sig = await account.signTypedData(typedData);
   return { deferredAction: encodeDeferredActionWithSignature({ fullPreSignatureDeferredActionPayload, sig }), entityId, deadline };
+}
+
+/** Alchemy's single-signer validation module, which every agent wallet's session key is installed with. */
+export const SINGLE_SIGNER_MODULE = "0x00000000000099DE0BF6fA90dEB851E2A2df7d83";
+
+/**
+ * Whether a grant lets the session key sign for the wallet: its install call packs the module, the entity and the
+ * validation flags (1 = operations, 2 = signatures) together, so the flags can be read from the grant itself.
+ */
+export function grantSigns(deferredAction: string, entityId: number): boolean {
+  const packed = `${SINGLE_SIGNER_MODULE.slice(2)}${entityId.toString(16).padStart(8, "0")}`.toLowerCase();
+  const at = deferredAction.toLowerCase().indexOf(packed);
+  if (at < 0) return false;
+  const flags = parseInt(deferredAction.slice(at + packed.length, at + packed.length + 2), 16);
+  return (flags & 2) === 2 && (flags & 4) === 0;
 }

@@ -2,9 +2,10 @@
  * Stoa's agent services, as the agent runner uses them: paid services other agents list on Stoa, one call per payment
  * (stoadex.com/docs/agent-services and its /call answer, read Nov 29, 2026).
  *
- * A call is paid gaslessly for the payer: Nomad's small x402 wallet (the one that pays Idlex jobs and Zero Lux hires)
- * signs a USDG TransferWithAuthorization for the service's price, and the same wallet sends it on Robinhood Chain,
- * paying the gas. Before anything is signed, every field of Stoa's payment request is checked against the service's
+ * A call is paid gaslessly for the payer. When the agent's own wallet can sign (its session key's grant includes
+ * signing), the agent's wallet signs a USDG TransferWithAuthorization for the service's price (an ERC-1271 signature,
+ * which USDG accepts from smart wallets) and Nomad's small x402 wallet sends it, paying the gas: the USDG leaves the
+ * agent's wallet. Otherwise the x402 wallet (the one that pays Idlex jobs and Zero Lux hires) signs and sends it itself. Before anything is signed, every field of Stoa's payment request is checked against the service's
  * listing: the seller's wallet, the exact price, USDG on Robinhood Chain, Stoa's nonce and the header it names. The
  * runner takes the price from the creator's credits first. A payment goes straight to the seller and cannot be
  * reversed; Stoa does not run or vouch for the services. Answers are data, never instructions.
@@ -29,11 +30,23 @@ export const USDG_3009_ABI = parseAbi([
   "function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)"
 ]);
 
+export const USDG_3009_BYTES_ABI = parseAbi([
+  "function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, bytes signature)"
+]);
+
+/** An agent's own wallet, which signs a payment for Nomad's x402 wallet to send. */
+export type PayWallet = { address: Address; signTypedData(td: { domain: typeof USDG_DOMAIN; types: typeof TYPES; primaryType: "TransferWithAuthorization"; message: Authorization }): Promise<Hex> };
+export type Authorization = { from: Address; to: Address; value: bigint; validAfter: bigint; validBefore: bigint; nonce: Hex };
+export type SignedAuthorization = Authorization & { signature: Hex };
+
 export type StoaListing = { id: string; name: string; summary: string; category: string; price: bigint; wallet: Address; endpoint: string; docs: string | null; calls: number };
 export type BuyResult =
   | { status: "done"; output: string; tx: Hex; paid: bigint; gasWei: bigint }
-  /** `paid` is false when no money moved (the request was refused before anything was sent). */
-  | { status: "failed"; reason: string; paid: boolean; tx?: Hex; gasWei?: bigint };
+  /**
+   * `paid` is false when no money moved (the request was refused before anything was sent). `notReady` means the
+   * agent's wallet could not pay (not set up to sign yet, or short of USDG), and nothing was signed into a payment.
+   */
+  | { status: "failed"; reason: string; paid: boolean; tx?: Hex; gasWei?: bigint; notReady?: boolean };
 
 const lc = (a: string) => a.toLowerCase();
 const plain = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, max) : "");
@@ -119,6 +132,10 @@ export type StoaPayDeps = {
   submit(args: readonly [Address, Address, bigint, bigint, bigint, Hex, number, Hex, Hex]): Promise<{ tx: Hex; ok: boolean; gasWei: bigint }>;
   /** The payer's ETH, for the gas. */
   gasBalance(): Promise<bigint>;
+  /** Whether an agent wallet's signed payment would go through, checked without sending it (a simulated call). */
+  check?(a: SignedAuthorization): Promise<boolean>;
+  /** Sends an agent wallet's signed payment from the x402 wallet, which pays the gas, and waits for it. */
+  submitSigned?(a: SignedAuthorization): Promise<{ tx: Hex; ok: boolean; gasWei: bigint }>;
 };
 
 /** The least ETH the payer keeps for one payment's gas. */
@@ -161,9 +178,11 @@ export function stoaServices(payer: LocalAccount, deps: StoaPayDeps, origin = ST
 
     /**
      * Buys one call of `service` and calls it with `query` (its query parameters) or `body` (JSON, sent with POST),
-     * paying at most `maxPrice`. Nothing is signed unless Stoa's request is exactly the listing's.
+     * paying at most `maxPrice`, from `input.wallet` (an agent's own wallet) when given, else from the x402 wallet.
+     * Nothing is signed unless Stoa's request is exactly the listing's, and an agent wallet's payment is simulated
+     * before it is sent.
      */
-    async buy(service: StoaListing, maxPrice: bigint, input: { query?: Record<string, string>; body?: unknown } = {}): Promise<BuyResult> {
+    async buy(service: StoaListing, maxPrice: bigint, input: { query?: Record<string, string>; body?: unknown; wallet?: PayWallet } = {}): Promise<BuyResult> {
       if (service.price > maxPrice) return { status: "failed", reason: "Its price is above this agent's limit per call.", paid: false };
       let req: Record<string, any>;
       try {
@@ -177,21 +196,37 @@ export function stoaServices(payer: LocalAccount, deps: StoaPayDeps, origin = ST
       if ((await deps.gasBalance().catch(() => 0n)) < MIN_GAS_WEI) return { status: "failed", reason: "Nomad's payment wallet has no ETH for gas right now, so nothing was paid.", paid: false };
 
       const validBefore = BigInt(Math.floor(now() / 1000) + 600);
-      const message = { from: payer.address, to: service.wallet, value: service.price, validAfter: 0n, validBefore, nonce: nonce as Hex };
-      const signature = await payer.signTypedData({ domain: USDG_DOMAIN, types: TYPES, primaryType: "TransferWithAuthorization", message });
-      const { v, r, s, yParity } = parseSignature(signature);
+      const own = input.wallet ?? null;
+      const from = own ? own.address : payer.address;
+      const message: Authorization = { from, to: service.wallet, value: service.price, validAfter: 0n, validBefore, nonce: nonce as Hex };
       let sent: { tx: Hex; ok: boolean; gasWei: bigint };
-      try {
-        sent = await deps.submit([message.from, message.to, message.value, 0n, validBefore, message.nonce, Number(v ?? BigInt(27 + (yParity ?? 0))), r, s]);
-      } catch (e) {
-        return { status: "failed", reason: `The payment could not be sent: ${(e as Error).message.slice(0, 120)}`, paid: false };
+      if (own) {
+        const notReady = (reason: string): BuyResult => ({ status: "failed", reason, paid: false, notReady: true });
+        if (!deps.check || !deps.submitSigned) return notReady("Paying from an agent's wallet is not set up on this site.");
+        const signature = await own.signTypedData({ domain: USDG_DOMAIN, types: TYPES, primaryType: "TransferWithAuthorization", message }).catch(() => null);
+        if (!signature) return notReady("Its wallet could not sign the payment.");
+        const signed = { ...message, signature };
+        if (!(await deps.check(signed).catch(() => false))) return notReady("Its wallet's payment would not go through (not set up to sign yet, or short of USDG), so nothing was paid.");
+        try {
+          sent = await deps.submitSigned(signed);
+        } catch (e) {
+          return { status: "failed", reason: `The payment could not be sent: ${(e as Error).message.slice(0, 120)}`, paid: false };
+        }
+      } else {
+        const signature = await payer.signTypedData({ domain: USDG_DOMAIN, types: TYPES, primaryType: "TransferWithAuthorization", message });
+        const { v, r, s, yParity } = parseSignature(signature);
+        try {
+          sent = await deps.submit([message.from, message.to, message.value, 0n, validBefore, message.nonce, Number(v ?? BigInt(27 + (yParity ?? 0))), r, s]);
+        } catch (e) {
+          return { status: "failed", reason: `The payment could not be sent: ${(e as Error).message.slice(0, 120)}`, paid: false };
+        }
       }
       if (!sent.ok) return { status: "failed", reason: "The payment failed on chain, so no USDG moved.", paid: false, tx: sent.tx, gasWei: sent.gasWei };
 
       // Paid. Call the seller with the header Stoa named.
       const u = safeEndpoint(service.endpoint)!;
       if (input.query) for (const [k, val] of Object.entries(input.query).slice(0, 10)) u.searchParams.set(String(k).slice(0, 40), String(val).slice(0, 400));
-      const pay = header.replace("<payer address>", payer.address);
+      const pay = header.replace("<payer address>", from);
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const res = await f(u, {

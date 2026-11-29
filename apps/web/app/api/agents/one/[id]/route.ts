@@ -1,13 +1,13 @@
 /**
  * One agent: what anyone may see of it (GET), and its creator's own requests (POST, signed by the creator's Google
  * wallet, which owns the agent's wallet): see its moves, reports and holdings; pause, resume or set how often it runs;
- * read or change its instructions.
+ * read or change its instructions; let it pay Stoa services from its own wallet (a new grant that adds signing).
  */
 import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
-import { agentEnv, ownerAgent, publicAgent } from "@/lib/server/agent-api";
-import { hiresAction, ownerActionMessage, RUN_EVERY_HOURS, validHires, type HireLimits } from "@/lib/agents/shared";
+import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
+import { hiresAction, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, validHires, type HireLimits } from "@/lib/agents/shared";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +29,17 @@ export async function POST(req: Request, ctx: Ctx) {
   if (!env || !/^\d{1,30}$/.test(id)) return json({ error: "Not found." }, 404);
   const a = await env.store.get(id);
   if (!a) return json({ error: "Not found." }, 404);
-  let b: { action?: string; at?: number; signature?: string; runEveryHours?: number; instructions?: string; hires?: { perDay?: unknown; maxUsd?: unknown } | null };
+  let b: {
+    action?: string;
+    at?: number;
+    signature?: string;
+    runEveryHours?: number;
+    instructions?: string;
+    hires?: { perDay?: unknown; maxUsd?: unknown } | null;
+    deferredAction?: unknown;
+    sessionEntityId?: unknown;
+    sessionDeadline?: unknown;
+  };
   try {
     b = await req.json();
   } catch {
@@ -57,7 +67,9 @@ export async function POST(req: Request, ctx: Ctx) {
             ? `set instructions ${keccak256(toHex(text))}`
             : b.action === "hires"
               ? hiresAction(hires)
-              : null;
+              : b.action === "pay-grant" && typeof b.deferredAction === "string"
+                ? payGrantAction(b.deferredAction)
+                : null;
   if (!action) return json({ error: "Unknown change." }, 400);
   const at = Number(b.at);
   if (!Number.isFinite(at) || Math.abs(Date.now() - at) > 10 * 60_000) return json({ error: "The signature is too old. Try again." }, 400);
@@ -68,6 +80,17 @@ export async function POST(req: Request, ctx: Ctx) {
   // Its instructions are private: only its creator reads or changes them. A Trader follows Nomad's rules instead.
   if (b.action === "read") return json({ instructions: a.instructions ?? "" });
   if (b.action === "view") return json({ agent: ownerAgent(a), moves: await env.store.moves(id, 30), positions: await env.store.positions(id) });
+  if (b.action === "pay-grant") {
+    try {
+      const next = applyPayGrant(a, b);
+      await env.store.save(next);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator let it pay Stoa services from its own wallet. Its next operation sets that up on chain." });
+      return json({ agent: ownerAgent(next) });
+    } catch (e) {
+      if (e instanceof AgentApiError) return json({ error: e.message }, e.status);
+      throw e;
+    }
+  }
   if (b.action === "instructions") {
     if (a.template === "trader") return json({ error: "A Trader follows Nomad's trading rules and has no instructions to edit." }, 400);
     if (a.template === "blank" && !text) return json({ error: "Instructions must be 1 to 4,000 characters." }, 400);

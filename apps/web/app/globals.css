@@ -2202,6 +2202,10 @@ html[data-theme="dark"] .acct-balance { background: #2a2925; color: #f3f2ee; }
     flex-basis: 100%;
   }
 }
+.bounty-hosted-note {
+  display: block;
+  margin-top: 8px;
+}
 .bounty-checks {
   margin: 0;
   padding-left: 18px;

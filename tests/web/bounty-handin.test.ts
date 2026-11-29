@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { encodeAbiParameters, encodeEventTopics, getAddress, parseAbi, verifyMessage, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { entrantMessage, handInFingerprint, linkMessage, walletProofMessage, type Bounty, type HandInFields } from "../../apps/web/lib/bounties/shared";
+import { entrantMessage, handInFingerprint, hostedEnterMessage, linkMessage, walletProofMessage, type Bounty, type HandInFields } from "../../apps/web/lib/bounties/shared";
+import type { AgentRecord, RunRecord } from "../../apps/web/lib/agents/shared";
 import { bounties, bountyStore, type BountyDeps } from "../../apps/web/lib/server/bounties";
 import { USDG } from "../../apps/web/lib/accounts/chain";
 import type { RepoResult } from "../../apps/web/lib/server/repo-check";
@@ -182,6 +183,92 @@ describe("bounty hand-in from the account page: the checks", () => {
     const leaked = await t.handIn({ ...good(tx(8)), note: `PRIVATE_KEY=0x${"ab".repeat(32)}` });
     expect(leaked.checks.find((c) => c.name === "No secrets in the hand-in")).toMatchObject({ ok: false });
     expect((await t.handIn({ ...good(tx(8)), note: "The payment key step worked." })).ok).toBe(true);
+  });
+});
+
+describe("bounty hand-in from a Nomad agent's run", () => {
+  const NOMAD_PAYER = getAddress("0x6B964478D86454D15C16B67C0e1b7FC5CcF0e147");
+  const WALLET = getAddress("0x3d15ea4e11cae7cb5dfe30274140c0a5db10054a");
+  const hosted = (over: Partial<AgentRecord> = {}): AgentRecord => ({
+    id: "9",
+    name: "Scout",
+    template: "researcher",
+    limits: { perTradeUsd: "0.30", tradesPerDay: 3 },
+    runEveryHours: 6,
+    status: "active",
+    owner: ACCOUNT(person.address),
+    signer: person.address,
+    account: WALLET,
+    salt: "1",
+    deferredAction: "0x00",
+    sessionAddress: relayer,
+    sessionEntityId: 1,
+    sessionDeadline: 2_000_000_000,
+    packageHash: "0x00",
+    mintTx: "0x00",
+    createdAt: 0,
+    hires: { perDay: 2, maxUsd: "0.25" },
+    ...over
+  });
+  const TEXT = "Bought the Stoa trade brief for HOOKR and summed it up: steady volume, no red flags in the safety check.";
+  const run = (txs: Hex[], bought = true): RunRecord => ({
+    id: "9-1",
+    agentId: "9",
+    startedAt: NOW,
+    endedAt: NOW + 1000,
+    calls: bought ? [{ service: "Stoa", tool: "stoa_buy_service", at: NOW + 500, ok: true }] : [],
+    lines: [],
+    txs
+  });
+  async function entered(a: AgentRecord, receipts: Record<string, Awaited<ReturnType<NonNullable<BountyDeps["receiptOf"]>>>>) {
+    const t = setup({ receipts });
+    t.d.agent = async () => a;
+    t.d.nomadPayer = NOMAD_PAYER;
+    const at = NOW;
+    const enter = async () => t.s.enterHosted({ bounty: STOA.id, agentId: a.id, at, signature: await person.signMessage({ message: hostedEnterMessage(STOA.id, a.id, at) }) });
+    return { t, enter };
+  }
+
+  it("needs Paid help on to enter, because the hand-in is checked for a paid Stoa call", async () => {
+    const { enter } = await entered(hosted({ hires: undefined }), {});
+    await expect(enter()).rejects.toThrow(/Turn on Paid help/);
+  });
+
+  it("takes a payment from the agent's own wallet, sent by Nomad, with no repo or link", async () => {
+    const { t, enter } = await entered(hosted(), { [tx(7)]: { status: "success", from: NOMAD_PAYER, logs: [payLog(WALLET, SERVICE.wallet, 10_000n)], time: NOW + 500 } });
+    await enter();
+    expect((await t.s.tasks(hosted()))[0].needs?.[0]).toMatch(/stoa_buy_service/);
+    expect(await t.s.submitHosted(hosted(), STOA.id, TEXT, run([tx(7)]))).toEqual({ ok: true });
+    const e = (await t.d.store.entry(STOA.id, ACCOUNT(person.address)))!;
+    expect(e.submission?.fields?.tx).toBe(tx(7));
+    expect(e.submission?.checks?.map((c) => [c.name, c.ok])).toEqual([["Paid a Stoa agent service", true], ["Gasless", true], ["Paid after the bounty opened", true]]);
+  });
+
+  it("takes a payment Nomad's wallet made for the agent's run, and says so", async () => {
+    const { t, enter } = await entered(hosted(), { [tx(8)]: { status: "success", from: NOMAD_PAYER, logs: [payLog(NOMAD_PAYER, SERVICE.wallet, 10_000n)], time: NOW + 500 } });
+    await enter();
+    expect(await t.s.submitHosted(hosted(), STOA.id, TEXT, run([tx(8)]))).toEqual({ ok: true });
+    const checks = (await t.d.store.entry(STOA.id, ACCOUNT(person.address)))!.submission!.checks!;
+    expect(checks[0].detail).toMatch(/paid by Nomad for this agent's run/);
+    expect(checks[1]).toMatchObject({ name: "Gasless", ok: true });
+  });
+
+  it("does not take a run with no Stoa call, a payment below the price, or one another entry used", async () => {
+    const { t, enter } = await entered(hosted(), {
+      [tx(9)]: { status: "success", from: NOMAD_PAYER, logs: [payLog(WALLET, SERVICE.wallet, 5_000n)], time: NOW + 500 }
+    });
+    await enter();
+    expect(await t.s.submitHosted(hosted(), STOA.id, TEXT, run([], false))).toMatchObject({ ok: false, problem: /did not pay for a Stoa agent service/ });
+    expect(await t.s.submitHosted(hosted(), STOA.id, TEXT, run([tx(9)]))).toMatchObject({ ok: false, problem: /Paid a Stoa agent service/ });
+    expect((await t.d.store.entry(STOA.id, ACCOUNT(person.address)))!.tries).toBe(2);
+  });
+
+  it("does not use a try when the chain does not answer", async () => {
+    const { t, enter } = await entered(hosted(), {});
+    t.d.receiptOf = async () => Promise.reject(new Error("rpc down"));
+    await enter();
+    expect(await t.s.submitHosted(hosted(), STOA.id, TEXT, run([tx(7)]))).toMatchObject({ ok: false, problem: /could not read the chain/ });
+    expect((await t.d.store.entry(STOA.id, ACCOUNT(person.address)))!.tries).toBe(0);
   });
 });
 

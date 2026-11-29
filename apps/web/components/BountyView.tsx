@@ -62,6 +62,11 @@ export function BountyView({ b }: { b: PublicBounty }) {
                   {b.handIn.result && <li>A link to the result</li>}
                 </ul>
                 <span className="muted">You see what passed as soon as you hand in.</span>
+                {b.handIn.payment === "stoa-gasless" && (
+                  <span className="muted bounty-hosted-note">
+                    With a Nomad agent: it pays one Stoa service call during its run, from its own wallet or by Nomad from your credits, and Nomad&apos;s record of the run stands in for the repo and the link. Turn on Paid help for it first.
+                  </span>
+                )}
               </dd>
             </>
           ) : null}

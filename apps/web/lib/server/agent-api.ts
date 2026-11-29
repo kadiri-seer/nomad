@@ -1,8 +1,10 @@
 /** What the agent routes share: building the runner from the deployment's settings, and checking a registration. */
-import { createWalletClient, decodeEventLog, getAddress, http, isAddress, parseAbi, verifyMessage, type Address, type Hex } from "viem";
+import { createWalletClient, decodeEventLog, encodeFunctionData, erc20Abi, getAddress, http, isAddress, parseAbi, verifyMessage, type Address, type Hex } from "viem";
+import { toModularAccountV2 } from "@alchemy/smart-accounts";
 import { AGENTS_CONTRACT } from "../economy";
 import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, RUN_EVERY_HOURS, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type RunRecord, type Template } from "../agents/shared";
-import { NOMAD, PUBLIC_RPC, TREASURY, USDG } from "../accounts/chain";
+import { NOMAD, PUBLIC_RPC, STOA_ROUTER, TREASURY, USDG } from "../accounts/chain";
+import { grantSigns } from "../agents/wallet";
 import { redisFromEnv } from "../redis";
 import { balanceOf as creditBalance, chargeRun, gasCharge, refundRun } from "./credits";
 import { ethUsd, sponsorDeps } from "./account-routes";
@@ -18,7 +20,7 @@ import { idlexPayer, runnerSecret, sessionSigner } from "./runner-keys";
 import { buildCandidates, buildStockCandidates, type RunnerDeps } from "./runner";
 import { stoa } from "./stoa";
 import { zerolux, ZEROLUX_FACTORY_ABI } from "./zerolux";
-import { stoaServices, USDG_3009_ABI } from "./stoa-services";
+import { stoaServices, USDG_3009_ABI, USDG_3009_BYTES_ABI, type PayWallet, type SignedAuthorization } from "./stoa-services";
 import { robinhood } from "../accounts/client";
 import { isBetaTester } from "./beta";
 import { CREATE_BETA_ONLY } from "../agents/beta";
@@ -83,6 +85,11 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     // Hires are paid from the same small x402 wallet as Idlex jobs, and taken from the creator's credits first.
     // Stoa's agent services are paid from the same wallet, which also sends the payment (its gas is the creator's).
     stoa: process.env.AGENT_STOA_SERVICES !== "off" ? payStoa(idlexPayer(env.secret)) : null,
+    // An agent whose session key can sign pays Stoa from its own USDG; the x402 wallet still sends it.
+    ownWallet: {
+      wallet: (agent) => agentPayWallet(agent, env.secret),
+      setup: (agent) => setUpPaying(env, agent)
+    },
     gasMicros: async (wei) => gasCharge(wei, await ethUsd()),
     zerolux: process.env.AGENT_ZEROLUX !== "off" ? zerolux(idlexPayer(env.secret), { isAgentWallet: (factory, wallet) => client.readContract({ address: factory, abi: ZEROLUX_FACTORY_ABI, functionName: "isAgentWallet", args: [wallet] }) }) : null
   };
@@ -93,7 +100,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
  * it is waiting for, or its moves and reports: those are for its creator (ownerAgent, behind a signature).
  */
 export function publicAgent(a: AgentRecord) {
-  const { deferredAction: _d, instructions, pendingJob: _p, pendingHire: _h, ...rest } = a;
+  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, ...rest } = a;
   return { ...rest, hasInstructions: !!instructions };
 }
 
@@ -229,6 +236,7 @@ export async function checkRegistration(env: NonNullable<ReturnType<typeof agent
     sessionAddress: sessionSigner(env.secret, account).address,
     sessionEntityId: entity,
     sessionDeadline: b.sessionDeadline,
+    ...(grantSigns(b.deferredAction, entity) ? { sessionSigns: true } : {}),
     packageHash: pkg.hash,
     mintTx: b.mintTx as Hex,
     createdAt: now,
@@ -236,16 +244,98 @@ export async function checkRegistration(env: NonNullable<ReturnType<typeof agent
   };
 }
 
-/** Stoa's agent services, paid from Nomad's x402 wallet, which sends each payment itself. */
+/**
+ * Stoa's agent services, sent from Nomad's x402 wallet, which pays the gas: signed by that wallet itself, or by an
+ * agent's own wallet (an ERC-1271 signature, simulated first so nothing is sent that would fail).
+ */
 function payStoa(payer: ReturnType<typeof idlexPayer>) {
   const client = serverClient();
   const wallet = createWalletClient({ account: payer, chain: robinhood, transport: http(PUBLIC_RPC) });
+  const signedArgs = (a: SignedAuthorization) => [a.from, a.to, a.value, a.validAfter, a.validBefore, a.nonce, a.signature] as const;
+  const settle = async (tx: Hex) => {
+    const r = await client.waitForTransactionReceipt({ hash: tx, timeout: 60_000 });
+    return { tx, ok: r.status === "success", gasWei: r.gasUsed * r.effectiveGasPrice };
+  };
   return stoaServices(payer, {
     gasBalance: () => client.getBalance({ address: payer.address }),
     async submit(args) {
-      const tx = await wallet.writeContract({ address: USDG, abi: USDG_3009_ABI, functionName: "transferWithAuthorization", args });
-      const r = await client.waitForTransactionReceipt({ hash: tx, timeout: 60_000 });
-      return { tx, ok: r.status === "success", gasWei: r.gasUsed * r.effectiveGasPrice };
+      return settle(await wallet.writeContract({ address: USDG, abi: USDG_3009_ABI, functionName: "transferWithAuthorization", args }));
+    },
+    async check(a) {
+      await client.simulateContract({ account: payer.address, address: USDG, abi: USDG_3009_BYTES_ABI, functionName: "transferWithAuthorization", args: signedArgs(a) });
+      return true;
+    },
+    async submitSigned(a) {
+      return settle(await wallet.writeContract({ address: USDG, abi: USDG_3009_BYTES_ABI, functionName: "transferWithAuthorization", args: signedArgs(a) }));
     }
   });
+}
+
+/** An agent's own wallet as a Stoa payer: its session key signs for it, as the wallet's grant allows. */
+export async function agentPayWallet(agent: AgentRecord, secret: Hex): Promise<PayWallet | null> {
+  if (!agent.sessionSigns) return null;
+  const acct = await toModularAccountV2({
+    client: serverClient(),
+    owner: sessionSigner(secret, agent.account),
+    accountAddress: agent.account,
+    signerEntity: { entityId: agent.sessionEntityId, isGlobalValidation: false }
+  });
+  return { address: agent.account, signTypedData: (td) => acct.signTypedData(td) };
+}
+
+/**
+ * Puts an agent's signing grant on chain, so its wallet can sign payments: one operation that changes nothing (it
+ * sets the wallet's USDG allowance for Stoa's router to 0; a swap approves what it needs again), which deploys the
+ * wallet if needed and installs the grant with it. Its gas is the creator's, like any of the agent's operations. At
+ * most once a day. If the operation fails and the agent had an earlier grant, it goes back to that one.
+ */
+export async function setUpPaying(env: NonNullable<ReturnType<typeof agentEnv>>, agent: AgentRecord): Promise<boolean> {
+  if (!agent.sessionSigns) return false;
+  const day = new Date().toISOString().slice(0, 10);
+  if (!(await env.store.lock(`pay-setup:${agent.id}:${day}`, 86_400))) return false;
+  try {
+    const sender = await agentSender(agent, env.secret, env.sponsor, env.bundlerUrl);
+    await sender.send([{ to: USDG, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [STOA_ROUTER, 0n] }) }]);
+    if (agent.prevSession) {
+      delete agent.prevSession;
+      await env.store.save(agent);
+    }
+    return true;
+  } catch {
+    if (agent.prevSession) {
+      agent.deferredAction = agent.prevSession.deferredAction;
+      agent.sessionEntityId = agent.prevSession.entityId;
+      agent.sessionDeadline = agent.prevSession.deadline;
+      delete agent.prevSession;
+      delete agent.sessionSigns;
+      await env.store.save(agent);
+      await env.store.addMove(agent.id, { at: Date.now(), text: "Could not set up paying from its own wallet, so it keeps its earlier key. Paid help is paid by Nomad from your credits. Try again from its page." });
+    }
+    return false;
+  }
+}
+
+/**
+ * The creator's new grant for an existing agent, adding signing: checked to be a grant that signs, for the runner's
+ * key, with a fresh deadline. It replaces the agent's grant now (the runner's next operation installs it), and the
+ * old one is kept to go back to if that operation fails.
+ */
+export function applyPayGrant(a: AgentRecord, b: { deferredAction?: unknown; sessionEntityId?: unknown; sessionDeadline?: unknown }, now = Date.now()): AgentRecord {
+  const da = typeof b.deferredAction === "string" && /^0x[0-9a-fA-F]{200,4000}$/.test(b.deferredAction) ? (b.deferredAction as Hex) : null;
+  const entity = Number(b.sessionEntityId);
+  const deadline = Number(b.sessionDeadline);
+  const nowS = Math.floor(now / 1000);
+  if (!da || !Number.isInteger(entity) || entity < 1 || entity > 1000) throw new AgentApiError(400, "The new grant is not valid.");
+  if (!(deadline > nowS && deadline <= nowS + (SESSION_DAYS + 1) * 86_400)) throw new AgentApiError(400, "The new grant has the wrong deadline.");
+  if (!grantSigns(da, entity)) throw new AgentApiError(400, "That grant does not let the key sign for the wallet.");
+  if (!da.toLowerCase().includes(a.sessionAddress.slice(2).toLowerCase())) throw new AgentApiError(400, "That grant is not for Nomad's runner key.");
+  if (a.sessionSigns && !a.prevSession) throw new AgentApiError(409, "This agent already pays from its own wallet.");
+  return {
+    ...a,
+    prevSession: a.prevSession ?? { deferredAction: a.deferredAction, entityId: a.sessionEntityId, deadline: a.sessionDeadline },
+    deferredAction: da,
+    sessionEntityId: entity,
+    sessionDeadline: deadline,
+    sessionSigns: true
+  };
 }

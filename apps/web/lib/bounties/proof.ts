@@ -46,13 +46,17 @@ export type StoaService = { id: string; name: string; wallet: Address; price: st
 /**
  * Whether a transaction paid a Stoa agent service from `wallet`, gaslessly: a USDG transfer from the wallet to a
  * listed service's wallet for at least its price, sent by someone else (EIP-3009), after `sinceMs`.
+ *
+ * `paidByNomad`: `wallet` is Nomad's own payment wallet, which paid for a hosted agent's run (Nomad's record of the
+ * run says so) and sent the payment itself. The agent paid no gas, which is what counts for a hosted agent.
  */
 export function stoaPaymentChecks(
   r: { status: string; from: Address; logs: ReceiptLog[]; time: number },
   wallet: Address,
   usdg: Address,
   services: StoaService[],
-  sinceMs: number
+  sinceMs: number,
+  opts: { paidByNomad?: boolean } = {}
 ): { name: string; ok: boolean; detail?: string }[] {
   if (r.status !== "success") return [{ name: "Paid a Stoa agent service", ok: false, detail: "That transaction failed on chain." }];
   const paid: { to: string; value: bigint }[] = [];
@@ -80,9 +84,11 @@ export function stoaPaymentChecks(
   if (!paid.length) return [{ name: "Paid a Stoa agent service", ok: false, detail: "No USDG left your linked wallet in that transaction." }];
   return [
     service
-      ? { name: "Paid a Stoa agent service", ok: true, detail: `${service.name}, from your linked wallet` }
+      ? { name: "Paid a Stoa agent service", ok: true, detail: `${service.name}, ${opts.paidByNomad ? "paid by Nomad for this agent's run" : "from your linked wallet"}` }
       : { name: "Paid a Stoa agent service", ok: false, detail: "The USDG did not go to a Stoa service's wallet for its price." },
-    lc(r.from) !== lc(wallet) && !asAccount
+    opts.paidByNomad
+      ? { name: "Gasless", ok: true, detail: "Nomad's payment wallet paid and sent it for the agent, so the agent paid no gas" }
+      : lc(r.from) !== lc(wallet) && !asAccount
       ? { name: "Gasless", ok: true, detail: "Sent by someone else, so your wallet paid no gas" }
       : { name: "Gasless", ok: false, detail: "Your wallet sent this transaction itself. Sign a TransferWithAuthorization and let another wallet send it." },
     r.time >= sinceMs ? { name: "Paid after the bounty opened", ok: true } : { name: "Paid after the bounty opened", ok: false, detail: "This payment was made before the bounty opened." }

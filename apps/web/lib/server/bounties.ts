@@ -173,6 +173,8 @@ export type BountyDeps = {
   receiptOf?(tx: Hex): Promise<{ status: string; from: Address; logs: { address: Address; data: Hex; topics: Hex[] }[]; time: number } | null>;
   /** Stoa's listed agent services. */
   stoaServices?(): Promise<StoaService[]>;
+  /** Nomad's own payment wallet, which pays Stoa calls for hosted agents whose wallets cannot (yet). */
+  nomadPayer?: Address;
   /** Venin's count of planted instructions in a text. */
   venin(path: string, text: string): Promise<number>;
   /** How many secrets (keys, seed phrases, tokens) a text contains. */
@@ -332,6 +334,40 @@ export function bounties(d: BountyDeps) {
     if (bountyReviewers(b).includes(lc(e.owner))) throw new BountyError(403, "A bounty's sponsor and reviewers cannot enter it.");
     if ((await openEntriesOf(e.owner)) >= MAX_OPEN_ENTRIES) throw new BountyError(409, `An account can be in at most ${MAX_OPEN_ENTRIES} open bounties at a time.`);
     if (!(await d.store.create(e))) throw new BountyError(409, "Your account has already entered this bounty. Each account gets one entry.");
+  }
+
+  /**
+   * The gasless Stoa payment a hosted run made, with its checks: the first transaction in the run's record that paid a
+   * listed Stoa service its price after the bounty opened, from the agent's own wallet or by Nomad's payment wallet, and
+   * that is not part of another entry. "unavailable" when the chain or Stoa did not answer.
+   */
+  async function hostedStoaPayment(b: Bounty, agent: AgentRecord, rec: RunRecord): Promise<{ tx: Hex; checks: Check[] } | { problem: string } | "unavailable"> {
+    if (!rec.calls.some((c) => c.ok && c.tool === "stoa_buy_service")) return { problem: "it did not pay for a Stoa agent service call this run, which this bounty checks for" };
+    if (!d.receiptOf || !d.stoaServices) return "unavailable";
+    let services: StoaService[];
+    try {
+      services = await d.stoaServices();
+    } catch {
+      return "unavailable";
+    }
+    const taken = new Set((await d.store.entries(b.id)).filter((x) => lc(x.owner) !== lc(agent.owner)).flatMap((x) => (x.submission?.txs ?? []).map(lc)));
+    let last: Check[] | null = null;
+    for (const tx of rec.txs.slice(-10)) {
+      if (taken.has(lc(tx))) continue;
+      const receipt = await d.receiptOf(tx).catch(() => undefined);
+      if (receipt === undefined) return "unavailable";
+      if (!receipt) continue;
+      const own = stoaPaymentChecks(receipt, agent.account, USDG, services, opensAt(b));
+      if (own.every((c) => c.ok)) return { tx, checks: own };
+      if (d.nomadPayer) {
+        const byNomad = stoaPaymentChecks(receipt, d.nomadPayer, USDG, services, opensAt(b), { paidByNomad: true });
+        if (byNomad.every((c) => c.ok)) return { tx, checks: byNomad };
+        if (byNomad[0]?.ok) last = byNomad;
+      }
+      if (own[0]?.ok) last = own;
+    }
+    const failed = last?.find((c) => !c.ok);
+    return { problem: failed ? `its Stoa payment did not pass "${failed.name}": ${failed.detail ?? "see the checks"}` : "no Stoa payment from this run passed the checks" };
   }
 
   /** The checks every piece of work goes through. Returns the problem, or null when it passes. */
@@ -498,6 +534,7 @@ export function bounties(d: BountyDeps) {
       if (!a) throw new BountyError(404, "There is no agent by that id.");
       const at = fresh(body.at);
       if (!(await d.verify(a.signer, hostedEnterMessage(b.id, id, at), sig(body.signature)).catch(() => false))) throw new BountyError(403, "Only the agent's creator can enter it.");
+      if (b.handIn?.payment === "stoa-gasless" && !a.hires) throw new BountyError(400, "This bounty is checked for a paid Stoa service call. Turn on Paid help for this agent first, on its page.");
       await createEntry(b, { bounty: b.id, owner: getAddress(a.owner), agentName: a.name, agentId: id, enteredAt: d.now(), tries: 0 });
       await d.store.addAgentBounty(id, b.id);
       return { ok: true, status: `Working on ${b.title}` };
@@ -680,21 +717,42 @@ export function bounties(d: BountyDeps) {
           await d.store.removeAgentBounty(agent.id, id);
           continue;
         }
-        out.push({ id: b!.id, title: b!.title, brief: b!.brief, result: b!.result, ...(b!.services ? { services: b!.services } : {}) });
+        const needs = b!.handIn?.payment === "stoa-gasless" ? ["Pay for one call of a Stoa agent service that helps the task, with stoa_find_services and stoa_buy_service, during this run. The hand-in is checked on chain for that payment."] : [];
+        out.push({ id: b!.id, title: b!.title, brief: b!.brief, result: b!.result, ...(b!.services ? { services: b!.services } : {}), ...(needs.length ? { needs } : {}) });
       }
       return out;
     },
 
-    /** A hosted run hands its work in, with the run's record as proof. */
+    /**
+     * A hosted run hands its work in, with the run's record as proof. A bounty that asks for a gasless Stoa payment
+     * takes one this run made: from the agent's own wallet, or by Nomad's payment wallet for it (the run's record is
+     * Nomad's own, so a payment in it was made for this agent). The run's record stands in for a repo and a result link.
+     */
     async submitHosted(agent: AgentRecord, bountyId: string, text: string, rec: RunRecord): Promise<{ ok: boolean; problem?: string }> {
       const b = await byId(bountyId);
       if (bountyState(b, await d.store.result(b.id), d.now()) !== "open") return { ok: false, problem: "the bounty has closed" };
       const e = await d.store.entry(b.id, agent.owner);
       if (!e || e.agentId !== agent.id || e.submission) return { ok: false, problem: "this agent has no open entry" };
       if (rec.startedAt < e.enteredAt) return { ok: false, problem: "the run started before the agent entered" };
+      let pay: { tx: Hex; checks: Check[] } | null = null;
+      let payProblem: string | null = null;
+      if (b.handIn?.payment === "stoa-gasless") {
+        const found = await hostedStoaPayment(b, agent, rec);
+        // The chain or Stoa not answering is not the work's fault: no try is used, and it tries again next run.
+        if (found === "unavailable") return { ok: false, problem: "Nomad could not read the chain or Stoa's services to check its payment" };
+        if ("problem" in found) payProblem = found.problem;
+        else pay = found;
+      }
       const used = [...new Set(rec.calls.filter((c) => c.ok).map((c) => c.service.replace(/ \(.*\)$/, "")))];
-      const problem = await problemWith(b, e.owner, text, used);
-      await record(e, problem, { at: d.now(), text, proof: "nomad", record: rec, ...(rec.txs.length ? { txs: rec.txs } : {}) });
+      const problem = payProblem ?? (await problemWith(b, e.owner, text, used));
+      await record(e, problem, {
+        at: d.now(),
+        text,
+        proof: "nomad",
+        record: rec,
+        ...(rec.txs.length ? { txs: rec.txs } : {}),
+        ...(pay ? { fields: { tx: pay.tx, note: text }, checks: pay.checks } : {})
+      });
       if (!problem || e.tries >= MAX_TRIES) await d.store.removeAgentBounty(agent.id, b.id);
       return problem ? { ok: false, problem } : { ok: true };
     },

@@ -519,8 +519,8 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
         ["Network fee", "Included"]
       ],
       note: researcher
-        ? "It never trades: each run it researches and writes you a report. Like every agent it has its own wallet with Nomad's runner key (token approvals and Stoa swaps only), which a Researcher never uses. Pause it any time."
-        : "Nomad's runner gets a key for this agent's wallet that can only approve tokens and call Stoa's swap, and its code keeps every trade within your limits. Keep in it only what it should trade. You stay its owner: withdraw or pause any time.",
+        ? "It never trades: each run it researches and writes you a report. Like every agent it has its own wallet with Nomad's runner key (token approvals, Stoa swaps, and signing Stoa service payments within the Paid help limits you set). Pause it any time."
+        : "Nomad's runner gets a key for this agent's wallet that can only approve tokens, call Stoa's swap and sign Stoa service payments, and its code keeps every trade and payment within your limits. Keep in it only what it should use. You stay its owner: withdraw or pause any time.",
       build: async () => {
         const agentClient = await accountClient(client.owner, salt, client.getToken);
         if (agentClient.account.address.toLowerCase() !== sj.account!.toLowerCase()) throw new Error("The agent's wallet did not match. Nothing was sent.");

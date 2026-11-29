@@ -8,7 +8,8 @@ import { useCallback, useEffect, useState } from "react";
 import { encodeFunctionData, erc20Abi, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
 import { USDG } from "@/lib/accounts/chain";
 import { accountClient, fmtUsdg, publicClient, rememberTokens, type Call } from "@/lib/accounts/client";
-import { DEFAULT_RESEARCH, DEFAULT_STOCKS, hiresAction, type HireLimits, ownerActionMessage, RUN_EVERY_HOURS, viewMessage, type Move, type Position } from "@/lib/agents/shared";
+import { DEFAULT_RESEARCH, DEFAULT_STOCKS, hiresAction, type HireLimits, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, viewMessage, type Move, type Position } from "@/lib/agents/shared";
+import { grantSession } from "@/lib/agents/wallet";
 import { hostedEnterMessage } from "@/lib/bounties/shared";
 import { OutsideEnter } from "./BountyOutside";
 import { Sheet } from "./Sheet";
@@ -25,6 +26,8 @@ type AgentView = {
   runEveryHours: number;
   limits: { perTradeUsd: string; tradesPerDay: number };
   hires?: HireLimits;
+  /** Its runner key can sign for its wallet, so Stoa calls are paid from its own USDG. */
+  sessionSigns?: boolean;
   waitingFor: string | null;
   lastMove?: Move | null;
 };
@@ -173,6 +176,34 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
     }
   };
 
+  /** A new grant for its runner key that adds signing, so Stoa calls are paid from the agent's own USDG. */
+  const letPay = async () => {
+    setBusy(true);
+    try {
+      const sr = await fetch(`/api/agents/session?signer=${client.signer}&salt=${agent.salt}`, { cache: "no-store" });
+      const sj = (await sr.json()) as { account?: Address; sessionAddress?: Address; error?: string };
+      if (!sr.ok || !sj.account || !sj.sessionAddress) throw new Error(sj.error ?? "Agents are not switched on yet.");
+      if (sj.account.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
+      const via = await accountClient(client.owner, BigInt(agent.salt), client.getToken);
+      if (via.account.address.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
+      const grant = await grantSession(via.account, sj.sessionAddress);
+      const at = Date.now();
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, payGrantAction(grant.deferredAction), at) });
+      const r = await fetch(`/api/agents/one/${agent.id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "pay-grant", at, signature, deferredAction: grant.deferredAction, sessionEntityId: grant.entityId, sessionDeadline: grant.deadline })
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+      onChanged({ ...agent, ...j.agent });
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const doFund = async () => {
     let amount: bigint;
     try {
@@ -240,7 +271,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
           : `${templateLabel(agent.template)} · up to ${agent.limits.perTradeUsd} USDG a trade, ${agent.limits.tradesPerDay} a day`}{" "}
         · {agent.status === "active" ? "Running" : "Paused"}
       </p>
-      {agent.template !== "researcher" && (
+      {(agent.template !== "researcher" || (agent.hires && agent.sessionSigns)) && (
       <>
       <div className="acct-between">
         <span>Its wallet</span>
@@ -297,7 +328,23 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
           ))}
         </select>
       </label>
-      {agent.hires && <p className="acct-small">During its runs it can hire agents on Zero Lux and buy calls of Stoa&apos;s agent services, within these limits. Each comes out of your credits. If nothing was paid, the credits come back; a payment that went through cannot be undone.</p>}
+      {agent.hires && (
+        <p className="acct-small">
+          During its runs it can hire agents on Zero Lux and buy calls of Stoa&apos;s agent services, within these limits.{" "}
+          {agent.sessionSigns
+            ? "A Stoa call is paid from its own wallet's USDG when it has enough, gaslessly: Nomad's wallet sends it and pays the gas. Otherwise, and for Zero Lux hires, it comes out of your credits."
+            : "Each comes out of your credits."}{" "}
+          If nothing was paid, the credits come back; a payment that went through cannot be undone.
+        </p>
+      )}
+      {agent.hires && !agent.sessionSigns && (
+        <div className="acct-stack">
+          <button type="button" className="acct-secondary" onClick={letPay} disabled={busy}>
+            Pay Stoa calls from its wallet
+          </button>
+          <p className="acct-small">Its own USDG pays instead of your credits. This lets Nomad&apos;s runner key also sign payments for its wallet, which Nomad uses only for Stoa calls within these limits. You sign twice; nothing is sent.</p>
+        </div>
+      )}
       {agent.template !== "trader" && <Instructions client={client} agent={agent} />}
       <h3 className="acct-h3">{agent.template === "researcher" ? "Reports" : "Moves"}</h3>
       <ol className="acct-moves">

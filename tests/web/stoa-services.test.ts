@@ -5,7 +5,7 @@ import { USDG } from "../../apps/web/lib/accounts/chain";
 import type { AgentRecord } from "../../apps/web/lib/agents/shared";
 import { agentStore } from "../../apps/web/lib/server/agents-store";
 import { runAgent, type RunnerDeps } from "../../apps/web/lib/server/runner";
-import { MIN_GAS_WEI, readListing, safeEndpoint, stoaServices, type BuyResult, type StoaListing } from "../../apps/web/lib/server/stoa-services";
+import { MIN_GAS_WEI, readListing, safeEndpoint, stoaServices, type BuyResult, type PayWallet, type SignedAuthorization, type StoaListing } from "../../apps/web/lib/server/stoa-services";
 import { MemoryRedis } from "../../apps/web/lib/redis";
 
 const payer = privateKeyToAccount(`0x${"55".repeat(32)}`);
@@ -52,17 +52,29 @@ function fakeStoa(o: { call?: Record<string, unknown>; seller?: (n: number) => R
   return { fetchImpl, seen };
 }
 
-function client(o: Parameters<typeof fakeStoa>[0] & { gas?: bigint; ok?: boolean } = {}) {
+function client(o: Parameters<typeof fakeStoa>[0] & { gas?: bigint; ok?: boolean; walletOk?: boolean; noWalletPath?: boolean } = {}) {
   const f = fakeStoa(o);
   const submitted: unknown[][] = [];
+  const signed: SignedAuthorization[] = [];
+  const checked: SignedAuthorization[] = [];
   const s = stoaServices(payer, {
     fetchImpl: f.fetchImpl,
     now: () => 1_800_000_000_000,
     gasBalance: async () => o.gas ?? 10n ** 15n,
-    submit: async (args) => (submitted.push([...args]), { tx: TX, ok: o.ok ?? true, gasWei: 50_000_000_000_000n })
+    submit: async (args) => (submitted.push([...args]), { tx: TX, ok: o.ok ?? true, gasWei: 50_000_000_000_000n }),
+    ...(o.noWalletPath
+      ? {}
+      : {
+          check: async (a: SignedAuthorization) => (checked.push(a), o.walletOk ?? true),
+          submitSigned: async (a: SignedAuthorization) => (signed.push(a), { tx: TX, ok: o.ok ?? true, gasWei: 50_000_000_000_000n })
+        })
   });
-  return { s, f, submitted };
+  return { s, f, submitted, signed, checked };
 }
+/** An agent's smart wallet, here signing with a plain key as its session key would (the bytes are what USDG checks). */
+const AGENT_WALLET = getAddress("0x3d15ea4e11cae7cb5dfe30274140c0a5db10054a");
+const sessionKey = privateKeyToAccount(`0x${"66".repeat(32)}`);
+const agentWallet: PayWallet = { address: AGENT_WALLET, signTypedData: (td) => sessionKey.signTypedData(td) };
 const listing = (): StoaListing => readListing(LISTED)!;
 
 describe("Stoa agent services: the list", () => {
@@ -120,6 +132,25 @@ describe("Stoa agent services: buying one call", () => {
   }, 20_000);
 });
 
+describe("Stoa agent services: paying from an agent's own wallet", () => {
+  it("the agent's wallet signs, the payment is simulated, then Nomad's wallet sends it; the header names the agent's wallet", async () => {
+    const { s, f, submitted, signed, checked } = client();
+    expect(await s.buy(listing(), 50_000n, { wallet: agentWallet })).toMatchObject({ status: "done", tx: TX });
+    expect(submitted).toEqual([]);
+    expect(checked).toHaveLength(1);
+    expect(signed[0]).toMatchObject({ from: AGENT_WALLET, to: SELLER, value: 10_000n, validAfter: 0n, nonce: NONCE });
+    expect(signed[0].signature).toBe(checked[0].signature);
+    expect(f.seen.find((x) => x.url.startsWith(LISTED.endpoint))!.pay).toBe(`stoa3009:ed1bd215:b3d4dda17ba42c7b:125645893:${AGENT_WALLET}`);
+  });
+
+  it("sends nothing when the simulated payment would fail, or the site cannot send for a wallet, and says it was not ready", async () => {
+    const failing = client({ walletOk: false });
+    expect(await failing.s.buy(listing(), 50_000n, { wallet: agentWallet })).toMatchObject({ status: "failed", paid: false, notReady: true });
+    expect([failing.signed, failing.submitted]).toEqual([[], []]);
+    expect(await client({ noWalletPath: true }).s.buy(listing(), 50_000n, { wallet: agentWallet })).toMatchObject({ status: "failed", paid: false, notReady: true });
+  });
+});
+
 describe("Stoa agent services: the status check", () => {
   it("checks everything up to signing, and never signs or pays", async () => {
     const { s, submitted } = client();
@@ -153,17 +184,19 @@ describe("Stoa agent services: an agent's run", () => {
     hires: { perDay: 2, maxUsd: "0.25" },
     ...over
   });
-  function harness(o: { buy?: () => BuyResult; asks?: Record<string, unknown>[]; credits?: bigint; planted?: boolean }) {
+  function harness(o: { buy?: (own: boolean) => BuyResult; asks?: Record<string, unknown>[]; credits?: bigint; planted?: boolean; own?: { balance: bigint; setup?: boolean } }) {
     let credits = o.credits ?? 1_000_000n;
     const bought: string[] = [];
+    const setups: string[] = [];
     const d: RunnerDeps = {
       store: agentStore(new MemoryRedis()),
       now: () => 1_800_000_000_000,
       credits: { available: async () => credits, charge: async (_o, m) => (credits >= m ? ((credits -= m), true) : false), refund: async (_o, m) => void (credits += m) },
-      balanceOf: async () => 0n,
+      balanceOf: async () => o.own?.balance ?? 0n,
       quote: async () => {
         throw new Error("no trading here");
       },
+      ...(o.own ? { ownWallet: { wallet: async (a: AgentRecord) => (a.sessionSigns ? agentWallet : null), setup: async (a: AgentRecord) => (setups.push(a.id), o.own!.setup ?? false) } } : {}),
       candidates: async () => [],
       sender: async () => ({ send: async () => `0x${"00".repeat(32)}` as Hex }),
       ai: {
@@ -180,12 +213,12 @@ describe("Stoa agent services: an agent's run", () => {
       idlex: null,
       stoa: {
         list: async () => [listing()],
-        buy: async (x) => (bought.push(x.id), o.buy ? o.buy() : { status: "done", output: "Brief: steady volume.", tx: TX, paid: x.price, gasWei: 10n ** 12n })
+        buy: async (x, _max, input) => (bought.push(input?.wallet ? `${x.id}:own` : x.id), o.buy ? o.buy(!!input?.wallet) : { status: "done", output: "Brief: steady volume.", tx: TX, paid: x.price, gasWei: 10n ** 12n })
       },
       gasMicros: async () => 30n,
       ...(o.planted ? { venin: async () => ({ planted: 1 }) } : {})
     };
-    return { d, bought, credits: () => credits };
+    return { d, bought, setups, credits: () => credits };
   }
 
   it("buys within the creator's limits, the price and the gas from credits", async () => {
@@ -218,6 +251,34 @@ describe("Stoa agent services: an agent's run", () => {
     const cheap = harness({ asks: [{ id: "ed1bd215" }] });
     await runAgent(cheap.d, agent({ hires: { perDay: 2, maxUsd: "0.005" } }));
     expect(cheap.bought).toEqual([]);
+  });
+
+  it("pays from the agent's own wallet when it can sign and holds the price: only the gas comes from credits", async () => {
+    const h = harness({ asks: [{ id: "ed1bd215" }], own: { balance: 20_000n } });
+    const notes = await runAgent(h.d, agent({ sessionSigns: true }));
+    expect(h.bought).toEqual(["ed1bd215:own"]);
+    expect(h.credits()).toBe(1_000_000n - 30n);
+    expect(notes.join("\n")).toMatch(/for 0\.01 USDG, from its own wallet/);
+  });
+
+  it("sets the wallet up once when its grant is not on chain yet, and falls back to Nomad's wallet when it still cannot pay", async () => {
+    const ready = harness({ asks: [{ id: "ed1bd215" }], own: { balance: 20_000n, setup: true }, buy: (own) => (own && ready.bought.length === 1 ? { status: "failed", reason: "not set up", paid: false, notReady: true } : { status: "done", output: "ok", tx: TX, paid: 10_000n, gasWei: 0n }) });
+    await runAgent(ready.d, agent({ sessionSigns: true }));
+    expect([ready.bought, ready.setups, ready.credits()]).toEqual([["ed1bd215:own", "ed1bd215:own"], ["4"], 1_000_000n]);
+    const stuck = harness({ asks: [{ id: "ed1bd215" }], own: { balance: 20_000n, setup: false }, buy: (own) => (own ? { status: "failed", reason: "not set up", paid: false, notReady: true } : { status: "done", output: "ok", tx: TX, paid: 10_000n, gasWei: 0n }) });
+    const notes = await runAgent(stuck.d, agent({ sessionSigns: true }));
+    expect(stuck.bought).toEqual(["ed1bd215:own", "ed1bd215"]);
+    expect(stuck.credits()).toBe(990_000n);
+    expect(notes.join("\n")).toMatch(/paid by Nomad from its creator's credits/);
+  });
+
+  it("uses credits when the wallet cannot sign or is short of USDG, and counts one paid help either way", async () => {
+    const short = harness({ asks: [{ id: "ed1bd215" }, { id: "ed1bd215" }], own: { balance: 5_000n } });
+    await runAgent(short.d, agent({ sessionSigns: true, hires: { perDay: 1, maxUsd: "0.25" } }));
+    expect(short.bought).toEqual(["ed1bd215"]);
+    const noSign = harness({ asks: [{ id: "ed1bd215" }], own: { balance: 20_000n } });
+    await runAgent(noSign.d, agent());
+    expect(noSign.bought).toEqual(["ed1bd215"]);
   });
 
   it("an answer with planted instructions is not passed to the agent's AI", async () => {

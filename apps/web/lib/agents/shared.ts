@@ -161,6 +161,13 @@ export type AgentRecord = {
   sessionAddress: Address;
   sessionEntityId: number;
   sessionDeadline: number;
+  /** The session key can also sign for the wallet (lib/agents/wallet.ts), so Stoa services are paid from the wallet. */
+  sessionSigns?: boolean;
+  /**
+   * The grant it had before its creator re-granted with signing (the new one is installed by the runner's next
+   * operation). Kept until that operation goes through, to go back to if it does not.
+   */
+  prevSession?: { deferredAction: Hex; entityId: number; deadline: number };
   packageHash: Hex;
   mintTx: Hex;
   createdAt: number;
@@ -171,7 +178,10 @@ export type AgentRecord = {
   tradesToday?: number;
   /** When its creator confirmed STOCKS_NOTICE (Stocks agents only). */
   stocksConfirmedAt?: number;
-  /** Hiring Zero Lux agents during its runs, as its creator set it (off when absent). Paid from the creator's credits. */
+  /**
+   * Hiring Zero Lux agents and buying Stoa agent services during its runs, as its creator set it (off when absent).
+   * Paid from the creator's credits, or a Stoa call from the agent's own USDG when its session key can sign.
+   */
   hires?: HireLimits;
   /** A hire paid in an earlier run whose answer was not back yet (the signed payment is its claim on the run). */
   pendingHire?: { agent: number; name: string; input: string; ticket: string; paid: string; at: number };
@@ -196,6 +206,9 @@ export function viewMessage(signer: string, at: number) {
 }
 
 /** The message an agent's creator signs to pause, resume or change it. */
+/** What the creator signs to let an agent pay Stoa services from its own wallet: the new grant's fingerprint. */
+export const payGrantAction = (deferredAction: string) => `let it pay from its own wallet, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
+
 export function ownerActionMessage(id: string, action: string, at: number) {
   return `Nomad agent ${id}: ${action} at ${at}`;
 }
