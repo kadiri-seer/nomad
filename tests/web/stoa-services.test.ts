@@ -226,7 +226,7 @@ describe("Stoa agent services: an agent's run", () => {
     const orig = h.d.ai!.withTools!;
     h.d.ai!.withTools = async (...args) => {
       const r = await orig(...args);
-      report = r.text;
+      report = r?.text ?? "";
       return r;
     };
     await runAgent(h.d, agent());
