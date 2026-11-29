@@ -9,6 +9,7 @@ import { idlexPayer } from "@/lib/server/runner-keys";
 import { privyKeysReady } from "@/lib/server/privy-auth";
 import { agentHealth, oddsCheck, researchCheck, zeroluxCheck } from "@/lib/server/agent-health";
 import { zerolux, ZEROLUX_FACTORIES, ZEROLUX_FACTORY_ABI } from "@/lib/server/zerolux";
+import { stoaServices } from "@/lib/server/stoa-services";
 import { serverClient } from "@/lib/server/agent-exec";
 import { erc20Abi } from "viem";
 import { USDG } from "@/lib/accounts/chain";
@@ -50,6 +51,19 @@ export async function GET(req: Request) {
         payerUsdg: () => client.readContract({ address: USDG, abi: erc20Abi, functionName: "balanceOf", args: [payer.address] })
       })
     );
+  }
+  if (check === "stoa") {
+    // Whether hosted agents can buy Stoa services: everything up to signing, without signing or paying.
+    const env = agentEnv();
+    if (!env) return json({ ready: false });
+    const hit = await env.store.cacheGet<unknown>("stoa-services-check");
+    if (hit) return json(hit);
+    const client = serverClient();
+    const payer = idlexPayer(env.secret);
+    const st = stoaServices(payer, { gasBalance: () => client.getBalance({ address: payer.address }), submit: async () => Promise.reject(new Error("The check never pays.")) });
+    const r = await st.preflight().then((x) => ({ ok: !!x.checked?.requestMatches && x.enoughGas, ...x })).catch((e) => ({ ok: false, detail: (e as Error).message.slice(0, 160) }));
+    await env.store.cacheSet("stoa-services-check", r, 600);
+    return json(r);
   }
   if (check === "github") {
     // Whether bounty repo checks run with GITHUB_TOKEN: GitHub's own count of what is left this hour (asking it is

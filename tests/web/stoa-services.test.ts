@@ -120,6 +120,16 @@ describe("Stoa agent services: buying one call", () => {
   }, 20_000);
 });
 
+describe("Stoa agent services: the status check", () => {
+  it("checks everything up to signing, and never signs or pays", async () => {
+    const { s, submitted } = client();
+    expect(await s.preflight()).toMatchObject({ services: 1, checked: { id: "ed1bd215", requestMatches: true }, enoughGas: true, payer: payer.address });
+    expect(submitted).toEqual([]);
+    expect(await client({ call: callAnswer({ payTo: "0x2222222222222222222222222222222222222222" }) }).s.preflight()).toMatchObject({ checked: { requestMatches: false } });
+    expect(await client({ gas: 0n }).s.preflight()).toMatchObject({ enoughGas: false });
+  });
+});
+
 describe("Stoa agent services: an agent's run", () => {
   const OWNER = getAddress("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
   const agent = (over: Partial<AgentRecord> = {}): AgentRecord => ({

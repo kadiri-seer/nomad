@@ -75,6 +75,43 @@ export function readListing(s: Record<string, unknown>): StoaListing | null {
   };
 }
 
+/** Stoa's payment request for one call, checked field by field against the listing: its nonce and header, or null. */
+export function requestFor(req: Record<string, any>, service: StoaListing): { nonce: Hex; header: string } | null {
+  const x = req.x402 ?? {};
+  const sign = x.sign ?? {};
+  const d = sign.domain ?? {};
+  const m = sign.message ?? {};
+  const header = String(x.header?.["X-Stoa-Pay"] ?? "");
+  const nonce = String(x.nonce ?? "");
+  const hm = /^stoa3009:([A-Za-z0-9]+):([A-Za-z0-9]+):(\d{1,15}):<payer address>$/.exec(header);
+  const ok =
+    lc(String(req.service?.id ?? "")) === lc(service.id) &&
+    x.scheme === "exact" &&
+    x.network === "eip155:4663" &&
+    typeof x.asset === "string" &&
+    lc(x.asset) === lc(USDG) &&
+    typeof x.payTo === "string" &&
+    lc(x.payTo) === lc(service.wallet) &&
+    String(x.maxAmountRequired) === service.price.toString() &&
+    typeof req.service?.wallet === "string" &&
+    lc(req.service.wallet) === lc(service.wallet) &&
+    sign.primaryType === "TransferWithAuthorization" &&
+    d.name === USDG_DOMAIN.name &&
+    String(d.version) === USDG_DOMAIN.version &&
+    Number(d.chainId) === USDG_DOMAIN.chainId &&
+    typeof d.verifyingContract === "string" &&
+    lc(d.verifyingContract) === lc(USDG) &&
+    typeof m.to === "string" &&
+    lc(m.to) === lc(service.wallet) &&
+    String(m.value) === service.price.toString() &&
+    String(m.validAfter ?? "0") === "0" &&
+    /^0x[0-9a-fA-F]{64}$/.test(nonce) &&
+    lc(String(m.nonce ?? "")) === lc(nonce) &&
+    !!hm &&
+    lc(hm[1]) === lc(service.id);
+  return ok ? { nonce: nonce as Hex, header } : null;
+}
+
 export type StoaPayDeps = {
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -110,6 +147,19 @@ export function stoaServices(payer: LocalAccount, deps: StoaPayDeps, origin = ST
     },
 
     /**
+     * Everything up to signing, without signing or paying: the list, Stoa's payment request for the most used
+     * service and whether it matches, and the payer's gas. For the status check.
+     */
+    async preflight() {
+      const list = await this.list();
+      const first = list[0];
+      let matches: boolean | null = null;
+      if (first) matches = !!requestFor(await getJson(`/api/v1/services/${encodeURIComponent(first.id)}/call`), first);
+      const gas = await deps.gasBalance().catch(() => null);
+      return { services: list.length, checked: first ? { id: first.id, name: first.name, priceUsdg: Number(first.price) / 1e6, requestMatches: matches } : null, payer: payer.address, gasWei: gas?.toString() ?? null, enoughGas: gas !== null && gas >= MIN_GAS_WEI };
+    },
+
+    /**
      * Buys one call of `service` and calls it with `query` (its query parameters) or `body` (JSON, sent with POST),
      * paying at most `maxPrice`. Nothing is signed unless Stoa's request is exactly the listing's.
      */
@@ -121,39 +171,9 @@ export function stoaServices(payer: LocalAccount, deps: StoaPayDeps, origin = ST
       } catch {
         return { status: "failed", reason: "Stoa did not answer.", paid: false };
       }
-      const x = req.x402 ?? {};
-      const sign = x.sign ?? {};
-      const d = sign.domain ?? {};
-      const m = sign.message ?? {};
-      const header = String(x.header?.["X-Stoa-Pay"] ?? "");
-      const nonce = String(x.nonce ?? "");
-      const hm = /^stoa3009:([A-Za-z0-9]+):([A-Za-z0-9]+):(\d{1,15}):<payer address>$/.exec(header);
-      const ok =
-        lc(String(req.service?.id ?? "")) === lc(service.id) &&
-        x.scheme === "exact" &&
-        x.network === "eip155:4663" &&
-        typeof x.asset === "string" &&
-        lc(x.asset) === lc(USDG) &&
-        typeof x.payTo === "string" &&
-        lc(x.payTo) === lc(service.wallet) &&
-        String(x.maxAmountRequired) === service.price.toString() &&
-        typeof req.service?.wallet === "string" &&
-        lc(req.service.wallet) === lc(service.wallet) &&
-        sign.primaryType === "TransferWithAuthorization" &&
-        d.name === USDG_DOMAIN.name &&
-        String(d.version) === USDG_DOMAIN.version &&
-        Number(d.chainId) === USDG_DOMAIN.chainId &&
-        typeof d.verifyingContract === "string" &&
-        lc(d.verifyingContract) === lc(USDG) &&
-        typeof m.to === "string" &&
-        lc(m.to) === lc(service.wallet) &&
-        String(m.value) === service.price.toString() &&
-        String(m.validAfter ?? "0") === "0" &&
-        /^0x[0-9a-fA-F]{64}$/.test(nonce) &&
-        lc(String(m.nonce ?? "")) === lc(nonce) &&
-        !!hm &&
-        lc(hm[1]) === lc(service.id);
-      if (!ok) return { status: "failed", reason: "Stoa's payment request did not match the service's listing, so nothing was paid.", paid: false };
+      const checked = requestFor(req, service);
+      if (!checked) return { status: "failed", reason: "Stoa's payment request did not match the service's listing, so nothing was paid.", paid: false };
+      const { nonce, header } = checked;
       if ((await deps.gasBalance().catch(() => 0n)) < MIN_GAS_WEI) return { status: "failed", reason: "Nomad's payment wallet has no ETH for gas right now, so nothing was paid.", paid: false };
 
       const validBefore = BigInt(Math.floor(now() / 1000) + 600);
