@@ -141,7 +141,11 @@ export function comparisonText(c: Comparison): string[] {
 }
 
 export function restoreText(p: RestorePreview): string[] {
-  return [bold(`Restore ${p.backupId}`) + dim(`  ${p.description}, ${p.createdAt}`), ...p.items.map((i) => `  ${i.action.padEnd(9)} ${i.path}${i.reason ? dim(" " + i.reason) : ""}`), "", `${p.changes} file(s) would change.`];
+  const lines = [bold(`Restore ${p.backupId}`) + dim(`  ${p.description}, ${p.createdAt}`), ...p.items.map((i) => `  ${i.action.padEnd(9)} ${i.path}${i.reason ? dim(" " + i.reason) : ""}`), "", `${p.changes} file(s) would change.`];
+  if (p.later?.length)
+    lines.push("", `Later moves wrote here too. To undo them as well, restore their backups first, newest first: ${p.later.join(", ")}.`);
+  if (p.items.some((i) => i.action === "skip")) lines.push("", "Files left in place keep what Nomad added. Remove it by hand, or open the file and delete Nomad's part.");
+  return lines;
 }
 
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;

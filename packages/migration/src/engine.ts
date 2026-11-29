@@ -615,7 +615,7 @@ export class Nomad {
     };
     try {
       if (changing.length) {
-        const backup = await createBackup(this.store, changing.map((o) => ({ root: o.root, abs: o.abs })), { kind: plan.kind === "sync" ? "pre-sync" : "pre-migration", operationId, agentId: doc.id, description: `Before ${plan.kind} of ${doc.name} to ${adapter.info.displayName}` });
+        const backup = await createBackup(this.store, changing.map((o) => ({ root: o.root, abs: o.abs, after: o.after })), { kind: plan.kind === "sync" ? "pre-sync" : "pre-migration", operationId, agentId: doc.id, description: `Before ${plan.kind} of ${doc.name} to ${adapter.info.displayName}` });
         backupId = backup.id;
       }
       try {

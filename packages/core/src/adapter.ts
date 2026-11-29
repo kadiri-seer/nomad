@@ -75,6 +75,11 @@ export interface ReadOptions {
   includeSecrets?: boolean;
   /** When a file holds several Nomad agents, read this one. */
   agentId?: string;
+  /**
+   * The folder Nomad runs in (default: the current folder). Claude Code keeps servers added with the default
+   * "local" scope under this folder's entry in ~/.claude.json; they are read with the user's own.
+   */
+  projectDir?: string;
 }
 
 export interface ReadResult {

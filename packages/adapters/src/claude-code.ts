@@ -311,7 +311,27 @@ async function readInstalledPlugins(root: string, settings: any, notes: Note[]):
   return out;
 }
 
-async function readMain(root: string, notes: Note[], includeSecrets: boolean | undefined, agentId?: string) {
+/** A folder's entry in ~/.claude.json "projects" that holds this folder (the nearest one), and the others with servers. */
+export function localScopeServers(projects: Record<string, any>, cwd: string) {
+  const norm = (p: string) => {
+    const s = p.replace(/\\/g, "/").replace(/\/+$/, "");
+    return /^[a-z]:/i.test(s) ? s.toLowerCase() : s;
+  };
+  const here = norm(cwd);
+  let best: { dir: string; servers: Record<string, unknown> } | null = null;
+  const withServers: { dir: string; servers: Record<string, unknown> }[] = [];
+  for (const [dir, entry] of Object.entries(projects)) {
+    const servers = entry && typeof entry === "object" && entry.mcpServers && typeof entry.mcpServers === "object" ? (entry.mcpServers as Record<string, unknown>) : null;
+    if (!servers || !Object.keys(servers).length) continue;
+    const d = norm(dir);
+    const item = { dir, servers };
+    withServers.push(item);
+    if ((here === d || here.startsWith(d + "/")) && (!best || norm(best.dir).length < d.length)) best = item;
+  }
+  return { here: best, others: withServers.filter((x) => x !== best) };
+}
+
+async function readMain(root: string, notes: Note[], includeSecrets: boolean | undefined, agentId?: string, projectDir?: string) {
   const L = await layoutOf(root);
   const sourceFiles: string[] = [];
   const mdPath = join(root, L.claudeMd);
@@ -405,6 +425,29 @@ async function readMain(root: string, notes: Note[], includeSecrets: boolean | u
   if (mcp?.mcpServers) {
     sourceFiles.push(mcpFile);
     doc.tools.push(...toolsFromMcpServers(mcp.mcpServers, P, L.mcpPath, { notes }));
+  }
+  // Servers added with Claude Code's default "local" scope live under their folder's entry in ~/.claude.json, not in
+  // its top-level mcpServers. The ones for the folder Nomad runs in (or the nearest folder above it) are read too;
+  // others are named, so nothing is left behind without a word.
+  if (L.user && mcp?.projects && typeof mcp.projects === "object") {
+    const local = localScopeServers(mcp.projects, projectDir ?? process.cwd());
+    if (local.here && Object.keys(local.here.servers).length) {
+      if (!sourceFiles.includes(mcpFile)) sourceFiles.push(mcpFile);
+      const read = toolsFromMcpServers(local.here.servers, P, L.mcpPath, { notes });
+      for (const t of read) {
+        const i = doc.tools.findIndex((d) => d.name === t.name);
+        // In Claude Code a local server wins over a user one of the same name.
+        if (i >= 0) doc.tools.splice(i, 1);
+        doc.tools.push(t);
+      }
+      notes.push({ level: "info", category: "tools", message: `Read ${read.length} MCP server(s) saved for this folder only in Claude Code (local scope): ${read.map((t) => t.name).join(", ")}.` });
+    }
+    for (const o of local.others)
+      notes.push({
+        level: "warning",
+        category: "tools",
+        message: `Not moved: ${Object.keys(o.servers).join(", ")}, saved in Claude Code for ${o.dir} only (local scope). Run Nomad from that folder to include ${Object.keys(o.servers).length === 1 ? "it" : "them"}, or add ${Object.keys(o.servers).length === 1 ? "it" : "them"} again with --scope user.`
+      });
   }
 
   if (L.user) {
@@ -633,7 +676,7 @@ export const claudeCodeAdapter: Adapter = {
       const r = await readSubagent(root, nativeId.slice("subagent:".length), notes);
       return { ...r, notes };
     }
-    const r = await readMain(root, notes, options.includeSecrets, options.agentId);
+    const r = await readMain(root, notes, options.includeSecrets, options.agentId, options.projectDir);
     return { ...r, notes };
   },
 

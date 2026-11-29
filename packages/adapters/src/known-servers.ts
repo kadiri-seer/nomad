@@ -567,7 +567,7 @@ function autonomoSkillNote(s: { name: string; frontmatter?: Record<string, unkno
   return {
     level: "info",
     category: "skills",
-    message: `The "autonomo" skill pays per call through the autonomo-sdk command, which reads AUTONOMO_WALLET_KEY from your shell (never copied) and keeps its own limits: 0.05 dollars a call and 1 dollar a day unless the agent passes --max and --daily. The MCP server's limits do not apply to it.`
+    message: `The "autonomo" skill pays per call through the autonomo-sdk command, which reads AUTONOMO_WALLET_KEY from your shell (never copied) and keeps its own limits: 0.5 dollars a call and 5 dollars a day unless the agent passes --max and --daily. The MCP server's limits do not apply to it.`
   };
 }
 
@@ -590,8 +590,21 @@ function kudoSkillNote(s: { name: string; description?: string; frontmatter?: Re
  * Skills that only work with the setup they were written for. Nomad moves them like any skill and
  * says so in the preview instead of copying them silently.
  */
-export function knownSkillNotes(skills: Array<{ name: string; description?: string; frontmatter?: Record<string, unknown> }>, platformId: string, platformName: string): Note[] {
+export function knownSkillNotes(skills: Array<{ name: string; description?: string; instructions?: string; frontmatter?: Record<string, unknown> }>, platformId: string, platformName: string): Note[] {
   const notes: Note[] = [];
+  // Codex's shell has no network in workspace-write unless it is turned on (Nomad writes network_access = false when
+  // the source did not allow it), so a skill that fetches a package or calls a URL fails once, then Codex asks.
+  if (platformId === "codex")
+    for (const s of skills) {
+      const cmd = /\b(npx|npm (?:i|install)|pnpm dlx|bunx|pip install|uvx|curl|wget)\b/.exec(s.instructions ?? "");
+      if (cmd)
+        notes.push({
+          level: "info",
+          category: "skills",
+          brief: true,
+          message: `The "${s.name}" skill runs ${cmd[1]}, which needs network access. Codex's shell has none by default, so its first command fails and Codex asks to allow it: approve it, or set network_access = true under [sandbox_workspace_write] in config.toml. MCP servers are not affected.`
+        });
+    }
   const fromBrainChain = (s: { frontmatter?: Record<string, unknown> }) => {
     const home = s.frontmatter?.homepage;
     if (typeof home !== "string") return false;
@@ -1440,8 +1453,9 @@ const isAutonomoCommand = (command: string | undefined) => !!command && /(^|[\\/
 const isAutonomoPackage = isPackageArg("autonomo-mcp");
 /** Autonomo's spending limits and their defaults (autonomo-mcp 0.1.3). */
 const AUTONOMO_LIMITS: [string, string, string][] = [
-  ["AUTONOMO_MAX_USDG_PER_CALL", "0.05", "dollars a call (USDG or USDC)"],
-  ["AUTONOMO_DAILY_USDG", "1", "dollars a day (USDG and USDC together)"],
+  // Defaults since autonomo-mcp 0.1.4 (Nov 28, 2026).
+  ["AUTONOMO_MAX_USDG_PER_CALL", "0.5", "dollars a call (USDG or USDC)"],
+  ["AUTONOMO_DAILY_USDG", "5", "dollars a day (USDG and USDC together)"],
   ["AUTONOMO_MAX_AUTONOMO_PER_CALL", "5000", "$AUTONOMO a call"],
   ["AUTONOMO_DAILY_AUTONOMO", "10000", "$AUTONOMO a day"]
 ];

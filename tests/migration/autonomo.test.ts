@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import JSON5 from "json5";
 import { parse as parseToml } from "smol-toml";
@@ -72,7 +72,7 @@ describe("Autonomo setups", () => {
     const cc = buildClaudeCodeAutonomo(src, { limits: false });
     const dest = emptyDir(env.home, "c2x/.codex");
     const plan = await migrate({ adapter: "claude-code", root: cc, nativeId: "main" }, { adapter: "codex", root: dest });
-    expect(notes(plan)).toContain("0.05 dollars a call (USDG or USDC) (default); 1 dollars a day (USDG and USDC together) (default)");
+    expect(notes(plan)).toContain("0.5 dollars a call (USDG or USDC) (default); 5 dollars a day (USDG and USDC together) (default)");
     expect(notes(plan)).toContain("Pays with auto (USDG, then $AUTONOMO, then USDC on Base), the default.");
   });
 
@@ -82,6 +82,66 @@ describe("Autonomo setups", () => {
     const plan = await migrate({ adapter: "claude-code", root: cc, nativeId: "main" }, { adapter: "codex", root: dest });
     expect((parseToml(read(join(dest, "config.toml"))) as any).mcp_servers.autonomo.command).toBe("cmd");
     expect(steps(plan)).toContain(`"autonomo" starts through cmd /c, which only works on Windows. If Codex runs on a Mac or Linux, change it to: npx -y autonomo-mcp`);
+  });
+});
+
+describe("Autonomo setups: what Autonomo's test found (Nov 29, 2026)", () => {
+  it("a server added with Claude Code's default (local) scope moves too, and a server saved for another folder is named", async () => {
+    const cc = buildClaudeCodeAutonomo(src, { scope: "local", otherLocal: "/home/someone/other-project" });
+    const dest = emptyDir(env.home, "c2x/.codex");
+    const plan = await migrate({ adapter: "claude-code", root: cc, nativeId: "main" }, { adapter: "codex", root: dest });
+    const server = (parseToml(read(join(dest, "config.toml"))) as any).mcp_servers.autonomo;
+    expect(server.args).toEqual(["-y", "autonomo-mcp"]);
+    expect(server.env_vars).toEqual(["AUTONOMO_WALLET_KEY"]);
+    expect(allText(dest)).not.toContain(FAKE_AUTONOMO_KEY);
+    expect(notes(plan)).toContain("Read 1 MCP server(s) saved for this folder only in Claude Code (local scope): autonomo.");
+    expect(notes(plan)).toContain("Not moved: other-tool, saved in Claude Code for /home/someone/other-project only (local scope).");
+  });
+
+  it("a local server saved for a folder above this one counts; one for a sibling folder does not", async () => {
+    const { localScopeServers } = await import("@nomad/adapters");
+    const projects = { "/work": { mcpServers: { a: {} } }, "/work/app": { mcpServers: { b: {} } }, "/work/other": { mcpServers: { c: {} } }, "/empty": { mcpServers: {} } };
+    const r = localScopeServers(projects, "/work/app/src");
+    expect(r.here?.dir).toBe("/work/app");
+    expect(r.others.map((o) => o.dir).sort()).toEqual(["/work", "/work/other"]);
+    expect(localScopeServers({ "C:/Users/Me/proj": { mcpServers: { d: {} } } }, "c:\\users\\me\\proj").here?.dir).toBe("C:/Users/Me/proj");
+  });
+
+  it("in Codex, a skill that runs npx gets a note that its shell has no network by default", async () => {
+    const cc = buildClaudeCodeAutonomo(src);
+    const dest = emptyDir(env.home, "c2x/.codex");
+    const plan = await migrate({ adapter: "claude-code", root: cc, nativeId: "main" }, { adapter: "codex", root: dest });
+    expect(notes(plan)).toContain(`The "autonomo" skill runs npx, which needs network access. Codex's shell has none by default`);
+    const oc = emptyDir(env.home, "c2o/.openclaw");
+    const toOpenClaw = await migrate({ adapter: "claude-code", root: cc, nativeId: "main" }, { adapter: "openclaw", root: oc });
+    expect(notes(toOpenClaw)).not.toContain("needs network access");
+  });
+
+  it("restore takes Nomad's part out of a new Codex setup that Codex has edited since, and removes the skill folder", async () => {
+    const cc = buildClaudeCodeAutonomo(src);
+    const dest = emptyDir(env.home, "c2x/.codex");
+    await migrate({ adapter: "claude-code", root: cc, nativeId: "main" }, { adapter: "codex", root: dest });
+    // Codex saves its own settings into the same file during normal use, including a tool approval under the server.
+    const cfg = join(dest, "config.toml");
+    writeFileSync(cfg, read(cfg) + '\n[tui]\nnotifications = true\n\n[mcp_servers.autonomo.tools.call_api]\napproval_mode = "approve"\n');
+    const backup = env.nomad.backups().find((b) => b.kind === "pre-migration")!;
+    const preview = await env.nomad.previewRestore(backup.id);
+    expect(preview.items.find((i) => i.path.endsWith("config.toml"))).toMatchObject({ action: "restore", reason: /only what Nomad added/ });
+    await env.nomad.restore(backup.id);
+    const left = parseToml(read(cfg)) as any;
+    expect(left).toEqual({ tui: { notifications: true } });
+    expect(existsSync(join(dest, "skills/autonomo"))).toBe(false);
+    expect(existsSync(join(dest, "AGENTS.md"))).toBe(false);
+  });
+
+  it("restoring an older backup names the later moves into the same place", async () => {
+    const cc = buildClaudeCodeAutonomo(src);
+    const dest = emptyDir(env.home, "c2x/.codex");
+    await migrate({ adapter: "claude-code", root: cc, nativeId: "main" }, { adapter: "codex", root: dest });
+    writeFileSync(join(cc, "CLAUDE.md"), "# Preferences\n\n- Changed.\n");
+    await migrate({ adapter: "claude-code", root: cc, nativeId: "main" }, { adapter: "codex", root: dest });
+    const [newest, oldest] = env.nomad.backups().filter((b) => b.kind === "pre-migration");
+    expect((await env.nomad.previewRestore(oldest.id)).later).toEqual([newest.id]);
   });
 });
 

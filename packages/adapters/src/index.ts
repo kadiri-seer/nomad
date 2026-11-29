@@ -2,7 +2,7 @@ export * from "./catalog";
 export * from "./registry";
 export * from "./util";
 export { genericAdapter } from "./generic";
-export { claudeCodeAdapter, policyFromSettings } from "./claude-code";
+export { claudeCodeAdapter, localScopeServers, policyFromSettings } from "./claude-code";
 export { codexAdapter, policyFromCodexConfig, codexSettingsFromPolicy } from "./codex";
 export { openclawAdapter } from "./openclaw";
 export { hermesAdapter, HERMES_DELIMITER } from "./hermes";

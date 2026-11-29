@@ -337,6 +337,7 @@ Written Nov 27, 2026. Autonomo runs a local MCP server (`npx -y autonomo-mcp`) t
 
 Tested (automated, every push):
 - Autonomo setups moving from Claude Code to Codex, OpenClaw and Cursor (`tests/migration/autonomo.test.ts`): the server and its limits move, the wallet key arrives only as a reference and is never written, and Autonomo's skill moves with its note; with no limits set the preview says the defaults apply; a Windows entry (`cmd /c npx`) moves as it is, with a step for Mac and Linux; a base address other than autonomo.fun gets a warning.
+- From Autonomo's own test (Nov 29, 2026), now covered: a server added with Claude Code's default local scope moves when Nomad runs from its folder, and servers kept for other folders are named; a skill that runs npx gets a note that Codex's shell has no network by default; restoring a move into a new Codex setup that Codex has since edited takes out only what Nomad added (the server table, Nomad's AGENTS.md section) and removes the skill folder it created; an older backup names the later ones to restore first; the default limits are 0.5 dollars a call and 5 a day.
 
 Not verified: a real payment through a moved setup.
 
