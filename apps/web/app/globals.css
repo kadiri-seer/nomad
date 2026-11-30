@@ -2280,6 +2280,106 @@ html[data-theme="dark"] .acct-balance { background: #2a2925; color: #f3f2ee; }
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
+/* Bounty review: one tab at a time, each bounty's hand-ins folded under its title. */
+.review-tabs {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+/* The sheet keeps its height when switching tabs. */
+.review-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 55vh;
+}
+.bounty-review > .acct-between > .acct-small {
+  white-space: nowrap;
+}
+.review-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 6px;
+  border-radius: 20px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--acct-card);
+  color: var(--acct-ink);
+  font: 600 14px var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (max-width: 380px) {
+  .review-tabs button {
+    font-size: 13px;
+    padding: 0 4px;
+  }
+}
+.review-tabs button[aria-selected="true"] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+.review-tabs button:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+.review-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 650 13px var(--font);
+  background: color-mix(in srgb, var(--acct-ink) 10%, transparent);
+  color: inherit;
+}
+.review-tabs button[aria-selected="true"] .review-count {
+  background: rgba(255, 255, 255, 0.25);
+}
+.review-group {
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  padding: 0 16px;
+}
+.review-group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 64px;
+  cursor: pointer;
+  list-style: none;
+}
+.review-group > summary::-webkit-details-marker {
+  display: none;
+}
+.review-group-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.review-group[open] {
+  padding-bottom: 12px;
+}
+.review-entries {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+.review-entries .bounty-entry summary {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.review-entries .bounty-entry + .bounty-entry {
+  border-top: 1px solid var(--line);
+}
 .bounty-entry summary {
   display: flex;
   justify-content: space-between;

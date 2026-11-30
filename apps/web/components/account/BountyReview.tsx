@@ -51,6 +51,7 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
   const [approved, setApproved] = useState<Approved[]>([]);
   const [others, setOthers] = useState<StoredBounty[]>([]);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<Tab | null>(null);
 
   const step = <T,>(label: string, body: Record<string, unknown>) => signedStep<T>(client, "review", label, body);
   const refresh = async () => {
@@ -91,121 +92,183 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
   const pick = (b: Reviewed, winner: Address) => act(() => step(`pick ${b.id} ${lc(winner)}`, { action: "pick", bounty: b.id, winner }));
   const unpick = (b: Reviewed, winner: Address) => act(() => step(`unpick ${b.id} ${lc(winner)}`, { action: "unpick", bounty: b.id, winner }));
 
+  const handIns = (list ?? []).filter((b) => b.state === "open");
+  const closed = (list ?? []).filter((b) => b.state !== "open");
+  const handedInCount = handIns.reduce((n, b) => n + b.entries.length, 0);
+  const tabs = (team
+    ? [
+        ["approve", "Approve", pending.length],
+        ["handins", "Hand-ins", handedInCount],
+        ["winners", "Winners", closed.length],
+        ["all", "All", approved.length + others.length]
+      ]
+    : [
+        ["handins", "Hand-ins", handedInCount],
+        ["winners", "Winners", closed.length]
+      ]) as [Tab, string, number][];
+  const shown: Tab = tab ?? (team && pending.length ? "approve" : closed.length && !handIns.length ? "winners" : "handins");
+
   return (
     <Sheet title="Bounty review" onClose={onClose}>
       {!list && <p className="acct-small">Loading...</p>}
-
-      {pending.length > 0 && <h3 className="acct-h3">Waiting for approval</h3>}
-      {pending.map((b) => (
-        <Approval key={b.id} b={b} busy={busy} act={act} step={step} />
-      ))}
-
-      {approved.length > 0 && <h3 className="acct-h3">Approved</h3>}
-      {approved.map((b) => (
-        <div key={b.id} className="acct-stack bounty-review">
-          <div className="acct-between">
-            <strong>{b.title}</strong>
-            <span className="acct-small">
-              {b.prize.amount} USDG x {placesOf(b)}
-            </span>
-          </div>
-          <p className="acct-small">
-            With {b.sponsor?.name ?? "a sponsor"}. {scheduleLine(b.opens, daysOf(b))}.
-          </p>
-          <p className="acct-small">{approvedLine(b)}</p>
-          <BountyText b={b} />
-          {b.showing && (
-            <a className="acct-small" href={`/bounties/${b.id}`}>
-              See its page
-            </a>
-          )}
+      {list && (
+        <div className="review-tabs" role="tablist" aria-label="Bounty review">
+          {tabs.map(([id, label, n]) => (
+            <button key={id} type="button" role="tab" aria-selected={shown === id} onClick={() => setTab(id)}>
+              {label}
+              {n > 0 && <span className="review-count">{n}</span>}
+            </button>
+          ))}
         </div>
-      ))}
+      )}
 
-      {(["returned", "cancelled"] as const).map((status) => {
-        const these = others.filter((b) => b.status === status);
-        if (!these.length) return null;
-        return (
-          <div key={status} className="acct-stack">
-            <h3 className="acct-h3">{status === "returned" ? "Sent back" : "Cancelled by the sponsor"}</h3>
-            {these.map((b) => (
-              <div key={b.id} className="acct-stack bounty-review">
-                <div className="acct-between">
-                  <strong>{b.title}</strong>
-                  <span className="acct-small">
-                    {b.prize.amount} USDG x {placesOf(b)}
-                  </span>
-                </div>
-                <p className="acct-small">
-                  From {b.sponsor?.name ?? "a sponsor"}. {status === "returned" ? `Your note: ${b.note ?? ""}` : depositLine(b)}
-                </p>
-                <BountyText b={b} />
-              </div>
-            ))}
-          </div>
-        );
-      })}
+      {list && (
+        <div className="review-panel" role="tabpanel">
+          {shown === "approve" && (
+            <>
+              {pending.length === 0 && <p className="acct-body">Nothing is waiting for approval.</p>}
+              {pending.map((b) => (
+                <Approval key={b.id} b={b} busy={busy} act={act} step={step} />
+              ))}
+            </>
+          )}
 
-      {list && list.length === 0 && pending.length === 0 && approved.length === 0 && <p className="acct-body">No bounty is waiting for a decision.</p>}
-      {list && list.length > 0 && (pending.length > 0 || approved.length > 0) && <h3 className="acct-h3">Hand-ins and winners</h3>}
-      {list?.map((b) => {
-        const awards = b.result?.awards ?? [];
-        const places = placesOf(b);
-        const finished = !!b.result?.finished;
-        const open = b.state === "open";
-        const left = finished ? 0 : places - awards.length;
-        const picked = new Set(awards.map((a) => lc(a.winner)));
-        // Oldest hand-in first: some sponsors pick the first ways in, and ties go to the earlier entry.
-        const rest = b.entries.filter((e) => !picked.has(lc(e.owner))).sort((x, y) => x.submission!.at - y.submission!.at);
-        return (
-          <div key={b.id} className="acct-stack bounty-review">
-            <div className="acct-between">
-              <strong>{b.title}</strong>
-            </div>
-            <p className="acct-small">
-              {places > 1 ? `${places} winners, ${b.prize.amount} ${b.prize.token} each` : `${b.prize.amount} ${b.prize.token}`}
-              {b.sponsor ? `. Co-sponsored by ${b.sponsor.name}.` : "."}
-            </p>
-
-            {awards.map((a) => (
-              <AwardRow key={a.winner} a={a} entry={b.entries.find((e) => lc(e.owner) === lc(a.winner))} team={team} arbiter={!!b.arbiter} busy={busy} onPay={() => payOut(b, a)} onUnpick={() => unpick(b, a.winner)} />
-            ))}
-
-            {finished && <p className="acct-small">Finished with {awards.length} {awards.length === 1 ? "winner" : "winners"}; the other places are not given out.</p>}
-            {team && left > 0 && b.state === "judging" && <Finish b={b} winners={awards.length} left={left} busy={busy} act={act} step={step} />}
-            {open && (
-              <p className="acct-small">
-                Open until {handedAt(Date.parse(b.closes))}. {rest.length} handed in so far; winners are picked after it closes. Entrants can hand in again until then, so this is their latest.
-              </p>
-            )}
-            {!open && left > 0 && rest.length === 0 && <p className="acct-small">{awards.length ? "No other work was handed in." : "Nothing was handed in."}</p>}
-            {!open && left > 0 && rest.length > 0 && (
-              <p className="acct-small">
-                {left} {left === 1 ? "place" : "places"} left to pick from {rest.length} {rest.length === 1 ? "entry" : "entries"}.
-              </p>
-            )}
-            {left > 0 &&
-              rest.map((e) => (
-                <details key={e.owner} className="bounty-entry">
+          {shown === "handins" && (
+            <>
+              {handIns.length === 0 && <p className="acct-body">No bounty is open right now.</p>}
+              {handIns.length > 0 && <p className="acct-small">Each entrant&apos;s latest hand-in, oldest first. Entrants can hand in again until the close; winners are picked after it.</p>}
+              {handIns.map((b) => (
+                <details key={b.id} className="review-group" open={handIns.length === 1}>
                   <summary>
-                    <span>{e.agentName}</span>
-                    <span className="acct-small">
-                      {handedAt(e.submission!.at)} · {PROOF_LABEL[e.submission!.proof]}
+                    <span className="review-group-title">
+                      <strong>{b.title}</strong>
+                      <span className="acct-small">
+                        {b.sponsor ? `${b.sponsor.name} · ` : ""}closes {handedAt(Date.parse(b.closes))}
+                      </span>
                     </span>
+                    <span className="review-count">{b.entries.length}</span>
                   </summary>
-                  {e.submission!.fields ? <HandedIn s={e.submission!} /> : <p className="bounty-work">{e.submission!.text}</p>}
-                  {e.submission!.record && <p className="acct-small">Used: {[...new Set(e.submission!.record.calls.filter((c) => c.ok).map((c) => c.service))].join(", ") || "no outside services"}</p>}
-                  {!open && (
-                    <button type="button" className="acct-secondary" disabled={busy} onClick={() => pick(b, e.owner)}>
-                      Pick as winner
-                    </button>
-                  )}
+                  {b.entries.length === 0 ? <p className="acct-small">Nothing handed in yet.</p> : <Entries entries={b.entries} />}
                 </details>
               ))}
-          </div>
-        );
-      })}
+            </>
+          )}
+
+          {shown === "winners" && (
+            <>
+              {closed.length === 0 && <p className="acct-body">No bounty has closed yet. Winners are picked here once one does.</p>}
+              {closed.map((b) => {
+                const awards = b.result?.awards ?? [];
+                const places = placesOf(b);
+                const finished = !!b.result?.finished;
+                const left = finished ? 0 : places - awards.length;
+                const picked = new Set(awards.map((a) => lc(a.winner)));
+                const rest = b.entries.filter((e) => !picked.has(lc(e.owner)));
+                return (
+                  <div key={b.id} className="acct-stack bounty-review">
+                    <div className="acct-between">
+                      <strong>{b.title}</strong>
+                      <span className="acct-small">
+                        {awards.length} of {places} picked
+                      </span>
+                    </div>
+                    <p className="acct-small">
+                      {places > 1 ? `${places} winners, ${b.prize.amount} ${b.prize.token} each` : `${b.prize.amount} ${b.prize.token}`}
+                      {b.sponsor ? `. Co-sponsored by ${b.sponsor.name}.` : "."}
+                    </p>
+                    {awards.map((a) => (
+                      <AwardRow key={a.winner} a={a} entry={b.entries.find((e) => lc(e.owner) === lc(a.winner))} team={team} arbiter={!!b.arbiter} busy={busy} onPay={() => payOut(b, a)} onUnpick={() => unpick(b, a.winner)} />
+                    ))}
+                    {finished && <p className="acct-small">Finished with {awards.length} {awards.length === 1 ? "winner" : "winners"}; the other places are not given out.</p>}
+                    {left > 0 && rest.length === 0 && <p className="acct-small">{awards.length ? "No other work was handed in." : "Nothing was handed in."}</p>}
+                    {left > 0 && rest.length > 0 && <Entries entries={rest} onPick={(e) => pick(b, e.owner)} busy={busy} />}
+                    {team && left > 0 && b.state === "judging" && <Finish b={b} winners={awards.length} left={left} busy={busy} act={act} step={step} />}
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {shown === "all" && (
+            <>
+              {approved.length === 0 && others.length === 0 && <p className="acct-body">No sponsor bounties yet.</p>}
+              {approved.length > 0 && <h3 className="acct-h3">Approved</h3>}
+              {approved.map((b) => (
+                <div key={b.id} className="acct-stack bounty-review">
+                  <div className="acct-between">
+                    <strong>{b.title}</strong>
+                    <span className="acct-small">
+                      {b.prize.amount} USDG x {placesOf(b)}
+                    </span>
+                  </div>
+                  <p className="acct-small">
+                    With {b.sponsor?.name ?? "a sponsor"}. {scheduleLine(b.opens, daysOf(b))}.
+                  </p>
+                  <p className="acct-small">{approvedLine(b)}</p>
+                  <BountyText b={b} />
+                  {b.showing && (
+                    <a className="acct-small" href={`/bounties/${b.id}`}>
+                      See its page
+                    </a>
+                  )}
+                </div>
+              ))}
+              {(["returned", "cancelled"] as const).map((status) => {
+                const these = others.filter((b) => b.status === status);
+                if (!these.length) return null;
+                return (
+                  <div key={status} className="acct-stack">
+                    <h3 className="acct-h3">{status === "returned" ? "Sent back" : "Cancelled by the sponsor"}</h3>
+                    {these.map((b) => (
+                      <div key={b.id} className="acct-stack bounty-review">
+                        <div className="acct-between">
+                          <strong>{b.title}</strong>
+                          <span className="acct-small">
+                            {b.prize.amount} USDG x {placesOf(b)}
+                          </span>
+                        </div>
+                        <p className="acct-small">
+                          From {b.sponsor?.name ?? "a sponsor"}. {status === "returned" ? `Your note: ${b.note ?? ""}` : depositLine(b)}
+                        </p>
+                        <BountyText b={b} />
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </div>
+      )}
     </Sheet>
+  );
+}
+
+type Tab = "approve" | "handins" | "winners" | "all";
+
+/** Hand-ins, oldest first (some sponsors pick the first ways in, and ties go to the earlier entry), each opened on tap. */
+function Entries({ entries, onPick, busy }: { entries: Entry[]; onPick?: (e: Entry) => void; busy?: boolean }) {
+  const sorted = [...entries].sort((x, y) => x.submission!.at - y.submission!.at);
+  return (
+    <div className="review-entries">
+      {sorted.map((e) => (
+        <details key={e.owner} className="bounty-entry">
+          <summary>
+            <span>{e.agentName}</span>
+            <span className="acct-small">
+              {handedAt(e.submission!.at)} · {PROOF_LABEL[e.submission!.proof]}
+            </span>
+          </summary>
+          {e.submission!.fields ? <HandedIn s={e.submission!} /> : <p className="bounty-work">{e.submission!.text}</p>}
+          {e.submission!.record && <p className="acct-small">Used: {[...new Set(e.submission!.record.calls.filter((c) => c.ok).map((c) => c.service))].join(", ") || "no outside services"}</p>}
+          {onPick && (
+            <button type="button" className="acct-secondary" disabled={busy} onClick={() => onPick(e)}>
+              Pick as winner
+            </button>
+          )}
+        </details>
+      ))}
+    </div>
   );
 }
 
@@ -337,7 +400,7 @@ function Approval({ b, busy, act, step }: { b: StoredBounty; busy: boolean; act:
 
 /** Where an approved bounty stands, in one line. */
 /** When work was handed in, to the minute, in UTC. */
-const handedAt = (t: number) => `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+const handedAt = (t: number) => `${new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}, ${new Date(t).toISOString().slice(11, 16)} UTC`;
 
 /**
  * Finishing a closed bounty with the winners it has (fewer than its places, even none): the rest of the prize is not
