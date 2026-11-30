@@ -19,7 +19,7 @@ import type { Client, Confirm } from "./types";
 type Mine = StoredBounty & { state: string | null; entries: number; awards: number };
 const keyOf = (b: { id: string }) => `nomad-sponsor-deposit:${b.id}`;
 
-type Me = { sponsor: { name: string; account: string; preset: { opens: string; days: number } | null; prize: string } | null; bounties?: Mine[] };
+type Me = { sponsor: { name: string; account: string; preset: { opens: string; days: number } | null; prize: string } | null; bounties?: Mine[]; credit?: string };
 
 /** What a sponsor's bounty is doing, in a few words. */
 function statusLine(b: Mine) {
@@ -38,6 +38,8 @@ export function BountySponsor({ client, onConfirm }: { client: Client; onConfirm
   const [editing, setEditing] = useState<Mine | "new" | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // Deleting takes a second tap on the same button.
+  const [deleting, setDeleting] = useState<string | null>(null);
 
   const load = () => signedStep<Me>(client, "sponsor", "check", { action: "check" }).then(setMe);
   useEffect(() => {
@@ -48,10 +50,12 @@ export function BountySponsor({ client, onConfirm }: { client: Client; onConfirm
   const sponsor = me.sponsor;
 
   const cancel = async (b: Mine) => {
+    if (deleting !== b.id) return setDeleting(b.id);
+    setDeleting(null);
     setBusy(true);
     try {
       const r = await signedStep<{ refund: string | null }>(client, "sponsor", `cancel ${b.id}`, { action: "cancel", bounty: b.id });
-      setNotice(r.refund ?? "Cancelled.");
+      setNotice(r.refund ?? "Deleted. Create a new one any time.");
       await load();
     } catch (e) {
       fail(e);
@@ -107,7 +111,7 @@ export function BountySponsor({ client, onConfirm }: { client: Client; onConfirm
         ["Winners", `${b.places ?? 1}, ${b.prize.amount} USDG each`],
         ["Nomad puts in", `${b.nomadShare ?? "0"} USDG`]
       ],
-      note: "Nomad holds the prize in its treasury until the winners are paid. If the bounty is cancelled before it opens, your half is sent back.",
+      note: "Nomad holds the prize in its treasury until the winners are paid. If you delete the bounty, your half goes to the next one you create, or is sent back.",
       build: async () => topUpUsdgCalls(parseUnits(b.sponsor!.share, 6)),
       after: async (txHash) => {
         try {
@@ -129,7 +133,7 @@ export function BountySponsor({ client, onConfirm }: { client: Client; onConfirm
     <section className="acct-card">
       <h2 className="acct-h3">Your bounties</h2>
       <p className="acct-body">
-        Post a bounty as {sponsor.name}: a {sponsor.prize} USDG prize shared by the winners, half from you and half from Nomad. Nomad approves it before it shows, and you fund your half from this account.
+        Post a bounty as {sponsor.name}: a {sponsor.prize} USDG prize shared by the winners, half from you and half from Nomad. Nomad approves it before it shows, and you fund your half from this account. To replace one, delete it and create a new one; until work is handed in, you can delete it any time.
       </p>
       {(me.bounties ?? []).map((b) => (
         <div key={b.id} className="acct-stack bounty-review">
@@ -151,19 +155,20 @@ export function BountySponsor({ client, onConfirm }: { client: Client; onConfirm
               <OtherWallet b={b} busy={busy} onRecord={(tx) => recordSent(b, tx)} />
             )}
             {(b.status !== "approved" || b.state === "upcoming") && (
-              <>
-                <button type="button" className="acct-secondary" disabled={busy} onClick={() => setEditing(b)}>
-                  Edit
-                </button>
-                <button type="button" className="acct-quiet" disabled={busy} onClick={() => cancel(b)}>
-                  Cancel bounty
-                </button>
-              </>
+              <button type="button" className="acct-secondary" disabled={busy} onClick={() => setEditing(b)}>
+                Edit
+              </button>
+            )}
+            {(b.state === null || b.state === "upcoming" || b.state === "open") && (
+              <button type="button" className="acct-quiet" disabled={busy} onClick={() => cancel(b)}>
+                {deleting === b.id ? "Tap again to delete" : "Delete"}
+              </button>
             )}
           </div>
         </div>
       ))}
       {notice && <p className="acct-small">{notice}</p>}
+      {me.credit && <p className="acct-small">{me.credit} USDG from a bounty you deleted funds your half of the next one you create.</p>}
       <button type="button" className="acct-secondary" onClick={() => setEditing("new")}>
         Create a bounty
       </button>

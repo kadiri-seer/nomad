@@ -64,6 +64,10 @@ export type StoredBounty = Bounty & {
   note?: string;
   /** The schedule was set by Nomad and the sponsor cannot change it. */
   scheduleLocked?: boolean;
+  /** A deleted bounty's deposit, moved to the sponsor's next bounty (its id). */
+  depositMovedTo?: string;
+  /** This bounty's deposit came from the sponsor's deleted bounty (its id). */
+  depositFrom?: string;
 };
 
 /** A whitelisted sponsor, from the site's settings: its Nomad account, and optionally a schedule set in advance. */

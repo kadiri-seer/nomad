@@ -215,14 +215,55 @@ describe("sponsors: approval and schedule", () => {
     expect(bounty).toMatchObject({ opens: OPENS, closes: "2026-12-10T15:00:00.000Z" });
   });
 
-  it("can be cancelled before it opens, and says its half is sent back", async () => {
+  it("can be deleted before it opens; its deposit waits for the sponsor's next bounty, which takes it", async () => {
     const t = setup();
     const id = (await t.save(draft())).bounty.id;
     await t.approve(id);
     t.pay(tx(3), 100_000_000n);
     await t.deposit(id, tx(3));
-    expect(await t.sponsorStep(`cancel ${id}`, { action: "cancel", bounty: id })).toEqual({ ok: true, refund: "Nomad sends your 100 USDG back from the treasury." });
+    expect(await t.sponsorStep(`cancel ${id}`, { action: "cancel", bounty: id })).toMatchObject({ ok: true, refund: /stays in Nomad's treasury for the next bounty/ });
     expect(await t.s.publicList()).toEqual([]);
+    expect(await t.sponsorStep("check", { action: "check" })).toMatchObject({ bounties: [], credit: "100" });
+    const next = (await t.save(draft({ title: "A better bounty" }))).bounty.id;
+    expect((await t.d.store.draft(next))!).toMatchObject({ status: "waiting", deposit: { tx: tx(3), amount: "100" }, depositFrom: id });
+    expect((await t.d.store.draft(id))!.depositMovedTo).toBe(next);
+    expect(await t.sponsorStep("check", { action: "check" })).not.toHaveProperty("credit");
+    // Once approved again it shows with no second payment.
+    await t.approve(next);
+    expect((await t.s.publicList()).map((b) => b.id)).toEqual([next]);
+    // The moved deposit goes to one bounty only.
+    const third = (await t.save(draft({ title: "A third bounty" }))).bounty.id;
+    expect((await t.d.store.draft(third))!.deposit).toBeUndefined();
+  });
+
+  it("can be deleted after it opened while nothing is handed in, not after", async () => {
+    const t = setup();
+    const id = await t.live();
+    expect(await t.enter("1", creator, id)).toMatchObject({ ok: true });
+    expect(await t.sponsorStep(`cancel ${id}`, { action: "cancel", bounty: id })).toMatchObject({ ok: true });
+    await expect(t.sponsorStep(`cancel ${id}`, { action: "cancel", bounty: id })).rejects.toThrow(/already deleted/);
+    t.setNow(NOW);
+    const kept = await t.live({ title: "Kept bounty" });
+    await t.enter("1", creator, kept);
+    await t.s.submitHosted(t.agents.get("1")!, kept, "Fees on the five busiest venues, each with its source, compared side by side.", { id: "r", agentId: "1", startedAt: t.now(), endedAt: t.now(), calls: [], lines: [], txs: [] });
+    await expect(t.sponsorStep(`cancel ${kept}`, { action: "cancel", bounty: kept })).rejects.toThrow(/Work has been handed in/);
+  });
+
+  it("the team reads every sponsor bounty: waiting, approved before it is paid, sent back and deleted", async () => {
+    const t = setup();
+    const waiting = (await t.save(draft({ title: "Waiting one" }))).bounty.id;
+    const unpaid = (await t.save(draft({ title: "Approved, not paid" }))).bounty.id;
+    await t.approve(unpaid);
+    const back = (await t.save(draft({ title: "Sent back one" }))).bounty.id;
+    await t.review(`return ${back} ${noteFingerprint("Say which venues.")}`, { action: "return", bounty: back, note: "Say which venues." });
+    const gone = (await t.save(draft({ title: "Deleted one" }))).bounty.id;
+    await t.sponsorStep(`cancel ${gone}`, { action: "cancel", bounty: gone });
+    const p = (await t.review("pending", { action: "pending" })) as { bounties: { id: string; brief: string }[]; approved: { id: string; halfIn: boolean; brief: string }[]; others: { id: string; status: string; brief: string }[] };
+    expect(p.bounties.map((b) => b.id)).toEqual([waiting]);
+    expect(p.approved.map((b) => [b.id, b.halfIn])).toEqual([[unpaid, false]]);
+    expect(p.others.map((b) => [b.id, b.status]).sort()).toEqual([[back, "returned"], [gone, "cancelled"]].sort());
+    expect(p.others.every((b) => b.brief.length > 20)).toBe(true);
+    await expect(t.review("pending", { action: "pending" }, venin)).rejects.toThrow(/Only the Nomad team/);
   });
 });
 

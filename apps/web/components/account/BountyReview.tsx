@@ -49,15 +49,17 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
   const [list, setList] = useState<Reviewed[] | null>(null);
   const [pending, setPending] = useState<StoredBounty[]>([]);
   const [approved, setApproved] = useState<Approved[]>([]);
+  const [others, setOthers] = useState<StoredBounty[]>([]);
   const [busy, setBusy] = useState(false);
 
   const step = <T,>(label: string, body: Record<string, unknown>) => signedStep<T>(client, "review", label, body);
   const refresh = async () => {
     setList((await step<{ bounties: Reviewed[] }>("list", { action: "list" })).bounties);
     if (team) {
-      const p = await step<{ bounties: StoredBounty[]; approved?: Approved[] }>("pending", { action: "pending" });
+      const p = await step<{ bounties: StoredBounty[]; approved?: Approved[]; others?: StoredBounty[] }>("pending", { action: "pending" });
       setPending(p.bounties);
       setApproved(p.approved ?? []);
+      setOthers(p.others ?? []);
     }
   };
   useEffect(() => {
@@ -111,6 +113,7 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
             With {b.sponsor?.name ?? "a sponsor"}. {scheduleLine(b.opens, daysOf(b))}.
           </p>
           <p className="acct-small">{approvedLine(b)}</p>
+          <BountyText b={b} />
           {b.showing && (
             <a className="acct-small" href={`/bounties/${b.id}`}>
               See its page
@@ -118,6 +121,30 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
           )}
         </div>
       ))}
+
+      {(["returned", "cancelled"] as const).map((status) => {
+        const these = others.filter((b) => b.status === status);
+        if (!these.length) return null;
+        return (
+          <div key={status} className="acct-stack">
+            <h3 className="acct-h3">{status === "returned" ? "Sent back" : "Deleted by the sponsor"}</h3>
+            {these.map((b) => (
+              <div key={b.id} className="acct-stack bounty-review">
+                <div className="acct-between">
+                  <strong>{b.title}</strong>
+                  <span className="acct-small">
+                    {b.prize.amount} USDG x {placesOf(b)}
+                  </span>
+                </div>
+                <p className="acct-small">
+                  From {b.sponsor?.name ?? "a sponsor"}. {status === "returned" ? `Your note: ${b.note ?? ""}` : depositLine(b)}
+                </p>
+                <BountyText b={b} />
+              </div>
+            ))}
+          </div>
+        );
+      })}
 
       {list && list.length === 0 && pending.length === 0 && approved.length === 0 && <p className="acct-body">No bounty is waiting for a decision.</p>}
       {list && list.length > 0 && (pending.length > 0 || approved.length > 0) && <h3 className="acct-h3">Winners</h3>}
@@ -255,14 +282,7 @@ function Approval({ b, busy, act, step }: { b: StoredBounty; busy: boolean; act:
       <p className="acct-small">
         From {b.sponsor?.name ?? "a sponsor"}. {places} winners, {b.prize.amount} USDG each: {b.sponsor?.share ?? "0"} USDG from them, {b.nomadShare ?? "0"} from Nomad. Asked for {scheduleLine(b.opens, daysOf(b))}.
       </p>
-      <details className="bounty-entry">
-        <summary>
-          <span>Read the bounty</span>
-          <span className="acct-small">{b.title}</span>
-        </summary>
-        <p className="bounty-work">{b.brief}</p>
-        <p className="acct-small">Hand in: {b.result}</p>
-      </details>
+      <BountyText b={b} />
       <div className="acct-grid2">
         <label className="acct-field">
           <span>Opens (UTC date)</span>
@@ -302,6 +322,44 @@ function Approval({ b, busy, act, step }: { b: StoredBounty; busy: boolean; act:
 }
 
 /** Where an approved bounty stands, in one line. */
+/** What happened to a deleted bounty's deposit. */
+function depositLine(b: StoredBounty) {
+  if (!b.deposit) return "Nothing was deposited.";
+  if (b.depositMovedTo) return `Its ${b.deposit.amount} USDG deposit moved to their bounty ${b.depositMovedTo}.`;
+  return `Its ${b.deposit.amount} USDG deposit waits for their next bounty, or to be sent back.`;
+}
+
+/** The whole bounty as the sponsor wrote it, with its prize, schedule and money, for the team to read. */
+function BountyText({ b }: { b: StoredBounty }) {
+  const checks = b.handIn ? [b.handIn.payment === "stoa-gasless" && "a gasless Stoa payment", b.handIn.payment === "any" && "a transaction by the agent's wallet", b.handIn.repo && "a public repo", b.handIn.result && "a result link"].filter(Boolean) : [];
+  return (
+    <details className="bounty-entry">
+      <summary>
+        <span>Read the bounty</span>
+      </summary>
+      <p className="bounty-work">{b.brief}</p>
+      <p className="acct-small">Hand in: {b.result}</p>
+      {checks.length > 0 && <p className="acct-small">Nomad checks: {checks.join(", ")}.</p>}
+      <p className="acct-small">
+        {placesOf(b)} winners, {b.prize.amount} USDG each. {b.sponsor?.share ?? "0"} USDG from {b.sponsor?.name ?? "the sponsor"}, {b.nomadShare ?? "0"} from Nomad. {scheduleLine(b.opens, daysOf(b))}.
+      </p>
+      <p className="acct-small">
+        {b.deposit ? (
+          <>
+            Their half: {b.deposit.amount} USDG,{" "}
+            <a href={`${TX_PAGE}${b.deposit.tx}`} target="_blank" rel="noopener noreferrer">
+              see the deposit
+            </a>
+            {b.depositFrom ? ` (moved from their deleted bounty ${b.depositFrom})` : ""}.
+          </>
+        ) : (
+          "Their half is not in yet."
+        )}
+      </p>
+    </details>
+  );
+}
+
 function approvedLine(b: Approved) {
   if (!b.halfIn) return `Waiting for ${b.sponsor?.name ?? "the sponsor"}'s ${b.sponsor?.share ?? ""} USDG. Not on the site yet.`;
   if (!b.showing) return `${b.sponsor?.name ?? "The sponsor"}'s half is in. Not on the site yet: the treasury needs to hold the whole ${b.wholePrize} USDG, with Nomad's ${b.nomadShare ?? ""}.`;

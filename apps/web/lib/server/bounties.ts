@@ -446,6 +446,9 @@ export function bounties(d: BountyDeps) {
     return f;
   }
 
+  /** Deleted bounties whose deposit has not gone to another bounty yet, oldest first. */
+  const unmovedDeposits = (drafts: StoredBounty[]) => drafts.filter((x) => x.status === "cancelled" && x.deposit && !x.depositMovedTo && x.sponsor).sort((x, y) => x.updatedAt - y.updatedAt);
+
   /** A sponsor's preset schedule, from its settings, when it has one. */
   const presetOf = (spec: SponsorSpec) => (spec.opens && spec.days ? { opens: spec.opens, days: spec.days } : null);
   const slug = (title: string) =>
@@ -891,8 +894,10 @@ export function bounties(d: BountyDeps) {
 
       if (action === "check") {
         if (!spec) return { sponsor: null };
-        const list = (await d.store.drafts()).filter((b) => b.sponsor && lc(b.sponsor.account) === lc(spec.account) && b.status !== "cancelled");
-        return { sponsor: { name: spec.name, account: spec.account, preset: presetOf(spec), prize: spec.prize ?? SPONSOR_PRIZE }, bounties: await Promise.all(list.map(mine)) };
+        const theirs = (await d.store.drafts()).filter((b) => b.sponsor && lc(b.sponsor.account) === lc(spec.account));
+        const list = theirs.filter((b) => b.status !== "cancelled");
+        const credit = unmovedDeposits(theirs).reduce((n, b) => n + usdgUnits(b.deposit!.amount), 0n);
+        return { sponsor: { name: spec.name, account: spec.account, preset: presetOf(spec), prize: spec.prize ?? SPONSOR_PRIZE }, bounties: await Promise.all(list.map(mine)), ...(credit > 0n ? { credit: usdgText(credit) } : {}) };
       }
       if (!spec) throw new BountyError(403, "This account is not a bounty sponsor on Nomad.");
 
@@ -929,16 +934,26 @@ export function bounties(d: BountyDeps) {
           ...(existing?.deposit ? { deposit: existing.deposit } : {})
         };
         if (d.list.some((x) => x.id === b.id) || (!existing && (await d.store.draft(b.id)))) throw new BountyError(409, "Choose another title, or try again.");
+        // A new bounty takes the deposit of one the sponsor deleted, when it covers this one's half.
+        const from = existing ? null : unmovedDeposits(await d.store.drafts()).find((x) => lc(x.sponsor!.account) === lc(spec.account) && usdgUnits(x.deposit!.amount) >= usdgUnits(b.sponsor!.share));
+        if (from) {
+          b.deposit = from.deposit;
+          b.depositFrom = from.id;
+        }
         await d.store.putDraft(b);
+        if (from) await d.store.putDraft({ ...from, depositMovedTo: b.id, updatedAt: d.now() });
         return { ok: true, bounty: await mine(b) };
       }
 
       const b = await d.store.draft(id);
       if (!b || !b.sponsor || lc(b.sponsor.account) !== lc(spec.account)) throw new BountyError(404, "There is no bounty of yours by that name.");
+      // Delete: at any time until work is handed in or a winner is picked. Its deposit waits for the sponsor's next bounty.
       if (action === "cancel") {
-        if (b.status === "approved" && d.now() >= opensAt(b)) throw new BountyError(409, "This bounty has opened, so it cannot be cancelled here. Ask Nomad.");
+        if (b.status === "cancelled") throw new BountyError(409, "This bounty is already deleted.");
+        if ((await d.store.entries(b.id)).some((e) => e.submission) || ((await d.store.result(b.id))?.awards.length ?? 0) > 0)
+          throw new BountyError(409, "Work has been handed in to this bounty, so it cannot be deleted here. Ask Nomad.");
         await d.store.putDraft({ ...b, status: "cancelled", updatedAt: d.now() });
-        return { ok: true, refund: b.deposit ? `Nomad sends your ${b.deposit.amount} USDG back from the treasury.` : null };
+        return { ok: true, refund: b.deposit ? `Deleted. Your ${b.deposit.amount} USDG stays in Nomad's treasury for the next bounty you create. If you do not create one, Nomad sends it back.` : null };
       }
       // deposit
       if (b.status !== "approved") throw new BountyError(409, "Fund your share once Nomad has approved the bounty.");
@@ -1015,7 +1030,9 @@ export function bounties(d: BountyDeps) {
             const halfIn = sponsorFunded(b);
             approved.push({ ...b, state, entries: (await d.store.entries(b.id)).length, halfIn, showing: halfIn && f.has(b.id), wholePrize: usdgText(totalUnits(b)) });
           }
-          return { bounties: drafts.filter((b) => b.status === "waiting").sort((a, b) => a.updatedAt - b.updatedAt), approved };
+          // Sent back and deleted ones too, so the team can read every bounty a sponsor wrote.
+          const others = drafts.filter((b) => b.status === "returned" || b.status === "cancelled").sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30);
+          return { bounties: drafts.filter((b) => b.status === "waiting").sort((a, b) => a.updatedAt - b.updatedAt), approved, others };
         }
         const b = await d.store.draft(id);
         if (!b || b.status !== "waiting") throw new BountyError(409, "That bounty is not waiting for approval.");
