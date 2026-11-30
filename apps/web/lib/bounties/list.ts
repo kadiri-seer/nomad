@@ -41,8 +41,8 @@ export const SPONSORS: SponsorSpec[] = [
   // Venin: the same schedule and prize. Its bounty's work is planted instructions on purpose, so handed-in work is not
   // run past Venin's own scanner (keys and secrets are still checked, and the bounty's text is).
   { name: "Venin", account: "0x554CC9553754689C2FDe42D68dCF2Cb4119b3A86", opens: "2026-11-30T15:00:00.000Z", days: 10, noInjectionScan: true },
-  // Tokyo Futuro: 200 USDG shared by at least 5 winners, half each; it picks its bounty's schedule when it posts.
-  { name: "Tokyo Futuro", account: "0xEA70EA0FEF4C692B4Ef2CD7705031aE4d453E6d8" }
+  // Tokyo Futuro: the same schedule and prize.
+  { name: "Tokyo Futuro", account: "0xEA70EA0FEF4C692B4Ef2CD7705031aE4d453E6d8", opens: "2026-11-30T15:00:00.000Z", days: 10 }
 ];
 
 /**
