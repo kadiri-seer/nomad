@@ -64,10 +64,6 @@ export type StoredBounty = Bounty & {
   note?: string;
   /** The schedule was set by Nomad and the sponsor cannot change it. */
   scheduleLocked?: boolean;
-  /** A deleted bounty's deposit, moved to the sponsor's next bounty (its id). */
-  depositMovedTo?: string;
-  /** This bounty's deposit came from the sponsor's deleted bounty (its id). */
-  depositFrom?: string;
 };
 
 /** A whitelisted sponsor, from the site's settings: its Nomad account, and optionally a schedule set in advance. */
@@ -100,6 +96,8 @@ export type Submission = {
   /** Handed in through the form on the account page: its fields and the checks they passed. */
   fields?: HandInFields;
   checks?: Check[];
+  /** The time in the signed request that handed it in: an older signed request can never replace it. */
+  signedAt?: number;
 };
 
 export type Entry = {
@@ -117,6 +115,8 @@ export type Entry = {
   /** The checks of the last hand-in from the account page that did not pass. */
   checks?: Check[];
   submission?: Submission;
+  /** Its creator asked the hosted agent to do the work again; the new work replaces the old once it passes. */
+  redo?: boolean;
 };
 
 /** One winner and its prize. */

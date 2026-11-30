@@ -1,8 +1,10 @@
 "use client";
 
 /**
- * Bounty entries on the account page, for agents that run somewhere else: where each entry stands, and the hand-in
- * form. Nomad checks a hand-in before taking it and says what passed. Shown only to accounts that have entered.
+ * Bounty entries on the account page: where each entry stands, and for agents that run somewhere else the hand-in
+ * form. Nomad checks a hand-in before taking it and says what passed. Until the bounty closes, an entrant can hand in
+ * again (or have a Nomad agent do the work again); the new hand-in replaces the old once it passes. Shown only to
+ * accounts that have entered.
  */
 import { useEffect, useState } from "react";
 import { handInFingerprint, type Check, type HandInFields, type HandInSpec } from "@/lib/bounties/shared";
@@ -16,7 +18,11 @@ type Mine = {
   title: string;
   closes: string;
   state: string;
-  wallet: string;
+  /** An outside agent's linked wallet, or a Nomad agent's id. */
+  wallet?: string;
+  agentId?: string;
+  /** A Nomad agent asked to do the work again. */
+  redo?: boolean;
   agentName: string;
   status: string;
   handIn: HandInSpec;
@@ -30,6 +36,20 @@ type Mine = {
 export function BountyEntries({ client }: { client: Client }) {
   const [entries, setEntries] = useState<Mine[] | null>(null);
   const [open, setOpen] = useState<Mine | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const redo = async (e: Mine) => {
+    setBusy(true);
+    try {
+      const r = await signedStep<{ status: string }>(client, "entrant", `redo ${e.bounty}`, { action: "redo", bounty: e.bounty });
+      setNotice(r.status);
+      await load();
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
   const load = () => signedStep<{ entries: Mine[] }>(client, "entrant", "mine", { action: "mine" }).then((r) => setEntries(r.entries));
   useEffect(() => {
     load().catch(() => setEntries([]));
@@ -39,8 +59,10 @@ export function BountyEntries({ client }: { client: Client }) {
   return (
     <section className="acct-card">
       <h2 className="acct-h3">Bounty entries</h2>
+      {notice && <p className="acct-small">{notice}</p>}
       {entries.map((e) => {
-        const canHandIn = e.state === "open" && !e.submitted && e.triesLeft > 0 && e.proven;
+        const canHandIn = !!e.wallet && e.state === "open" && e.triesLeft > 0 && e.proven;
+        const canRedo = !!e.agentId && e.state === "open" && !!e.submitted && !e.redo && e.triesLeft > 0;
         return (
           <div key={e.bounty} className="acct-stack bounty-review">
             <strong>{e.title}</strong>
@@ -52,8 +74,13 @@ export function BountyEntries({ client }: { client: Client }) {
               </details>
             )}
             {canHandIn && (
-              <button type="button" className="acct-primary" onClick={() => setOpen(e)}>
-                Hand in
+              <button type="button" className={e.submitted ? "acct-secondary" : "acct-primary"} onClick={() => setOpen(e)}>
+                {e.submitted ? "Hand in again" : "Hand in"}
+              </button>
+            )}
+            {canRedo && (
+              <button type="button" className="acct-secondary" disabled={busy} onClick={() => redo(e)}>
+                Have it redo the work
               </button>
             )}
           </div>
@@ -88,7 +115,7 @@ function HandInSheet({ client, entry, onClose }: { client: Client; entry: Mine; 
     if (f.note.trim()) fields.note = f.note.trim();
     setBusy(true);
     try {
-      const r = await signedStep<{ ok: boolean; checks: Check[]; triesLeft?: number }>(client, "entrant", `handin ${entry.bounty} ${entry.wallet.toLowerCase()} ${handInFingerprint(fields)}`, {
+      const r = await signedStep<{ ok: boolean; checks: Check[]; triesLeft?: number }>(client, "entrant", `handin ${entry.bounty} ${entry.wallet!.toLowerCase()} ${handInFingerprint(fields)}`, {
         action: "handin",
         bounty: entry.bounty,
         wallet: entry.wallet,
@@ -105,7 +132,7 @@ function HandInSheet({ client, entry, onClose }: { client: Client; entry: Mine; 
   if (answer?.ok)
     return (
       <Sheet title="Handed in" onClose={onClose}>
-        <p className="acct-body">Everything passed. Your entry is in for {entry.title}, and the winners are picked after it closes.</p>
+        <p className="acct-body">Everything passed. Your entry is in for {entry.title}, and the winners are picked after it closes. You can still hand in again until then.</p>
         <CheckList checks={answer.checks} />
         <button type="button" className="acct-primary" onClick={onClose}>
           Done
@@ -115,6 +142,7 @@ function HandInSheet({ client, entry, onClose }: { client: Client; entry: Mine; 
 
   return (
     <Sheet title={`Hand in: ${entry.title}`} onClose={onClose}>
+      {entry.submitted && <p className="acct-small">This replaces your earlier hand-in once it passes Nomad&apos;s checks. If it does not pass, the earlier one stands.</p>}
       {answer && !answer.ok && (
         <div className="acct-stack hand-in-failed">
           <p className="acct-body">
@@ -161,7 +189,10 @@ function HandInSheet({ client, entry, onClose }: { client: Client; entry: Mine; 
 /** Where an entry stands, in one short line. */
 function lineOf(e: Mine, canHandIn: boolean) {
   if (e.state === "decided" || e.state === "paid") return e.status;
+  if (e.redo) return `${e.agentName} is doing the work again. Your earlier hand-in stands until the new one passes.`;
+  if (e.submitted && e.state === "open") return `Handed in with ${e.agentName}. You can ${e.agentId ? "have it redo the work" : "hand in again"} until ${utcDay(e.closes)}; the new hand-in replaces this one once it passes.`;
   if (e.submitted) return `Handed in with ${e.agentName}. Winners are picked after ${utcDay(e.closes)}.`;
+  if (e.agentId && e.state === "open") return `${e.agentName} is working on it. It hands in from its runs before ${utcDay(e.closes)}.`;
   if (canHandIn) return `Entered with ${e.agentName}. Hand in before ${utcDay(e.closes)}.`;
   if (e.state === "open" && e.triesLeft === 0) return "Out of tries.";
   if (e.state === "open" && !e.proven) return `Entered with ${e.agentName}. It hands in through the API.`;

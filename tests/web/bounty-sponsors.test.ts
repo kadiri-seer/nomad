@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getAddress, isAddress, verifyMessage, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { draftFingerprint, hostedEnterMessage, normalDraft, noteFingerprint, reviewMessage, sponsorMessage, sponsorSplit, type SponsorSpec } from "../../apps/web/lib/bounties/shared";
+import { draftFingerprint, entrantMessage, hostedEnterMessage, normalDraft, noteFingerprint, reviewMessage, sponsorMessage, sponsorSplit, type SponsorSpec } from "../../apps/web/lib/bounties/shared";
 import { bounties, bountyStore, parseSponsors, type BountyDeps } from "../../apps/web/lib/server/bounties";
 import { TREASURY } from "../../apps/web/lib/accounts/chain";
 import { REVIEWERS, SPONSORS } from "../../apps/web/lib/bounties/list";
@@ -215,48 +215,26 @@ describe("sponsors: approval and schedule", () => {
     expect(bounty).toMatchObject({ opens: OPENS, closes: "2026-12-10T15:00:00.000Z" });
   });
 
-  it("can be deleted before it opens; its deposit waits for the sponsor's next bounty, which takes it", async () => {
+  it("can be cancelled before it opens, and says its half is sent back; not once it opened", async () => {
     const t = setup();
     const id = (await t.save(draft())).bounty.id;
     await t.approve(id);
     t.pay(tx(3), 100_000_000n);
     await t.deposit(id, tx(3));
-    expect(await t.sponsorStep(`cancel ${id}`, { action: "cancel", bounty: id })).toMatchObject({ ok: true, refund: /stays in Nomad's treasury for the next bounty/ });
+    expect(await t.sponsorStep(`cancel ${id}`, { action: "cancel", bounty: id })).toEqual({ ok: true, refund: "Nomad sends your 100 USDG back from the treasury." });
     expect(await t.s.publicList()).toEqual([]);
-    expect(await t.sponsorStep("check", { action: "check" })).toMatchObject({ bounties: [], credit: "100" });
-    const next = (await t.save(draft({ title: "A better bounty" }))).bounty.id;
-    expect((await t.d.store.draft(next))!).toMatchObject({ status: "waiting", deposit: { tx: tx(3), amount: "100" }, depositFrom: id });
-    expect((await t.d.store.draft(id))!.depositMovedTo).toBe(next);
-    expect(await t.sponsorStep("check", { action: "check" })).not.toHaveProperty("credit");
-    // Once approved again it shows with no second payment.
-    await t.approve(next);
-    expect((await t.s.publicList()).map((b) => b.id)).toEqual([next]);
-    // The moved deposit goes to one bounty only.
-    const third = (await t.save(draft({ title: "A third bounty" }))).bounty.id;
-    expect((await t.d.store.draft(third))!.deposit).toBeUndefined();
+    const open = await t.live({ title: "Open one" });
+    await expect(t.sponsorStep(`cancel ${open}`, { action: "cancel", bounty: open })).rejects.toThrow(/has opened, so it cannot be cancelled here/);
   });
 
-  it("can be deleted after it opened while nothing is handed in, not after", async () => {
-    const t = setup();
-    const id = await t.live();
-    expect(await t.enter("1", creator, id)).toMatchObject({ ok: true });
-    expect(await t.sponsorStep(`cancel ${id}`, { action: "cancel", bounty: id })).toMatchObject({ ok: true });
-    await expect(t.sponsorStep(`cancel ${id}`, { action: "cancel", bounty: id })).rejects.toThrow(/already deleted/);
-    t.setNow(NOW);
-    const kept = await t.live({ title: "Kept bounty" });
-    await t.enter("1", creator, kept);
-    await t.s.submitHosted(t.agents.get("1")!, kept, "Fees on the five busiest venues, each with its source, compared side by side.", { id: "r", agentId: "1", startedAt: t.now(), endedAt: t.now(), calls: [], lines: [], txs: [] });
-    await expect(t.sponsorStep(`cancel ${kept}`, { action: "cancel", bounty: kept })).rejects.toThrow(/Work has been handed in/);
-  });
-
-  it("the team reads every sponsor bounty: waiting, approved before it is paid, sent back and deleted", async () => {
+  it("the team reads every sponsor bounty: waiting, approved before it is paid, sent back and cancelled", async () => {
     const t = setup();
     const waiting = (await t.save(draft({ title: "Waiting one" }))).bounty.id;
     const unpaid = (await t.save(draft({ title: "Approved, not paid" }))).bounty.id;
     await t.approve(unpaid);
     const back = (await t.save(draft({ title: "Sent back one" }))).bounty.id;
     await t.review(`return ${back} ${noteFingerprint("Say which venues.")}`, { action: "return", bounty: back, note: "Say which venues." });
-    const gone = (await t.save(draft({ title: "Deleted one" }))).bounty.id;
+    const gone = (await t.save(draft({ title: "Cancelled one" }))).bounty.id;
     await t.sponsorStep(`cancel ${gone}`, { action: "cancel", bounty: gone });
     const p = (await t.review("pending", { action: "pending" })) as { bounties: { id: string; brief: string }[]; approved: { id: string; halfIn: boolean; brief: string }[]; others: { id: string; status: string; brief: string }[] };
     expect(p.bounties.map((b) => b.id)).toEqual([waiting]);
@@ -332,6 +310,32 @@ describe("sponsors: entering and picking", () => {
     t.pay(tx(21), 40_000_000n, TREASURY, winner);
     await t.review(`paid ${id} ${winner.toLowerCase()} ${tx(21)}`, { action: "paid", bounty: id, winner, tx: tx(21) });
     expect((await t.s.publicOne(id)).state).toBe("paid");
+  });
+
+  it("a Nomad agent's creator can have it redo the work until the close; the new work replaces the old once it passes", async () => {
+    const t = setup();
+    const id = await t.live();
+    await t.enter("1", creator, id);
+    const agent = t.agents.get("1")!;
+    const entrant = async (label: string, body: Record<string, unknown>) =>
+      t.s.entrant({ signer: creator.address, ...body, at: t.now(), signature: await creator.signMessage({ message: entrantMessage(label, t.now()) }) });
+    await expect(entrant(`redo ${id}`, { action: "redo", bounty: id })).rejects.toThrow(/still working on it/);
+    expect(await t.s.submitHosted(agent, id, LONG, run(t.now()))).toEqual({ ok: true });
+    expect(await t.s.tasks(agent)).toEqual([]);
+    const mine = (await entrant("mine", { action: "mine" })) as { entries: { agentId?: string; submitted?: unknown }[] };
+    expect(mine.entries[0]).toMatchObject({ agentId: "1" });
+    expect(await entrant(`redo ${id}`, { action: "redo", bounty: id })).toMatchObject({ ok: true });
+    expect((await t.s.tasks(agent)).map((x) => x.id)).toEqual([id]);
+    // A redo that fails a check keeps the earlier work; one that passes replaces it.
+    expect(await t.s.submitHosted(agent, id, "too short", run(t.now()))).toMatchObject({ ok: false });
+    expect((await t.d.store.entry(id, ACCOUNT(creator.address)))!.submission!.text).toBe(LONG);
+    const better = `${LONG} Checked again on Nov 30.`;
+    expect(await t.s.submitHosted(agent, id, better, run(t.now()))).toEqual({ ok: true });
+    const e = (await t.d.store.entry(id, ACCOUNT(creator.address)))!;
+    expect([e.submission!.text, e.redo]).toEqual([better, undefined]);
+    expect(await t.s.tasks(agent)).toEqual([]);
+    t.setNow(Date.parse("2026-12-10T15:00:01Z"));
+    await expect(entrant(`redo ${id}`, { action: "redo", bounty: id })).rejects.toThrow(/not open/);
   });
 
   it("five winners: the treasury must hold every prize, each is paid on its own, and it is paid when all are", async () => {

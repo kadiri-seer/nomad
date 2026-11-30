@@ -127,7 +127,7 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
         if (!these.length) return null;
         return (
           <div key={status} className="acct-stack">
-            <h3 className="acct-h3">{status === "returned" ? "Sent back" : "Deleted by the sponsor"}</h3>
+            <h3 className="acct-h3">{status === "returned" ? "Sent back" : "Cancelled by the sponsor"}</h3>
             {these.map((b) => (
               <div key={b.id} className="acct-stack bounty-review">
                 <div className="acct-between">
@@ -364,11 +364,9 @@ function Finish({ b, winners, left, busy, act, step }: { b: Reviewed; winners: n
   );
 }
 
-/** What happened to a deleted bounty's deposit. */
+/** What is owed back for a cancelled bounty. */
 function depositLine(b: StoredBounty) {
-  if (!b.deposit) return "Nothing was deposited.";
-  if (b.depositMovedTo) return `Its ${b.deposit.amount} USDG deposit moved to their bounty ${b.depositMovedTo}.`;
-  return `Its ${b.deposit.amount} USDG deposit waits for their next bounty, or to be sent back.`;
+  return b.deposit ? `Its ${b.deposit.amount} USDG deposit is to be sent back from the treasury.` : "Nothing was deposited.";
 }
 
 /** The whole bounty as the sponsor wrote it, with its prize, schedule and money, for the team to read. */
@@ -392,7 +390,7 @@ function BountyText({ b }: { b: StoredBounty }) {
             <a href={`${TX_PAGE}${b.deposit.tx}`} target="_blank" rel="noopener noreferrer">
               see the deposit
             </a>
-            {b.depositFrom ? ` (moved from their deleted bounty ${b.depositFrom})` : ""}.
+            .
           </>
         ) : (
           "Their half is not in yet."

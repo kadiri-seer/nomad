@@ -403,6 +403,7 @@ export function bounties(d: BountyDeps) {
     } else {
       e.problem = undefined;
       e.submission = submission;
+      e.redo = undefined;
     }
     await d.store.put(e);
   }
@@ -446,9 +447,6 @@ export function bounties(d: BountyDeps) {
     }
     return f;
   }
-
-  /** Deleted bounties whose deposit has not gone to another bounty yet, oldest first. */
-  const unmovedDeposits = (drafts: StoredBounty[]) => drafts.filter((x) => x.status === "cancelled" && x.deposit && !x.depositMovedTo && x.sponsor).sort((x, y) => x.updatedAt - y.updatedAt);
 
   /** A sponsor's preset schedule, from its settings, when it has one. */
   const presetOf = (spec: SponsorSpec) => (spec.opens && spec.days ? { opens: spec.opens, days: spec.days } : null);
@@ -581,7 +579,15 @@ export function bounties(d: BountyDeps) {
       const wallet = typeof body.wallet === "string" && isAddress(body.wallet, { strict: false }) ? getAddress(body.wallet) : null;
       const fields = handInOf(body.fields);
       const label =
-        body.action === "mine" ? "mine" : body.action === "enter" && wallet ? `enter ${id} ${lc(wallet)}` : body.action === "handin" && wallet ? `handin ${id} ${lc(wallet)} ${handInFingerprint(fields)}` : null;
+        body.action === "mine"
+          ? "mine"
+          : body.action === "enter" && wallet
+            ? `enter ${id} ${lc(wallet)}`
+            : body.action === "handin" && wallet
+              ? `handin ${id} ${lc(wallet)} ${handInFingerprint(fields)}`
+              : body.action === "redo"
+                ? `redo ${id}`
+                : null;
       if (!label) throw new BountyError(400, "Unknown step.");
       if (!(await d.verify(signer, entrantMessage(label, at), sig(body.signature)).catch(() => false))) throw new BountyError(403, "The signature does not match.");
       const account = getAddress(await d.mainAccountOf(signer));
@@ -591,7 +597,7 @@ export function bounties(d: BountyDeps) {
         const entries = [];
         for (const b of await all()) {
           const e = await d.store.entry(b.id, account);
-          if (!e || !e.wallet) continue;
+          if (!e) continue;
           const result = await d.store.result(b.id);
           const state = bountyState(b, result, d.now());
           entries.push({
@@ -599,18 +605,34 @@ export function bounties(d: BountyDeps) {
             title: b.title,
             closes: b.closes,
             state,
-            wallet: e.wallet,
+            ...(e.wallet ? { wallet: e.wallet } : {}),
+            ...(e.agentId ? { agentId: e.agentId } : {}),
+            ...(e.redo ? { redo: true } : {}),
             agentName: e.agentName,
             status: entryStatus(e, b.title, state, result),
             handIn: b.handIn ?? {},
             triesLeft: Math.max(0, MAX_TRIES - e.tries),
-            proven: !!links.find((l) => lc(l.wallet) === lc(e.wallet!))?.proven,
+            proven: e.wallet ? !!links.find((l) => lc(l.wallet) === lc(e.wallet!))?.proven : true,
             ...(e.problem ? { problem: e.problem } : {}),
             ...(e.checks ? { checks: e.checks } : {}),
             ...(e.submission ? { submitted: { at: e.submission.at, fields: e.submission.fields ?? null, checks: e.submission.checks ?? [] } } : {})
           });
         }
         return { links, entries };
+      }
+
+      // A hosted agent does the work again: its next runs work on it, and the new work replaces the old once it passes.
+      if (body.action === "redo") {
+        const b = await openBounty(id);
+        const e = await d.store.entry(b.id, account);
+        if (!e) throw new BountyError(404, "This account has not entered that bounty.");
+        if (!e.agentId) throw new BountyError(400, "Hand in again from Bounty entries: the new hand-in replaces the old one once it passes.");
+        if (!e.submission) throw new BountyError(409, "Nothing is handed in yet: the agent is still working on it.");
+        if (e.tries >= MAX_TRIES) throw new BountyError(409, "This entry is out of tries.");
+        e.redo = true;
+        await d.store.put(e);
+        await d.store.addAgentBounty(e.agentId, b.id);
+        return { ok: true, status: `${e.agentName} does the work again on its next run. Your earlier hand-in stands until the new one passes.` };
       }
 
       const link = await d.store.link(wallet!);
@@ -627,8 +649,10 @@ export function bounties(d: BountyDeps) {
       const b = await openBounty(id);
       const e = await d.store.entry(b.id, account);
       if (!e || !e.wallet || lc(e.wallet) !== lc(wallet!)) throw new BountyError(409, "Enter this bounty with that wallet first.");
-      if (e.submission) throw new BountyError(409, "This entry has already been handed in.");
+      // Handing in again while it is open replaces the earlier hand-in, once the new one passes. A signed request older
+      // than the hand-in it would replace is refused, so an earlier request sent again cannot undo a newer hand-in.
       if (e.tries >= MAX_TRIES) throw new BountyError(409, "This entry is out of tries.");
+      if (e.submission?.signedAt && at <= e.submission.signedAt) throw new BountyError(409, "A newer hand-in is already in. Sign again to replace it.");
       const spec = b.handIn ?? {};
       if (spec.repo && !fields.repo) throw new BountyError(400, "Add the link to your repo.");
       if (spec.payment && !fields.tx) throw new BountyError(400, "Add the hash of your payment transaction.");
@@ -692,7 +716,7 @@ export function bounties(d: BountyDeps) {
       }
       e.problem = undefined;
       e.checks = undefined;
-      e.submission = { at: d.now(), text, proof: fields.tx ? "onchain" : "work", ...(fields.tx ? { txs: [fields.tx] } : {}), fields, checks };
+      e.submission = { at: d.now(), text, proof: fields.tx ? "onchain" : "work", ...(fields.tx ? { txs: [fields.tx] } : {}), fields, checks, signedAt: at };
       await d.store.put(e);
       return { ok: true, checks };
     },
@@ -705,7 +729,7 @@ export function bounties(d: BountyDeps) {
         const b = list.find((x) => x.id === id);
         const e = b ? await d.store.entry(b.id, agent.owner) : null;
         const state = b ? bountyState(b, await d.store.result(b.id), d.now()) : null;
-        const done = !b || !e || e.agentId !== agent.id || !!e.submission || e.tries >= MAX_TRIES || state !== "open";
+        const done = !b || !e || e.agentId !== agent.id || (!!e.submission && !e.redo) || e.tries >= MAX_TRIES || state !== "open";
         if (done) {
           await d.store.removeAgentBounty(agent.id, id);
           continue;
@@ -725,7 +749,7 @@ export function bounties(d: BountyDeps) {
       const b = await byId(bountyId);
       if (bountyState(b, await d.store.result(b.id), d.now()) !== "open") return { ok: false, problem: "the bounty has closed" };
       const e = await d.store.entry(b.id, agent.owner);
-      if (!e || e.agentId !== agent.id || e.submission) return { ok: false, problem: "this agent has no open entry" };
+      if (!e || e.agentId !== agent.id || (e.submission && !e.redo)) return { ok: false, problem: "this agent has no open entry" };
       if (rec.startedAt < e.enteredAt) return { ok: false, problem: "the run started before the agent entered" };
       let pay: { tx: Hex; checks: Check[] } | null = null;
       let payProblem: string | null = null;
@@ -760,18 +784,19 @@ export function bounties(d: BountyDeps) {
       if (!link) throw new BountyError(403, "This wallet is not linked to a Nomad account.");
       const e = await d.store.entry(b.id, link.owner);
       if (!e || !e.wallet || lc(e.wallet) !== lc(wallet)) throw new BountyError(409, "This agent has not entered the bounty.");
-      if (e.submission) throw new BountyError(409, "This entry has already been handed in.");
+      // A new submission while it is open replaces the earlier one, once it passes.
       if (e.tries >= MAX_TRIES) throw new BountyError(409, "This entry is out of tries.");
       const text = typeof body.text === "string" ? body.text.replace(/\r\n/g, "\n").trim() : "";
       const txs = Array.isArray(body.txs) ? body.txs : [];
       if (txs.length > MAX_PROOF_TXS || !txs.every(isHash)) throw new BountyError(400, `txs must be up to ${MAX_PROOF_TXS} transaction hashes.`);
       const at = fresh(body.at);
       if (!(await d.verify(wallet, submitMessage(b.id, text, txs, at), sig(body.signature)).catch(() => false))) throw new BountyError(403, "The signature is not from that wallet.");
+      if (e.submission?.signedAt && at <= e.submission.signedAt) throw new BountyError(409, "A newer submission is already in. Sign again to replace it.");
       for (const tx of txs) if (!(await d.txBy(wallet, tx, e.enteredAt).catch(() => false))) throw new BountyError(400, `Transaction ${tx.slice(0, 10)}... was not made by this wallet after it entered.`);
       const proof: Proof = txs.length ? "onchain" : "work";
       if (b.proofRequired && proof === "work") throw new BountyError(400, "This bounty needs proof: include transactions your agent's wallet made after it entered.");
       const problem = await problemWith(b, e.owner, text, undefined, txs as Hex[]);
-      await record(e, problem, { at: d.now(), text, proof, ...(txs.length ? { txs } : {}) });
+      await record(e, problem, { at: d.now(), text, proof, ...(txs.length ? { txs } : {}), signedAt: at });
       if (problem) throw new BountyError(422, `It did not pass a check: ${problem}. ${MAX_TRIES - e.tries} ${MAX_TRIES - e.tries === 1 ? "try" : "tries"} left.`);
       return { ok: true, proof };
     },
@@ -895,10 +920,8 @@ export function bounties(d: BountyDeps) {
 
       if (action === "check") {
         if (!spec) return { sponsor: null };
-        const theirs = (await d.store.drafts()).filter((b) => b.sponsor && lc(b.sponsor.account) === lc(spec.account));
-        const list = theirs.filter((b) => b.status !== "cancelled");
-        const credit = unmovedDeposits(theirs).reduce((n, b) => n + usdgUnits(b.deposit!.amount), 0n);
-        return { sponsor: { name: spec.name, account: spec.account, preset: presetOf(spec), prize: spec.prize ?? SPONSOR_PRIZE }, bounties: await Promise.all(list.map(mine)), ...(credit > 0n ? { credit: usdgText(credit) } : {}) };
+        const list = (await d.store.drafts()).filter((b) => b.sponsor && lc(b.sponsor.account) === lc(spec.account) && b.status !== "cancelled");
+        return { sponsor: { name: spec.name, account: spec.account, preset: presetOf(spec), prize: spec.prize ?? SPONSOR_PRIZE }, bounties: await Promise.all(list.map(mine)) };
       }
       if (!spec) throw new BountyError(403, "This account is not a bounty sponsor on Nomad.");
 
@@ -935,26 +958,17 @@ export function bounties(d: BountyDeps) {
           ...(existing?.deposit ? { deposit: existing.deposit } : {})
         };
         if (d.list.some((x) => x.id === b.id) || (!existing && (await d.store.draft(b.id)))) throw new BountyError(409, "Choose another title, or try again.");
-        // A new bounty takes the deposit of one the sponsor deleted, when it covers this one's half.
-        const from = existing ? null : unmovedDeposits(await d.store.drafts()).find((x) => lc(x.sponsor!.account) === lc(spec.account) && usdgUnits(x.deposit!.amount) >= usdgUnits(b.sponsor!.share));
-        if (from) {
-          b.deposit = from.deposit;
-          b.depositFrom = from.id;
-        }
         await d.store.putDraft(b);
-        if (from) await d.store.putDraft({ ...from, depositMovedTo: b.id, updatedAt: d.now() });
         return { ok: true, bounty: await mine(b) };
       }
 
       const b = await d.store.draft(id);
       if (!b || !b.sponsor || lc(b.sponsor.account) !== lc(spec.account)) throw new BountyError(404, "There is no bounty of yours by that name.");
-      // Delete: at any time until work is handed in or a winner is picked. Its deposit waits for the sponsor's next bounty.
       if (action === "cancel") {
-        if (b.status === "cancelled") throw new BountyError(409, "This bounty is already deleted.");
-        if ((await d.store.entries(b.id)).some((e) => e.submission) || ((await d.store.result(b.id))?.awards.length ?? 0) > 0)
-          throw new BountyError(409, "Work has been handed in to this bounty, so it cannot be deleted here. Ask Nomad.");
+        if (b.status === "cancelled") throw new BountyError(409, "This bounty is already cancelled.");
+        if (b.status === "approved" && d.now() >= opensAt(b)) throw new BountyError(409, "This bounty has opened, so it cannot be cancelled here. Ask Nomad.");
         await d.store.putDraft({ ...b, status: "cancelled", updatedAt: d.now() });
-        return { ok: true, refund: b.deposit ? `Deleted. Your ${b.deposit.amount} USDG stays in Nomad's treasury for the next bounty you create. If you do not create one, Nomad sends it back.` : null };
+        return { ok: true, refund: b.deposit ? `Nomad sends your ${b.deposit.amount} USDG back from the treasury.` : null };
       }
       // deposit
       if (b.status !== "approved") throw new BountyError(409, "Fund your share once Nomad has approved the bounty.");

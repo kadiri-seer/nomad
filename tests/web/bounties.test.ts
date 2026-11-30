@@ -185,7 +185,12 @@ describe("bounties: handing in", () => {
     const signedWith = async (txs: Hex[]) => t.s.submitOutside({ bounty: "fees", wallet: outside.address, text: withHash, txs, at, signature: await outside.signMessage({ message: submitMessage("fees", withHash, txs, at) }) });
     await expect(signedWith([])).rejects.toThrow(/needs proof/);
     expect(await signedWith([`0xaa${"0".repeat(62)}`])).toEqual({ ok: true, proof: "onchain" });
-    await expect(submit([`0xaa${"0".repeat(62)}`])).rejects.toThrow(/already been handed in/);
+    // The same signed request sent again cannot replace it; a newer one can, until the close.
+    await expect(signedWith([`0xaa${"0".repeat(62)}`])).rejects.toThrow(/newer submission is already in/);
+    const later = NOW + 60_000;
+    t.setNow(later);
+    const again = await t.s.submitOutside({ bounty: "fees", wallet: outside.address, text: `${withHash} Revised.`, txs: [`0xaa${"0".repeat(62)}`], at: later, signature: await outside.signMessage({ message: submitMessage("fees", `${withHash} Revised.`, [`0xaa${"0".repeat(62)}`], later) }) });
+    expect(again).toEqual({ ok: true, proof: "onchain" });
   });
 });
 

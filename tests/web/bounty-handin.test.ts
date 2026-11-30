@@ -121,7 +121,30 @@ describe("bounty hand-in from the account page: the checks", () => {
     const e = (await t.d.store.entry(STOA.id, ACCOUNT(person.address)))!;
     expect(e.submission).toMatchObject({ proof: "onchain", txs: [tx(1)], fields: good() });
     expect((await t.s.publicList())[0]).toMatchObject({ entries: 1, handedIn: 1 });
-    await expect(t.handIn(good())).rejects.toThrow(/already been handed in/);
+    // The same signed hand-in sent again is refused; handing in again later replaces it: still one entry, one hand-in.
+    await expect(t.handIn(good())).rejects.toThrow(/newer hand-in is already in/);
+    t.setNow(NOW + 60_000);
+    expect(await t.handIn(good())).toMatchObject({ ok: true });
+    expect((await t.s.publicList())[0]).toMatchObject({ entries: 1, handedIn: 1 });
+  });
+
+  it("can hand in again until the close: a new hand-in that passes replaces the old, one that fails leaves it", async () => {
+    const t = setup({ receipts: { [tx(1)]: gasless(agentKey.address, NOW - 1000), [tx(2)]: gasless(agentKey.address, NOW - 500) } });
+    await t.link();
+    await t.enter();
+    expect(await t.handIn(good(tx(1)))).toMatchObject({ ok: true });
+    // A failing one: the payment came from another wallet.
+    t.receipts[tx(3)] = gasless(rivalAgent.address, NOW - 400);
+    t.setNow(NOW + 60_000);
+    expect(await t.handIn({ ...good(tx(3)) })).toMatchObject({ ok: false });
+    let e = (await t.d.store.entry(STOA.id, ACCOUNT(person.address)))!;
+    expect(e.submission!.fields!.tx).toBe(tx(1));
+    t.setNow(NOW + 120_000);
+    expect(await t.handIn({ ...good(tx(2)), note: "Second try, with a cleaner write-up." })).toMatchObject({ ok: true });
+    e = (await t.d.store.entry(STOA.id, ACCOUNT(person.address)))!;
+    expect(e.submission!.fields).toMatchObject({ tx: tx(2), note: "Second try, with a cleaner write-up." });
+    t.setNow(Date.parse(STOA.closes) + 1000);
+    await expect(t.handIn(good(tx(2)))).rejects.toThrow(/not open/);
   });
 
   it("missing fields are refused without using a try", async () => {
