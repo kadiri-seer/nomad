@@ -144,7 +144,7 @@ function HandInSheet({ client, entry, onClose }: { client: Client; entry: Mine; 
       )}
       <label className="acct-field">
         <span>{spec.repo || spec.payment || spec.result ? "Notes (optional)" : "Your work"}</span>
-        <textarea value={f.note} onChange={(e) => set("note")(e.target.value)} rows={4} maxLength={3000} />
+        <textarea value={f.note} onChange={(e) => set("note")(e.target.value)} rows={4} maxLength={6000} />
       </label>
       <button type="button" className="acct-primary" disabled={busy} onClick={send}>
         {busy ? "Checking..." : "Hand in"}

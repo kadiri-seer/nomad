@@ -313,6 +313,27 @@ describe("sponsors: entering and picking", () => {
     expect((await t.s.publicOne(id)).state).toBe("judging");
   });
 
+  it("the team can finish a closed bounty with fewer winners; the rest is not given out and half goes back to the sponsor", async () => {
+    const t = setup();
+    const id = await t.live();
+    await t.enter("1", creator, id);
+    await t.s.submitHosted(t.agents.get("1")!, id, LONG, run(t.now()));
+    await expect(t.review(`finish ${id}`, { action: "finish", bounty: id })).rejects.toThrow(/after it closes/);
+    t.setNow(Date.parse("2026-12-10T15:00:01Z"));
+    const winner = ACCOUNT(creator.address);
+    await t.review(`pick ${id} ${winner.toLowerCase()}`, { action: "pick", bounty: id, winner }, venin);
+    await expect(t.review(`finish ${id}`, { action: "finish", bounty: id }, venin)).rejects.toThrow(/Only the Nomad team/);
+    expect(await t.review(`finish ${id}`, { action: "finish", bounty: id })).toEqual({ ok: true, winners: 1, left: 4, notGiven: "160", sponsorBack: "80", sponsor: PARTNER });
+    expect((await t.s.publicOne(id)).state).toBe("decided");
+    await expect(t.review(`pick ${id} ${winner.toLowerCase()}`, { action: "pick", bounty: id, winner }, venin)).rejects.toThrow(/finished with the winners it has/);
+    await expect(t.review(`unpick ${id} ${winner.toLowerCase()}`, { action: "unpick", bounty: id, winner }, venin)).rejects.toThrow(/finished with the winners it has/);
+    await expect(t.review(`finish ${id}`, { action: "finish", bounty: id })).rejects.toThrow(/already has all its winners/);
+    // Paying the one winner makes it paid, and the treasury keeps nothing back for the empty places.
+    t.pay(tx(21), 40_000_000n, TREASURY, winner);
+    await t.review(`paid ${id} ${winner.toLowerCase()} ${tx(21)}`, { action: "paid", bounty: id, winner, tx: tx(21) });
+    expect((await t.s.publicOne(id)).state).toBe("paid");
+  });
+
   it("five winners: the treasury must hold every prize, each is paid on its own, and it is paid when all are", async () => {
     const t = setup({ balance: 200_000_000n });
     const id = await t.live();

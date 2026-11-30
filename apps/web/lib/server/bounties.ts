@@ -279,7 +279,8 @@ export function bounties(d: BountyDeps) {
     const unpaid = rows
       .map(({ b, r }) => {
         const awards = r?.awards ?? [];
-        const open = placesOf(b) - awards.length;
+        // A bounty finished with fewer winners needs nothing for the places left empty.
+        const open = r?.finished ? 0 : placesOf(b) - awards.length;
         const places = BigInt(Math.max(0, open) + awards.filter(owing).length);
         return { b, need: prizeUnits(b) * places };
       })
@@ -295,7 +296,7 @@ export function bounties(d: BountyDeps) {
         out.add(b.id);
       }
     }
-    for (const { b, r } of rows) if ((r?.awards ?? []).length >= placesOf(b) && (r?.awards ?? []).every((a) => !owing(a))) out.add(b.id);
+    for (const { b, r } of rows) if (((r?.awards ?? []).length >= placesOf(b) || r?.finished) && (r?.awards ?? []).every((a) => !owing(a))) out.add(b.id);
     return out;
   }
 
@@ -387,7 +388,7 @@ export function bounties(d: BountyDeps) {
     const repo = str("repo", 300);
     const tx = str("tx", 80).toLowerCase();
     const result = str("result", 500);
-    const note = str("note", 3000);
+    const note = str("note", MAX_SUBMISSION_CHARS);
     if (repo) f.repo = repo.replace(/\/+$/, "");
     if (tx) f.tx = tx as Hex;
     if (result) f.result = result;
@@ -996,6 +997,8 @@ export function bounties(d: BountyDeps) {
                 ? `pick ${id} ${winner}`
                 : body.action === "unpick" && winner
                   ? `unpick ${id} ${winner}`
+                  : body.action === "finish"
+                    ? `finish ${id}`
                   : body.action === "paid" && isHash(body.tx)
                       ? `paid ${id}${winner ? ` ${winner}` : ""} ${lc(body.tx)}`
                       : body.action === "approve"
@@ -1078,8 +1081,19 @@ export function bounties(d: BountyDeps) {
       if (!(await reviews(signer, b))) throw new BountyError(403, "Only the Nomad team and this bounty's sponsor can review it.");
       const result: BountyResult = (await d.store.result(b.id)) ?? { awards: [] };
 
+      if (body.action === "finish") {
+        if (!team) throw new BountyError(403, "Only the Nomad team finishes a bounty with fewer winners.");
+        const state = bountyState(b, result, d.now());
+        if (state !== "judging") throw new BountyError(409, state === "open" || state === "upcoming" ? "Finish it after it closes." : "This bounty already has all its winners.");
+        const left = placesOf(b) - result.awards.length;
+        await d.store.setResult(b.id, { ...result, finished: d.now() });
+        const leftUnits = prizeUnits(b) * BigInt(left);
+        const back = b.sponsor && b.nomadShare ? (leftUnits * usdgUnits(b.sponsor.share)) / (usdgUnits(b.sponsor.share) + usdgUnits(b.nomadShare)) : 0n;
+        return { ok: true, winners: result.awards.length, left, notGiven: usdgText(leftUnits), ...(b.sponsor ? { sponsorBack: usdgText(back), sponsor: b.sponsor.name } : {}) };
+      }
       if (body.action === "pick") {
         const state = bountyState(b, result, d.now());
+        if (result.finished) throw new BountyError(409, "This bounty was finished with the winners it has.");
         if (state === "upcoming") throw new BountyError(409, "This bounty has not opened yet.");
         if (state === "open") throw new BountyError(409, "Pick the winner after the bounty closes.");
         if (result.awards.length >= placesOf(b)) throw new BountyError(409, placesOf(b) === 1 ? "The winner is already picked." : "Every place is already picked.");
@@ -1090,6 +1104,7 @@ export function bounties(d: BountyDeps) {
         return { ok: true, places: placesOf(b), picked: result.awards.length + 1 };
       }
       if (body.action === "unpick") {
+        if (result.finished) throw new BountyError(409, "This bounty was finished with the winners it has.");
         const a = awardOf(result, winner as Address);
         if (!a) throw new BountyError(404, "That account is not a winner here.");
         if (a.paidTx || (a.escrow && a.escrow.expiresAt > d.now())) throw new BountyError(409, "That prize is locked or paid, so the pick stays.");

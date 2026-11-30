@@ -151,9 +151,11 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
       {list?.map((b) => {
         const awards = b.result?.awards ?? [];
         const places = placesOf(b);
-        const left = places - awards.length;
+        const finished = !!b.result?.finished;
+        const left = finished ? 0 : places - awards.length;
         const picked = new Set(awards.map((a) => lc(a.winner)));
-        const rest = b.entries.filter((e) => !picked.has(lc(e.owner)));
+        // Oldest hand-in first: some sponsors pick the first ways in, and ties go to the earlier entry.
+        const rest = b.entries.filter((e) => !picked.has(lc(e.owner))).sort((x, y) => x.submission!.at - y.submission!.at);
         return (
           <div key={b.id} className="acct-stack bounty-review">
             <div className="acct-between">
@@ -168,6 +170,8 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
               <AwardRow key={a.winner} a={a} entry={b.entries.find((e) => lc(e.owner) === lc(a.winner))} team={team} arbiter={!!b.arbiter} busy={busy} onPay={() => payOut(b, a)} onUnpick={() => unpick(b, a.winner)} />
             ))}
 
+            {finished && <p className="acct-small">Finished with {awards.length} {awards.length === 1 ? "winner" : "winners"}; the other places are not given out.</p>}
+            {team && left > 0 && b.state === "judging" && <Finish b={b} winners={awards.length} left={left} busy={busy} act={act} step={step} />}
             {left > 0 && rest.length === 0 && <p className="acct-small">{awards.length ? "No other work was handed in." : "Nothing was handed in."}</p>}
             {left > 0 && rest.length > 0 && (
               <p className="acct-small">
@@ -179,7 +183,9 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
                 <details key={e.owner} className="bounty-entry">
                   <summary>
                     <span>{e.agentName}</span>
-                    <span className="acct-small">{PROOF_LABEL[e.submission!.proof]}</span>
+                    <span className="acct-small">
+                      {handedAt(e.submission!.at)} · {PROOF_LABEL[e.submission!.proof]}
+                    </span>
                   </summary>
                   {e.submission!.fields ? <HandedIn s={e.submission!} /> : <p className="bounty-work">{e.submission!.text}</p>}
                   {e.submission!.record && <p className="acct-small">Used: {[...new Set(e.submission!.record.calls.filter((c) => c.ok).map((c) => c.service))].join(", ") || "no outside services"}</p>}
@@ -322,6 +328,42 @@ function Approval({ b, busy, act, step }: { b: StoredBounty; busy: boolean; act:
 }
 
 /** Where an approved bounty stands, in one line. */
+/** When work was handed in, to the minute, in UTC. */
+const handedAt = (t: number) => `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/**
+ * Finishing a closed bounty with the winners it has (fewer than its places, even none): the rest of the prize is not
+ * given out, and a sponsor's half of that is theirs to have back. Takes a second tap.
+ */
+function Finish({ b, winners, left, busy, act, step }: { b: Reviewed; winners: number; left: number; busy: boolean; act: (f: () => Promise<unknown>) => void; step: <T>(label: string, body: Record<string, unknown>) => Promise<T> }) {
+  const [sure, setSure] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const notGiven = (Number(b.prize.amount) * left).toFixed(2).replace(/\.00$/, "");
+  const go = () => {
+    if (!sure) return setSure(true);
+    act(async () => {
+      const r = await step<{ notGiven: string; sponsorBack?: string; sponsor?: string }>(`finish ${b.id}`, { action: "finish", bounty: b.id });
+      setDone(r.sponsorBack ? `${r.notGiven} USDG was not given out. Send ${r.sponsor} back its ${r.sponsorBack} USDG from the treasury.` : `${r.notGiven} USDG was not given out.`);
+    });
+  };
+  return (
+    <div className="acct-stack">
+      {done ? (
+        <p className="acct-small">{done}</p>
+      ) : (
+        <>
+          <button type="button" className="acct-quiet" disabled={busy} onClick={go}>
+            {sure ? "Tap again to finish" : `Finish with ${winners} ${winners === 1 ? "winner" : "winners"}`}
+          </button>
+          <p className="acct-small">
+            For when fewer entries deserve a prize. The other {left} {left === 1 ? "place" : "places"} ({notGiven} {b.prize.token}) {left === 1 ? "is" : "are"} not given out{b.sponsor ? `, and half of that goes back to ${b.sponsor.name}` : ""}.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** What happened to a deleted bounty's deposit. */
 function depositLine(b: StoredBounty) {
   if (!b.deposit) return "Nothing was deposited.";

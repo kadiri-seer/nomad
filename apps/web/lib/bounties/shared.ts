@@ -134,6 +134,8 @@ export type Award = {
 export type BountyResult = {
   /** The winners picked so far, in the order they were picked. */
   awards: Award[];
+  /** When Nomad's team finished it with fewer winners than places: the other places are not given out. */
+  finished?: number;
 };
 
 export type BountyState = "upcoming" | "open" | "judging" | "decided" | "paid";
@@ -153,7 +155,7 @@ export const placesOf = (b: Bounty) => Math.max(1, Math.floor(b.places ?? 1));
 /** Where a bounty is, from its dates and its result. Funding is checked separately. */
 export function bountyState(b: Bounty, result: BountyResult | null, now = Date.now()): BountyState {
   const awards = result?.awards ?? [];
-  if (awards.length >= placesOf(b)) return awards.every((a) => a.paidTx) ? "paid" : "decided";
+  if (awards.length >= placesOf(b) || result?.finished) return awards.every((a) => a.paidTx) ? "paid" : "decided";
   if (now < opensAt(b)) return "upcoming";
   if (now < closesAt(b)) return "open";
   return "judging";

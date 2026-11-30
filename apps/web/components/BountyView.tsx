@@ -34,11 +34,13 @@ export function BountyView({ b }: { b: PublicBounty }) {
                 ? `Opens ${day(b.opens)}`
                 : b.state === "judging"
                   ? "Closed. The winner is being picked."
-                  : b.state === "decided"
-                    ? places > 1
-                      ? "Winners picked"
-                      : "Winner picked"
-                    : "Paid"}
+                  : b.winners.length === 0
+                    ? "Closed with no winner"
+                    : b.state === "decided"
+                      ? b.winners.length > 1
+                        ? "Winners picked"
+                        : "Winner picked"
+                      : "Paid"}
           </span>
           {(b.state === "open" || b.state === "judging") && b.entries > 0 && (
             <span className="muted">
