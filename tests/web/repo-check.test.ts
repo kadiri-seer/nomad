@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { repoChecker } from "../../apps/web/lib/server/repo-check";
+import { codeReference, repoChecker } from "../../apps/web/lib/server/repo-check";
+import { scanText } from "@nomad/security";
 import { githubRepo } from "../../apps/web/lib/bounties/shared";
 
 type Files = Record<string, string>;
+const COMMIT = "5e876e2d8a1c0f3b4e6a7d9c2b1f0e8d7c6b5a49";
 /** A fake GitHub: one repo with these files, public unless said otherwise. */
 function github(files: Files, o: { private?: boolean; status?: number } = {}) {
   const calls: string[] = [];
@@ -12,9 +14,11 @@ function github(files: Files, o: { private?: boolean; status?: number } = {}) {
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
     if (o.status) return new Response("", { status: o.status });
     if (url === "https://api.github.com/repos/me/kit") return json({ private: !!o.private, default_branch: "main" });
-    if (url === "https://api.github.com/repos/me/kit/git/trees/main?recursive=1")
+    if (url === "https://api.github.com/repos/me/kit/commits/main") return json({ sha: COMMIT });
+    if (url === `https://api.github.com/repos/me/kit/git/trees/${COMMIT}?recursive=1`)
       return json({ sha: "abc", tree: Object.entries(files).map(([path, text]) => ({ path, type: "blob", size: text.length })) });
-    const raw = url.replace("https://raw.githubusercontent.com/me/kit/main/", "");
+    // Files are read at the commit, never by branch name, which can serve them from before a push.
+    const raw = url.replace(`https://raw.githubusercontent.com/me/kit/${COMMIT}/`, "");
     return raw in files ? new Response(files[raw]) : new Response("", { status: 404 });
   }) as typeof fetch;
   return { f, calls };
@@ -37,8 +41,8 @@ describe("repo check", () => {
     expect(calls.some((c) => c.endsWith("logo.png"))).toBe(false);
     const before = calls.length;
     await check("https://github.com/me/kit");
-    // Same version: only the repo and its file list are asked again.
-    expect(calls.length - before).toBe(2);
+    // Same version: only the repo, its latest commit and its file list are asked again.
+    expect(calls.length - before).toBe(3);
   });
 
   it("names the file and line of a committed key, and asks for a README", async () => {
@@ -46,6 +50,34 @@ describe("repo check", () => {
     const r = await repoChecker({ fetch: f })("https://github.com/me/kit");
     expect(r).toMatchObject({ checks: [{ ok: true }, { name: "README", ok: false }, { name: "No secrets committed", ok: false, detail: /Wallet private key in src\/\.env, line 2/ }] });
     expect(JSON.stringify(r)).not.toContain("abab");
+  });
+
+  it("code that refers to a key is not a committed key; a key written into a file still is", async () => {
+    const gen = [
+      'const payer = Wallet.createRandom();',
+      'const data = {',
+      '  payer: { address: payer.address, privateKey: payer.privateKey },',
+      '  relayer: { address: relayer.address, privateKey: relayer.privateKey },',
+      '};',
+      'const signer = new Wallet(process.env.PRIVATE_KEY);',
+      'const cfg = { privateKey: process.env.PRIVATE_KEY, apiKey: getApiKey() };',
+      'api_key = os.environ["API_KEY"]'
+    ].join("\n");
+    const { f } = github({ "README.md": "# Kit", "gen-keys.mjs": gen, "config.py": 'api_key = os.environ["API_KEY"]\n' });
+    expect(await repoChecker({ fetch: f })("https://github.com/me/kit")).toMatchObject({ checks: [{ ok: true }, { ok: true }, { name: "No secrets committed", ok: true }] });
+    // Quoted literals in code, and plain values in config files, are still findings.
+    // A made-up Stripe-shaped key, put together here so no key-shaped text sits in this file.
+    const fake = ["sk", "live", "Zq8Wn3Tr5Yb2Kd7Mx4Pc9Lh6"].join("_");
+    const leaks = { "README.md": "# Kit", "a.mjs": `const cfg = { apiKey: "${fake}" };`, ".env.example": `API_KEY=${fake}\n`, "b.mjs": 'const privateKey = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";' };
+    const r = await repoChecker({ fetch: github(leaks).f })("https://github.com/me/kit");
+    expect(JSON.stringify(r)).toMatch(/a\.mjs/);
+    expect(JSON.stringify(r)).toMatch(/\.env\.example/);
+    expect(JSON.stringify(r)).toMatch(/b\.mjs/);
+    // The filter itself: only "Credential assignment" in source files, only unquoted code.
+    const line = "  relayer: { privateKey: relayer.privateKey },";
+    const hit = scanText(line, "x.mjs")[0];
+    expect(codeReference(line, "x.mjs", hit)).toBe(true);
+    expect(codeReference(line, "notes.md", hit)).toBe(false);
   });
 
   it("a private or missing repo fails; GitHub limits or errors say the check could not run", async () => {

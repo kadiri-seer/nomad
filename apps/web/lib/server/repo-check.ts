@@ -18,6 +18,26 @@ const MAX_TOTAL_BYTES = 5_000_000;
 
 type Tree = { sha: string; truncated?: boolean; tree: { path: string; type: string; size?: number }[] };
 
+/** Source files, where a value written without quotes is code (a variable, a property, process.env), never a literal. */
+const CODE_FILE = /\.(m?[jt]sx?|cjs|cts|py|go|rs|sol|java|kt|rb|php|swift|cs|scala|dart)$/i;
+
+/**
+ * Whether a "Credential assignment" finding in a source file is only code that refers to a key, such as
+ * `privateKey: wallet.privateKey` or `apiKey = process.env.API_KEY`, rather than a key written into the file. In code
+ * an unquoted value is an expression; a key written in is a quoted string or a long hex or base64 literal, which the
+ * scanner's other rules catch. Other files (.env, YAML, notes) are judged as they are.
+ */
+export function codeReference(text: string, path: string, f: { ruleId: string; line: number; column: number }): boolean {
+  if (f.ruleId !== "generic-assignment" || !CODE_FILE.test(path)) return false;
+  // The finding points at the value, just after the name and its ":" or "=".
+  const line = text.split(/\r?\n/)[f.line - 1] ?? "";
+  const at = Math.max(0, f.column - 1);
+  // A quoted value is a literal: it stays a finding.
+  if (/["'`]\s*$/.test(line.slice(0, at))) return false;
+  // An identifier, a property path or a call: code that refers to a key.
+  return /^[A-Za-z_$][\w$]*(\s*(\.|\?\.)\s*[A-Za-z_$][\w$]*|\[[^\]]*\])*\s*(\(|[,;)}\]]|\|\||\?\?|$)/.test(line.slice(at));
+}
+
 export function repoChecker(opts: { fetch?: typeof fetch; token?: string; cache?: { get(k: string): Promise<string | null>; set(k: string, v: string, seconds: number): Promise<void> } } = {}) {
   const get = opts.fetch ?? fetch;
   const headers: Record<string, string> = { accept: "application/vnd.github+json", "user-agent": "nomad-bounty-check" };
@@ -41,9 +61,23 @@ export function repoChecker(opts: { fetch?: typeof fetch; token?: string; cache?
     if (repo.private) return { checks: [{ name: "Public GitHub repo", ok: false, detail: `${slug} is private.` }] };
     const branch = repo.default_branch ?? "main";
 
+    // The branch's latest commit, so the file list and every file read come from that one commit: a branch name can
+    // still serve files from before a push (raw.githubusercontent.com caches them for a few minutes).
+    let commit: string;
+    try {
+      const c = await api(`/repos/${slug}/commits/${encodeURIComponent(branch)}`);
+      if (c.status === 403 || c.status === 429) return { unavailable: "GitHub is limiting checks right now" };
+      if (c.status === 404 || c.status === 409 || c.status === 422) return { checks: [{ name: "Public GitHub repo", ok: true }, { name: "README", ok: false, detail: "The repo is empty." }] };
+      if (!c.ok) return { unavailable: `GitHub answered ${c.status}` };
+      commit = ((await c.json()) as { sha?: string }).sha ?? "";
+      if (!/^[0-9a-f]{40}$/.test(commit)) return { unavailable: "GitHub did not say which commit is latest" };
+    } catch {
+      return { unavailable: "GitHub did not answer" };
+    }
+
     let tree: Tree;
     try {
-      const t = await api(`/repos/${slug}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+      const t = await api(`/repos/${slug}/git/trees/${commit}?recursive=1`);
       if (t.status === 403 || t.status === 429) return { unavailable: "GitHub is limiting checks right now" };
       if (t.status === 404 || t.status === 409) return { checks: [{ name: "Public GitHub repo", ok: true }, { name: "README", ok: false, detail: "The repo is empty." }] };
       if (!t.ok) return { unavailable: `GitHub answered ${t.status}` };
@@ -71,12 +105,13 @@ export function repoChecker(opts: { fetch?: typeof fetch; token?: string; cache?
         }
         total += e.size ?? 0;
         try {
-          const raw = await get(`https://raw.githubusercontent.com/${slug}/${encodeURIComponent(branch)}/${e.path.split("/").map(encodeURIComponent).join("/")}`, { signal: AbortSignal.timeout(15_000), cache: "no-store" });
+          const raw = await get(`https://raw.githubusercontent.com/${slug}/${commit}/${e.path.split("/").map(encodeURIComponent).join("/")}`, { signal: AbortSignal.timeout(15_000), cache: "no-store" });
           if (!raw.ok) {
             unread += 1;
             continue;
           }
-          for (const f of scanText(await raw.text(), e.path)) found.push(`${f.ruleName} in ${f.file}, line ${f.line}`);
+          const text = await raw.text();
+          for (const f of scanText(text, e.path)) if (!codeReference(text, e.path, f)) found.push(`${f.ruleName} in ${f.file}, line ${f.line}`);
         } catch {
           unread += 1;
         }

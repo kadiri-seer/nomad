@@ -2373,6 +2373,9 @@ html[data-theme="dark"] .acct-balance { background: #2a2925; color: #f3f2ee; }
   flex-direction: column;
   border-top: 1px solid var(--line);
 }
+.review-failing {
+  padding-top: 12px;
+}
 .review-entries .bounty-entry summary {
   flex-wrap: wrap;
   gap: 2px 12px;

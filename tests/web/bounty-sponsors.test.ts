@@ -340,6 +340,22 @@ describe("sponsors: entering and picking", () => {
     await expect(entrant(`redo ${id}`, { action: "redo", bounty: id })).rejects.toThrow(/not open/);
   });
 
+  it("shows entrants whose hand-ins have not passed, and the team can give their tries back", async () => {
+    const t = setup();
+    const id = await t.live();
+    await t.enter("1", creator, id);
+    const agent = t.agents.get("1")!;
+    for (let i = 0; i < 3; i++) await t.s.submitHosted(agent, id, "too short", run(t.now()));
+    const winner = ACCOUNT(creator.address);
+    const listed = (await t.review("list", { action: "list" })) as { bounties: { failing: { agentName: string; triesLeft: number; problem: string }[] }[] };
+    expect(listed.bounties[0].failing).toMatchObject([{ triesLeft: 0, problem: "the work is too short" }]);
+    await expect(t.review(`reset ${id} ${winner.toLowerCase()}`, { action: "reset", bounty: id, winner }, venin)).rejects.toThrow(/Only the Nomad team/);
+    expect(await t.review(`reset ${id} ${winner.toLowerCase()}`, { action: "reset", bounty: id, winner })).toEqual({ ok: true, triesLeft: 3 });
+    expect((await t.d.store.entry(id, winner))!).toMatchObject({ tries: 0 });
+    expect((await t.s.tasks(agent)).map((x) => x.id)).toEqual([id]);
+    expect(await t.s.submitHosted(agent, id, LONG, run(t.now()))).toEqual({ ok: true });
+  });
+
   it("five winners: the treasury must hold every prize, each is paid on its own, and it is paid when all are", async () => {
     const t = setup({ balance: 200_000_000n });
     const id = await t.live();

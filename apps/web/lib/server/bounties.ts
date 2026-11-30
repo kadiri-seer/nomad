@@ -1011,6 +1011,8 @@ export function bounties(d: BountyDeps) {
                 ? `pick ${id} ${winner}`
                 : body.action === "unpick" && winner
                   ? `unpick ${id} ${winner}`
+                  : body.action === "reset" && winner
+                    ? `reset ${id} ${winner}`
                   : body.action === "finish"
                     ? `finish ${id}`
                   : body.action === "paid" && isHash(body.tx)
@@ -1086,8 +1088,11 @@ export function bounties(d: BountyDeps) {
           // Hand-ins can be read while a bounty is open (Nomad's team every bounty, a sponsor its own); winners are picked
           // only after it closes. Paid ones are done.
           if (state === "upcoming" || state === "paid") continue;
-          const entries = (await d.store.entries(b.id)).filter((e) => e.submission);
-          out.push({ ...b, state, result, prizeUnits: prizeUnits(b).toString(), entries, team, arbiter });
+          const all = await d.store.entries(b.id);
+          const entries = all.filter((e) => e.submission);
+          // Entrants whose hand-ins have not passed a check yet, with the last reason, so a check that was wrong shows.
+          const failing = all.filter((e) => !e.submission && e.tries > 0).map((e) => ({ owner: e.owner, agentName: e.agentName, tries: e.tries, triesLeft: Math.max(0, MAX_TRIES - e.tries), ...(e.problem ? { problem: e.problem } : {}), ...(e.checks ? { checks: e.checks } : {}) }));
+          out.push({ ...b, state, result, prizeUnits: prizeUnits(b).toString(), entries, failing, team, arbiter });
         }
         return { bounties: out };
       }
@@ -1096,6 +1101,20 @@ export function bounties(d: BountyDeps) {
       if (!(await reviews(signer, b))) throw new BountyError(403, "Only the Nomad team and this bounty's sponsor can review it.");
       const result: BountyResult = (await d.store.result(b.id)) ?? { awards: [] };
 
+      // Nomad's team gives an entrant its tries back, for a check that was wrong.
+      if (body.action === "reset") {
+        if (!team) throw new BountyError(403, "Only the Nomad team gives tries back.");
+        if (bountyState(b, result, d.now()) !== "open") throw new BountyError(409, "This bounty is not open.");
+        const e = await d.store.entry(b.id, getAddress(winner!));
+        if (!e) throw new BountyError(404, "That account has not entered this bounty.");
+        e.tries = 0;
+        e.problem = undefined;
+        e.checks = undefined;
+        await d.store.put(e);
+        // A Nomad agent works on it again from its next run.
+        if (e.agentId && !e.submission) await d.store.addAgentBounty(e.agentId, b.id);
+        return { ok: true, triesLeft: MAX_TRIES };
+      }
       if (body.action === "finish") {
         if (!team) throw new BountyError(403, "Only the Nomad team finishes a bounty with fewer winners.");
         const state = bountyState(b, result, d.now());

@@ -11,14 +11,15 @@ import { useEffect, useState } from "react";
 import type { Address } from "viem";
 import { send } from "@/lib/accounts/client";
 import { bullAgreementPage, confirmAndReleaseCalls } from "@/lib/bounties/bull";
-import { BOUNTY_DAYS, noteFingerprint, placesOf, PROOF_LABEL, type Award, type Bounty, type BountyResult, type Entry, type StoredBounty, type Submission } from "@/lib/bounties/shared";
+import { BOUNTY_DAYS, noteFingerprint, placesOf, PROOF_LABEL, type Award, type Bounty, type BountyResult, type Check, type Entry, type StoredBounty, type Submission } from "@/lib/bounties/shared";
 import { CopyButton } from "../CopyButton";
 import { CheckList } from "./BountyChecks";
 import { Sheet } from "./Sheet";
 import { daysOf, fail, scheduleLine, short, signedStep } from "./bounty-sign";
 import type { Client } from "./types";
 
-type Reviewed = Bounty & { state: string; result: BountyResult | null; entries: Entry[]; team: boolean; arbiter?: boolean };
+type Failing = { owner: Address; agentName: string; tries: number; triesLeft: number; problem?: string; checks?: Check[] };
+type Reviewed = Bounty & { state: string; result: BountyResult | null; entries: Entry[]; failing?: Failing[]; team: boolean; arbiter?: boolean };
 type Approved = StoredBounty & { state: string; entries: number; halfIn: boolean; showing: boolean; wholePrize: string };
 const LOCK_PAGE = "https://www.thenomad.website/bounties/lock";
 const lc = (a: string) => a.toLowerCase();
@@ -149,6 +150,7 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
                     <span className="review-count">{b.entries.length}</span>
                   </summary>
                   {b.entries.length === 0 ? <p className="acct-small">Nothing handed in yet.</p> : <Entries entries={b.entries} />}
+                  {(b.failing ?? []).length > 0 && <Failing list={b.failing!} team={team} busy={busy} onReset={(f) => act(() => step(`reset ${b.id} ${lc(f.owner)}`, { action: "reset", bounty: b.id, winner: f.owner }))} />}
                 </details>
               ))}
             </>
@@ -245,6 +247,30 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
 }
 
 type Tab = "approve" | "handins" | "winners" | "all";
+
+/** Entrants whose hand-ins have not passed yet: the last reason and checks, and for the team, their tries back. */
+function Failing({ list, team, busy, onReset }: { list: Failing[]; team: boolean; busy: boolean; onReset: (f: Failing) => void }) {
+  return (
+    <div className="review-entries">
+      <p className="acct-small review-failing">Not passing yet</p>
+      {list.map((f) => (
+        <details key={f.owner} className="bounty-entry">
+          <summary>
+            <span>{f.agentName}</span>
+            <span className="acct-small">{f.triesLeft === 0 ? "Out of tries" : `${f.triesLeft} ${f.triesLeft === 1 ? "try" : "tries"} left`}</span>
+          </summary>
+          {f.problem && <p className="acct-small">Last reason: {f.problem}</p>}
+          {f.checks && f.checks.length > 0 && <CheckList checks={f.checks} />}
+          {team && (
+            <button type="button" className="acct-secondary" disabled={busy} onClick={() => onReset(f)}>
+              Give {f.agentName} 3 tries again
+            </button>
+          )}
+        </details>
+      ))}
+    </div>
+  );
+}
 
 /** Hand-ins, oldest first (some sponsors pick the first ways in, and ties go to the earlier entry), each opened on tap. */
 function Entries({ entries, onPick, busy }: { entries: Entry[]; onPick?: (e: Entry) => void; busy?: boolean }) {
