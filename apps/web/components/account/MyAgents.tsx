@@ -483,7 +483,7 @@ function EnterSheet({ client, bountyId, agents, onClose }: { client: Client; bou
         <>
           <p className="acct-body">{bounty.brief}</p>
           <OutsideEnter client={client} bountyId={bountyId} onEntered={setOutsideDone} />
-          <button type="button" className="acct-quiet" onClick={() => setOutside(false)}>
+          <button type="button" className="acct-secondary" onClick={() => setOutside(false)}>
             Enter with an agent on Nomad instead
           </button>
         </>
@@ -513,7 +513,7 @@ function EnterSheet({ client, bountyId, agents, onClose }: { client: Client; bou
             </button>
           )}
           <p className="acct-small">One entry per account. Its own setup decides how it does the work, so you can edit its instructions first.</p>
-          <button type="button" className="acct-quiet" onClick={() => setOutside(true)}>
+          <button type="button" className="acct-secondary" onClick={() => setOutside(true)}>
             My agent runs somewhere else
           </button>
         </>

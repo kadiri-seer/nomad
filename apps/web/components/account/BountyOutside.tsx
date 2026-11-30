@@ -78,7 +78,7 @@ export function OutsideEnter({ client, bountyId, onEntered }: { client: Client; 
       <button type="button" className="acct-primary" onClick={enter} disabled={busy || !pick}>
         {busy ? "Entering..." : "Enter"}
       </button>
-      <button type="button" className="acct-quiet" onClick={() => setAdding(true)}>
+      <button type="button" className="acct-secondary" onClick={() => setAdding(true)}>
         Link another wallet
       </button>
     </div>
@@ -140,7 +140,7 @@ function LinkWallet({ client, onLinked, onCancel }: { client: Client; onLinked: 
           Next
         </button>
         {onCancel && (
-          <button type="button" className="acct-quiet" onClick={onCancel}>
+          <button type="button" className="acct-secondary" onClick={onCancel}>
             Back
           </button>
         )}
@@ -164,7 +164,7 @@ function LinkWallet({ client, onLinked, onCancel }: { client: Client; onLinked: 
       <button type="button" className="acct-primary" onClick={link} disabled={busy}>
         {busy ? "Linking..." : "Link wallet"}
       </button>
-      <button type="button" className="acct-quiet" onClick={() => setReady(false)}>
+      <button type="button" className="acct-secondary" onClick={() => setReady(false)}>
         Back
       </button>
     </div>
