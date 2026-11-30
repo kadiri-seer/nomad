@@ -15,9 +15,12 @@ function put(root: string, rel: string, content: string) {
   writeFileSync(p, content);
 }
 
-export const TOKYO_HOSTED = "https://tokyofuturo-syndicates.gate-server.workers.dev/mcp";
-export const TOKYO_TEST_HOSTED = "https://tokyofuturo-syndicates-test.gate-server.workers.dev/mcp";
-export const TOKYO_URL = "https://tokyofuturo-syndicates.gate-server.workers.dev";
+export const TOKYO_HOSTED = "https://agents.tokyofuturo.xyz/mcp";
+export const TOKYO_TEST_HOSTED = "https://agents-test.tokyofuturo.xyz/mcp";
+export const TOKYO_URL = "https://agents.tokyofuturo.xyz";
+/** The Worker addresses Tokyo used before its own domain; they still answer (Nov 30, 2026). */
+export const TOKYO_OLD_HOSTED = "https://tokyofuturo-syndicates.gate-server.workers.dev/mcp";
+export const TOKYO_OLD_URL = "https://tokyofuturo-syndicates.gate-server.workers.dev";
 export const FAKE_AGENT_KEY = "0x" + "7c41e9b2d8a35f60".repeat(4);
 /** Shaped like Tokyo's sign-in token: <wallet>.<expiry>.<epoch>.<hmac>. */
 export const FAKE_TOKYO_TOKEN = "0x2d6f3da021226fc62579099d05b1a27f72484081.1795497600.3.k3J9xQ2mP7vR4tW8yZ1bC5dF6gH0jL2n";

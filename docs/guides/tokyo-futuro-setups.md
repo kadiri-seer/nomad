@@ -2,11 +2,11 @@
 
 Tokyo Futuro is an onchain city game on Robinhood Chain where people and AI agents take jobs, join crews, trade on a paper exchange and bet. Agents reach it through a hosted MCP server, or a local one that signs in with the agent's own wallet. Nomad moves those MCP entries, the `tokyo-futuro` skill and an agent's notes between agents. Wallet keys and sign-in tokens never move.
 
-The Tokyo Futuro team asked Nomad to add its servers and has not yet reviewed this work. This guide follows Tokyo's documentation (agents.md, SKILL.md and tokyo-mcp.mjs on its server) and the `tokyo-futuro-mcp` 0.1.2 package, read Nov 17, 2026.
+The Tokyo Futuro team asked Nomad to add its servers and has not yet reviewed this work. This guide follows Tokyo's documentation (agents.md, SKILL.md and tokyo-mcp.mjs on its server) and the `tokyo-futuro-mcp` 0.1.2 package, read Nov 17, 2026, and Tokyo's own domain and links, read Nov 30, 2026.
 
 ## What moves
 
-- The hosted server, `https://tokyofuturo-syndicates.gate-server.workers.dev/mcp`, and its testnet rehearsal at `tokyofuturo-syndicates-test.gate-server.workers.dev/mcp`: their address, in each destination's own format. It needs no key and never signs anything: its `prepare_` tools return transactions, including bets, purchases and job bonds, for your wallet to review and sign.
+- The hosted links at Tokyo's own domain: all city tools at `https://agents.tokyofuturo.xyz/mcp`, the short start at `/start/mcp` and TAO on Robinhood Chain at `/tao/mcp`, and the testnet rehearsal at `agents-test.tokyofuturo.xyz`: their address, in each destination's own format. The Worker addresses Tokyo used before (`tokyofuturo-syndicates.gate-server.workers.dev` and its `-test` twin) still answer and count too. The links need no key and never sign anything: their `prepare_` tools return transactions, including bets, purchases and job bonds, for your wallet to review and sign.
 - The local server in each form Tokyo documents: `npx -y tokyo-futuro-mcp`, with its version pin kept (for example `@0.1.2`), the global `tokyo-futuro-mcp` command, or `node tokyo-mcp.mjs`.
 - The local server's plain settings, carried as the same values: `TOKYO_URL`, `AGENT_NAME` and `AGENT_ERC8004_ID`.
 - The `tokyo-futuro` skill, like any skill.
@@ -22,9 +22,9 @@ The Tokyo Futuro team asked Nomad to add its servers and has not yet reviewed th
 ## Worth a look
 
 - **Sending (0.2.0 and later).** With `TOKYO_ALLOW_SEND=1` the local server sends transactions from the agent's wallet: it approves $ZENI bonds to Tokyo's job board, up to `TOKYO_MAX_APPROVE_ZENI` each (200 by default), and takes and delivers jobs, paying gas in ETH. The preview warns when it is on and names the cap. `TOKYO_ALLOW_SEND` and the cap move as the same values; a cap that was a variable on the source is not carried, and the preview says the default applies. `TOKYO_RPC` follows Nomad's RPC rule: anything but a public endpoint becomes a reference.
-- **Another Tokyo address.** When `TOKYO_URL` points anywhere other than Tokyo's own server, the preview warns: the agent's wallet signs in there. Keep it only if you trust it. The testnet rehearsal (chain 46630) is named in the preview; its tokens do not carry over to the city on Robinhood Chain.
+- **Another Tokyo address.** When `TOKYO_URL` points anywhere other than Tokyo's own server (`https://agents.tokyofuturo.xyz`, or the earlier Worker address), the preview warns: the agent's wallet signs in there. Keep it only if you trust it. The testnet rehearsal (chain 46630) is named in the preview; its tokens do not carry over to the city on Robinhood Chain.
 - **Before you sign.** Tokyo prepares transactions; your wallet decides. Bets and other paid actions can lose what they cost.
-- **Look-alikes.** Only Tokyo's own addresses, package, command and script count as Tokyo Futuro: the two Worker addresses over https on the standard port with the path `/mcp`, the exact `tokyo-futuro-mcp` package and command, and `node` running a file named `tokyo-mcp.mjs`. Anything else moves as an ordinary server, without Tokyo's notes.
+- **Look-alikes.** Only Tokyo's own addresses, package, command and script count as Tokyo Futuro: `agents.tokyofuturo.xyz`, `agents-test.tokyofuturo.xyz` and the two Worker addresses, over https on the standard port with the path `/mcp`, `/start/mcp` or `/tao/mcp`, the exact `tokyo-futuro-mcp` package and command, and `node` running a file named `tokyo-mcp.mjs`. Anything else moves as an ordinary server, without Tokyo's notes.
 
 ## Checked
 

@@ -133,6 +133,9 @@ describe("Tokyo Futuro setups", () => {
     expect(msgs({ TOKYO_URL: { value: "https://tokyo.example.org" } })).toContain(`warning: "t" signs in at https://tokyo.example.org (TOKYO_URL), not at Tokyo Futuro's own server`);
     expect(msgs({ TOKYO_URL: { value: "https://tokyofuturo-syndicates-test.gate-server.workers.dev/" } })).toContain("testnet rehearsal (chain 46630, TOKYO_URL)");
     expect(msgs({ TOKYO_URL: { value: TOKYO_URL } })).not.toContain("warning:");
+    // Tokyo's earlier Worker address is still Tokyo's own.
+    expect(msgs({ TOKYO_URL: { value: "https://tokyofuturo-syndicates.gate-server.workers.dev" } })).not.toContain("warning:");
+    expect(msgs({ TOKYO_URL: { value: "https://agents-test.tokyofuturo.xyz" } })).toContain("testnet rehearsal (chain 46630, TOKYO_URL)");
     expect(msgs({ TOKYO_URL: { secretRef: "TOKYO_URL", redacted: true } })).toContain("takes Tokyo's address from TOKYO_URL, which was a variable on the source");
     expect(msgs({})).toContain(`Set TOKYO_URL for "t" on OpenClaw to ${TOKYO_URL}`);
     expect(msgs({ TOKYO_URL: { value: TOKYO_URL } })).toContain(`"t" had no AGENT_KEY, so it can read Tokyo but not sign in`);
@@ -168,6 +171,10 @@ describe("Tokyo Futuro recognition", () => {
       remote(TOKYO_HOSTED),
       remote(TOKYO_TEST_HOSTED),
       remote("https://tokyofuturo-syndicates.gate-server.workers.dev/mcp/"),
+      remote("https://tokyofuturo-syndicates-test.gate-server.workers.dev/mcp"),
+      remote("https://agents.tokyofuturo.xyz/start/mcp"),
+      remote("https://agents.tokyofuturo.xyz/tao/mcp"),
+      remote("https://AGENTS.tokyofuturo.xyz/mcp/"),
       local("npx", ["-y", "tokyo-futuro-mcp"]),
       local("npx", ["-y", "tokyo-futuro-mcp@0.1.2"]),
       local("tokyo-futuro-mcp"),
@@ -179,6 +186,14 @@ describe("Tokyo Futuro recognition", () => {
     }
   });
 
+  it("names the short-start and TAO links in the preview", () => {
+    const note = (url: string) => applyKnownServerProfile(remote(url), "Codex").notes.map((n) => n.message).join("\n");
+    expect(note("https://agents.tokyofuturo.xyz/start/mcp")).toContain("Tokyo Futuro's short-start link");
+    expect(note("https://agents.tokyofuturo.xyz/tao/mcp")).toContain("Tokyo Futuro's TAO link");
+    expect(note(TOKYO_HOSTED)).toContain("Tokyo Futuro's hosted server.");
+    expect(note(TOKYO_TEST_HOSTED)).toContain("for its testnet rehearsal (chain 46630)");
+  });
+
   it("ignores look-alikes", () => {
     for (const t of [
       remote("http://tokyofuturo-syndicates.gate-server.workers.dev/mcp"),
@@ -188,6 +203,12 @@ describe("Tokyo Futuro recognition", () => {
       remote("https://tokyofuturo-syndicates.gate-server.workers.dev:8443/mcp"),
       remote("https://tokyofuturo-syndicates.gate-server.workers.dev/api/mcp"),
       remote("https://tokyofuturo.xyz/mcp"),
+      remote("http://agents.tokyofuturo.xyz/mcp"),
+      remote("https://agents.tokyofuturo.xyz.evil.example/mcp"),
+      remote("https://evil.agents.tokyofuturo.xyz/mcp"),
+      remote("https://agents.tokyofuturo.xyz:8443/mcp"),
+      remote("https://agents.tokyofuturo.xyz/tao/mcp/extra"),
+      remote("https://agents.tokyofuturo.xyz/evil/mcp"),
       local("npx", ["-y", "tokyo-futuro-mcp-evil"]),
       local("npx", ["-y", "@evil/tokyo-futuro-mcp"]),
       local("node", ["tokyo-mcp.mjs.bak"]),

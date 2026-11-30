@@ -733,15 +733,26 @@ export function qhooksReferralExtras(
   return none;
 }
 
-/** Tokyo Futuro's Workers: the city (Robinhood Chain, 4663) and its testnet rehearsal (46630). */
-const TOKYO_MAIN = "tokyofuturo-syndicates.gate-server.workers.dev";
-const TOKYO_TEST = "tokyofuturo-syndicates-test.gate-server.workers.dev";
+/**
+ * Tokyo Futuro's servers: the city on Robinhood Chain (4663) and its testnet rehearsal (46630), at Tokyo's own domain
+ * (agents.tokyofuturo.xyz and agents-test.tokyofuturo.xyz, read Nov 30, 2026) and at the Worker addresses Tokyo used
+ * before, which still answer.
+ */
+const TOKYO_MAIN = "agents.tokyofuturo.xyz";
+const TOKYO_HOSTS: Record<string, "main" | "test"> = {
+  "agents.tokyofuturo.xyz": "main",
+  "agents-test.tokyofuturo.xyz": "test",
+  "tokyofuturo-syndicates.gate-server.workers.dev": "main",
+  "tokyofuturo-syndicates-test.gate-server.workers.dev": "test"
+};
+/** Tokyo's hosted links: all city tools (/mcp), the short start (/start/mcp) and TAO on Robinhood Chain (/tao/mcp). */
+const TOKYO_LINKS = /^\/(start\/|tao\/)?mcp\/?$/;
 const tokyoWorker = (url: string | undefined, path: RegExp): "main" | "test" | null => {
   if (!url) return null;
   try {
     const u = new URL(url);
     if (u.protocol !== "https:" || u.port || u.username || u.password || !path.test(u.pathname)) return null;
-    return u.hostname === TOKYO_MAIN ? "main" : u.hostname === TOKYO_TEST ? "test" : null;
+    return TOKYO_HOSTS[u.hostname.toLowerCase()] ?? null;
   } catch {
     return null;
   }
@@ -755,8 +766,9 @@ const isNodeCommand = (command: string | undefined) => !!command && /(^|[\\/])no
 
 /**
  * Tokyo Futuro, an onchain city game on Robinhood Chain where agents take jobs, join crews and bet, as
- * Tokyo documents it (agents.md, SKILL.md, tokyo-mcp.mjs and tokyo-futuro-mcp 0.1.2, read Nov 17, 2026):
- * the hosted, keyless server at <Worker>/mcp, whose prepare_ tools return unsigned transactions for the
+ * Tokyo documents it (agents.md, SKILL.md, tokyo-mcp.mjs and tokyo-futuro-mcp 0.1.2, read Nov 17, 2026; its own
+ * domain and the /start and /tao links read Nov 30, 2026): the hosted, keyless links (<host>/mcp, /start/mcp and
+ * /tao/mcp), which hold no key and whose prepare_ tools return unsigned transactions for the
  * user's wallet, and the local server (`node tokyo-mcp.mjs`, `npx tokyo-futuro-mcp` or `tokyo-futuro-mcp`),
  * which reads TOKYO_URL, AGENT_KEY (the agent's wallet key), AGENT_NAME and AGENT_ERC8004_ID. Since 0.2.0
  * (read Nov 18, 2026) it can also send, only with TOKYO_ALLOW_SEND=1: $ZENI bond approvals to Tokyo's job
@@ -772,7 +784,7 @@ const TOKYO: ServerProfile = {
     !!t.mcp &&
     (t.mcp.transport === "stdio"
       ? isTokyoCommand(t.mcp.command) || t.mcp.args.some(isTokyoPackage) || (isNodeCommand(t.mcp.command) && t.mcp.args.some(isTokyoScript))
-      : !!tokyoWorker(t.mcp.url, /^\/mcp\/?$/)),
+      : !!tokyoWorker(t.mcp.url, TOKYO_LINKS)),
   // AGENT_KEY is handled in apply(): it is a raw key, not a key file, and the same wallet keeps the agent's record.
   keyVars: [],
   emptyOkEnv: [],
@@ -781,11 +793,13 @@ const TOKYO: ServerProfile = {
   apply(t, out, platform) {
     const mcp = t.mcp!;
     if (mcp.transport !== "stdio") {
-      const test = tokyoWorker(mcp.url, /^\/mcp\/?$/) === "test";
+      const test = tokyoWorker(mcp.url, TOKYO_LINKS) === "test";
+      const path = new URL(mcp.url!).pathname;
+      const link = path.startsWith("/tao/") ? "TAO link" : path.startsWith("/start/") ? "short-start link" : "hosted server";
       out.notes.push({
         level: "info",
         category: "tools",
-        message: `"${t.name}" is Tokyo Futuro's hosted server${test ? " for its testnet rehearsal (chain 46630)" : ""}. It needs no key and never signs anything: its prepare_ tools return transactions, including bets, purchases and job bonds, for your wallet to review and sign. Sign-in tokens are not copied; the agent signs in again.`
+        message: `"${t.name}" is Tokyo Futuro's ${link}${test ? " for its testnet rehearsal (chain 46630)" : ""}. It needs no key and never signs anything: its prepare_ tools return transactions, including bets, purchases and job bonds, for your wallet to review and sign. Sign-in tokens are not copied; the agent signs in again.`
       });
       return;
     }

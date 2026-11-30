@@ -16,7 +16,7 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cli = join(repo, "apps/cli/dist/nomad.js");
 const bin = (name) => (process.env.NOMAD_APPS_BIN ? join(process.env.NOMAD_APPS_BIN, name) : name);
 const VERSION = process.env.TOKYO_MCP_VERSION ?? "0.2.0";
-const TOKYO_URL = "https://tokyofuturo-syndicates.gate-server.workers.dev";
+const TOKYO_URL = "https://agents.tokyofuturo.xyz";
 // Fake, shaped like Tokyo's sign-in token (<wallet>.<expiry>.<epoch>.<hmac>).
 const FAKE_TOKEN = "0x2d6f3da021226fc62579099d05b1a27f72484081.1795497600.3.k3J9xQ2mP7vR4tW8yZ1bC5dF6gH0jL2n";
 const INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "nomad-check", version: "1.0" } } };
