@@ -277,8 +277,10 @@ describe("sponsors: entering and picking", () => {
     expect(await t.review("check", { action: "check" }, venin)).toEqual({ reviewer: true, team: false });
     await expect(t.review("list", { action: "list" }, stranger)).rejects.toThrow(/Only the Nomad team and a bounty's sponsor/);
     const winner = ACCOUNT(creator.address);
-    // Nothing to pick while it is open.
-    expect(await t.review("list", { action: "list" }, venin)).toEqual({ bounties: [] });
+    // While it is open the sponsor and the team read the hand-ins, but nobody picks yet.
+    const reading = (await t.review("list", { action: "list" }, venin)) as { bounties: { id: string; state: string; entries: { submission: { text: string } }[] }[] };
+    expect(reading.bounties.map((b) => [b.id, b.state, b.entries[0].submission.text])).toEqual([[id, "open", LONG]]);
+    expect(((await t.review("list", { action: "list" })) as { bounties: { id: string }[] }).bounties.map((b) => b.id)).toEqual([id]);
     await expect(t.review(`pick ${id} ${winner.toLowerCase()}`, { action: "pick", bounty: id, winner }, venin)).rejects.toThrow(/after the bounty closes/);
     t.setNow(Date.parse("2026-12-10T15:00:01Z"));
     const listed = (await t.review("list", { action: "list" }, venin)) as { bounties: { id: string }[] };

@@ -36,7 +36,7 @@ export function BountyReview({ client }: { client: Client }) {
   return (
     <section className="acct-card">
       <h2 className="acct-h3">Bounty review</h2>
-      <p className="acct-body">{who.team ? "Approve new bounties, pick winners and pay them through Bull." : "Read the work handed in to your bounties and pick the winners."}</p>
+      <p className="acct-body">{who.team ? "Approve new bounties, read every hand-in, pick winners and pay them through Bull." : "Read the work handed in to your bounties as it comes in, and pick the winners after they close."}</p>
       <button type="button" className="acct-secondary" onClick={() => setOpen(true)}>
         Open review
       </button>
@@ -147,11 +147,12 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
       })}
 
       {list && list.length === 0 && pending.length === 0 && approved.length === 0 && <p className="acct-body">No bounty is waiting for a decision.</p>}
-      {list && list.length > 0 && (pending.length > 0 || approved.length > 0) && <h3 className="acct-h3">Winners</h3>}
+      {list && list.length > 0 && (pending.length > 0 || approved.length > 0) && <h3 className="acct-h3">Hand-ins and winners</h3>}
       {list?.map((b) => {
         const awards = b.result?.awards ?? [];
         const places = placesOf(b);
         const finished = !!b.result?.finished;
+        const open = b.state === "open";
         const left = finished ? 0 : places - awards.length;
         const picked = new Set(awards.map((a) => lc(a.winner)));
         // Oldest hand-in first: some sponsors pick the first ways in, and ties go to the earlier entry.
@@ -172,8 +173,13 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
 
             {finished && <p className="acct-small">Finished with {awards.length} {awards.length === 1 ? "winner" : "winners"}; the other places are not given out.</p>}
             {team && left > 0 && b.state === "judging" && <Finish b={b} winners={awards.length} left={left} busy={busy} act={act} step={step} />}
-            {left > 0 && rest.length === 0 && <p className="acct-small">{awards.length ? "No other work was handed in." : "Nothing was handed in."}</p>}
-            {left > 0 && rest.length > 0 && (
+            {open && (
+              <p className="acct-small">
+                Open until {handedAt(Date.parse(b.closes))}. {rest.length} handed in so far; winners are picked after it closes. Entrants can hand in again until then, so this is their latest.
+              </p>
+            )}
+            {!open && left > 0 && rest.length === 0 && <p className="acct-small">{awards.length ? "No other work was handed in." : "Nothing was handed in."}</p>}
+            {!open && left > 0 && rest.length > 0 && (
               <p className="acct-small">
                 {left} {left === 1 ? "place" : "places"} left to pick from {rest.length} {rest.length === 1 ? "entry" : "entries"}.
               </p>
@@ -189,9 +195,11 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
                   </summary>
                   {e.submission!.fields ? <HandedIn s={e.submission!} /> : <p className="bounty-work">{e.submission!.text}</p>}
                   {e.submission!.record && <p className="acct-small">Used: {[...new Set(e.submission!.record.calls.filter((c) => c.ok).map((c) => c.service))].join(", ") || "no outside services"}</p>}
-                  <button type="button" className="acct-secondary" disabled={busy} onClick={() => pick(b, e.owner)}>
-                    Pick as winner
-                  </button>
+                  {!open && (
+                    <button type="button" className="acct-secondary" disabled={busy} onClick={() => pick(b, e.owner)}>
+                      Pick as winner
+                    </button>
+                  )}
                 </details>
               ))}
           </div>

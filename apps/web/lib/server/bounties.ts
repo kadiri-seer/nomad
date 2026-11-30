@@ -1083,8 +1083,9 @@ export function bounties(d: BountyDeps) {
         for (const b of theirs) {
           const result = await d.store.result(b.id);
           const state = bountyState(b, result, d.now());
-          // Winners are picked at the end: only closed bounties that are not paid yet.
-          if (state === "upcoming" || state === "open" || state === "paid") continue;
+          // Hand-ins can be read while a bounty is open (Nomad's team every bounty, a sponsor its own); winners are picked
+          // only after it closes. Paid ones are done.
+          if (state === "upcoming" || state === "paid") continue;
           const entries = (await d.store.entries(b.id)).filter((e) => e.submission);
           out.push({ ...b, state, result, prizeUnits: prizeUnits(b).toString(), entries, team, arbiter });
         }
