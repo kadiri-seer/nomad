@@ -17,7 +17,6 @@ import {
   entryStatus,
   hostedEnterMessage,
   linkMessage,
-  MAX_OPEN_ENTRIES,
   MAX_PROOF_TXS,
   MAX_SUBMISSION_CHARS,
   MAX_TRIES,
@@ -317,22 +316,12 @@ export function bounties(d: BountyDeps) {
     return b;
   }
 
-  async function openEntriesOf(owner: Address) {
-    let n = 0;
-    for (const b of await all()) {
-      if (bountyState(b, null, d.now()) !== "open") continue;
-      if (await d.store.entry(b.id, owner)) n += 1;
-    }
-    return n;
-  }
-
   /** The accounts that review a bounty besides Nomad's team: its listed reviewers and its sponsor. */
   const bountyReviewers = (b: Bounty) => [...(b.reviewers ?? []), ...(b.sponsor ? [b.sponsor.account] : [])].map(lc);
 
   async function createEntry(b: Bounty, e: Entry) {
     if (b.testers && !b.testers.map(lc).includes(lc(e.owner))) throw new BountyError(404, "There is no bounty by that name.");
     if (bountyReviewers(b).includes(lc(e.owner))) throw new BountyError(403, "A bounty's sponsor and reviewers cannot enter it.");
-    if ((await openEntriesOf(e.owner)) >= MAX_OPEN_ENTRIES) throw new BountyError(409, `An account can be in at most ${MAX_OPEN_ENTRIES} open bounties at a time.`);
     if (!(await d.store.create(e))) throw new BountyError(409, "Your account has already entered this bounty. Each account gets one entry.");
   }
 

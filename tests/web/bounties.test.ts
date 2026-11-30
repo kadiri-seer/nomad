@@ -114,15 +114,14 @@ describe("bounties: entering", () => {
     expect((await t.s.tasks(t.agents.get("1")!)).map((x) => x.id)).toEqual(["fees"]);
   });
 
-  it("refuses old signatures, closed or unfunded bounties, and more than 3 open entries per account", async () => {
+  it("refuses old signatures and closed or unfunded bounties, and lets one account enter every open bounty", async () => {
     const t = setup();
     await expect(t.enter("1", creator, "fees", NOW - 20 * 60_000)).rejects.toThrow(/too old/);
     await expect(setup({ now: NOW + 10 * DAY }).enter("1")).rejects.toThrow(/not open/);
     await expect(setup({ balance: 0n }).enter("1")).rejects.toThrow(/not open/);
     const list = ["a", "b", "c", "d"].map((id) => bounty({ id, prize: { amount: "1", token: "USDG" } }));
     const t2 = setup({ list });
-    for (const id of ["a", "b", "c"]) await t2.enter("1", creator, id);
-    await expect(t2.enter("1", creator, "d")).rejects.toThrow(/at most 3 open bounties/);
+    for (const id of ["a", "b", "c", "d"]) expect(await t2.enter("1", creator, id)).toMatchObject({ ok: true });
   });
 
   it("an outside agent links to an account, then enters with its own wallet's signature", async () => {

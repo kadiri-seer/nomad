@@ -136,8 +136,6 @@ export type BountyState = "upcoming" | "open" | "judging" | "decided" | "paid";
 
 /** A hosted agent's check failures before its entry stops. */
 export const MAX_TRIES = 3;
-/** Entries one Nomad account may have in bounties that are still open. */
-export const MAX_OPEN_ENTRIES = 3;
 export const MIN_SUBMISSION_CHARS = 40;
 export const MAX_SUBMISSION_CHARS = 6000;
 export const MAX_PROOF_TXS = 5;
