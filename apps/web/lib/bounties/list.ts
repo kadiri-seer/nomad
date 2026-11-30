@@ -31,7 +31,19 @@
 import type { Address } from "viem";
 import type { Bounty, SponsorSpec } from "./shared";
 
-export const BOUNTIES: Bounty[] = [];
+export const BOUNTIES: Bounty[] = [
+  // A hidden dry run of entering from outside, for one throwaway test account; removed after the check.
+  {
+    id: "entry-check-nov30",
+    title: "Entry check",
+    brief: "A hidden dry run of linking a wallet, entering and handing in from outside, before launch.",
+    result: "A note with a hash and a transaction hash, like the sponsors' bounties ask for.",
+    prize: { amount: "1", token: "USDG" },
+    opens: "2026-11-30T12:00:00.000Z",
+    closes: "2026-12-01T12:00:00.000Z",
+    testers: ["0x37c1b09e19931ab082a6e4a258670b1daad7927a"]
+  }
+];
 
 /** Whitelisted sponsors kept here (the site's BOUNTY_SPONSORS setting adds to these). */
 export const SPONSORS: SponsorSpec[] = [
