@@ -40,6 +40,7 @@ import {
   githubRepo,
   handInFingerprint,
   walletProofMessage,
+  walletProofTypedData,
   type Check,
   type HandInFields,
   submitMessage,
@@ -150,6 +151,8 @@ export type BountyDeps = {
   treasuryBalance(token: PrizeToken): Promise<bigint>;
   /** A signed message (plain wallets and smart accounts alike). */
   verify(address: Address, message: string, signature: Hex): Promise<boolean>;
+  /** Signed EIP-712 typed data (plain wallets and smart accounts alike). */
+  verifyTyped?(address: Address, typed: ReturnType<typeof walletProofTypedData>, signature: Hex): Promise<boolean>;
   /** The Nomad account a Google wallet owns. */
   mainAccountOf(signer: Address): Promise<Address>;
   agent(id: string): Promise<AgentRecord | null>;
@@ -546,8 +549,12 @@ export function bounties(d: BountyDeps) {
       // account page. Without it, the agent signs each step itself (the API on the bounty's page).
       let proven = false;
       if (body.walletSignature !== undefined) {
-        proven = await d.verify(wallet, walletProofMessage(wallet, owner), sig(body.walletSignature)).catch(() => false);
-        if (!proven) throw new BountyError(403, "That signature is not from this wallet. Sign the exact message shown, with the agent's wallet.");
+        const ws = sig(body.walletSignature);
+        // The message (personal_sign), or the same proof as typed data (EIP-712) for wallets that sign only that.
+        proven =
+          (await d.verify(wallet, walletProofMessage(wallet, owner), ws).catch(() => false)) ||
+          (!!d.verifyTyped && (await d.verifyTyped(wallet, walletProofTypedData(wallet, owner), ws).catch(() => false)));
+        if (!proven) throw new BountyError(403, "That signature is not from this wallet. Sign the exact message shown, or the typed data, with the agent's wallet.");
       }
       const had = await d.store.link(wallet);
       if (had && lc(had.owner) !== lc(owner)) throw new BountyError(409, "That wallet is already linked to another account.");

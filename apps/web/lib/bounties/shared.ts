@@ -181,6 +181,30 @@ export const submitMessage = (bounty: string, text: string, txs: readonly string
 export const linkMessage = (wallet: string, name: string, at: number) => `Nomad: link outside agent ${wallet.toLowerCase()} named ${name} at ${at}`;
 /** What the agent's own wallet signs, once, to prove the link: it names the Nomad account it joins. */
 export const walletProofMessage = (wallet: string, account: string) => `Nomad: link agent wallet ${wallet.toLowerCase()} to Nomad account ${account.toLowerCase()}`;
+
+/**
+ * The same proof as EIP-712 typed data, for wallets that sign only typed data (Binance's agent wallet, some smart
+ * wallets). Either signature links the wallet.
+ */
+export function walletProofTypedData(wallet: string, account: string) {
+  return {
+    domain: { name: "Nomad", version: "1", chainId: 4663 },
+    types: {
+      LinkWallet: [
+        { name: "wallet", type: "address" },
+        { name: "account", type: "address" },
+        { name: "statement", type: "string" }
+      ]
+    },
+    primaryType: "LinkWallet" as const,
+    message: { wallet: wallet.toLowerCase() as `0x${string}`, account: account.toLowerCase() as `0x${string}`, statement: "Link this agent wallet to this Nomad account." }
+  };
+}
+/** The typed data as eth_signTypedData_v4 takes it (with EIP712Domain), to paste into a wallet or a signing service. */
+export const walletProofTypedJson = (wallet: string, account: string) => {
+  const t = walletProofTypedData(wallet, account);
+  return JSON.stringify({ types: { EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }, { name: "chainId", type: "uint256" }], ...t.types }, primaryType: t.primaryType, domain: t.domain, message: t.message }, null, 2);
+};
 /** What the account's sign-in wallet signs for its bounty steps on the account page. */
 export const entrantMessage = (action: string, at: number) => `Nomad bounty entrant: ${action} at ${at}`;
 export const handInFingerprint = (f: HandInFields) => keccak256(toHex(JSON.stringify([f.repo ?? "", f.tx ?? "", f.result ?? "", f.note ?? ""])));

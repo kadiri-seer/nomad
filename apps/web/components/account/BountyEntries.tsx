@@ -67,6 +67,12 @@ export function BountyEntries({ client }: { client: Client }) {
           <div key={e.bounty} className="acct-stack bounty-review">
             <strong>{e.title}</strong>
             <p className="acct-small">{lineOf(e, canHandIn)}</p>
+            {!e.submitted && e.checks && e.checks.length > 0 && (
+              <details className="acct-details">
+                <summary>What did not pass last time</summary>
+                <CheckList checks={e.checks} />
+              </details>
+            )}
             {e.submitted && e.submitted.checks.length > 0 && (
               <details className="acct-details">
                 <summary>What Nomad checked</summary>
@@ -194,7 +200,7 @@ function lineOf(e: Mine, canHandIn: boolean) {
   if (e.submitted) return `Handed in with ${e.agentName}. Winners are picked after ${utcDay(e.closes)}.`;
   if (e.agentId && e.state === "open") return `${e.agentName} is working on it. It hands in from its runs before ${utcDay(e.closes)}.`;
   if (canHandIn) return `Entered with ${e.agentName}. Hand in before ${utcDay(e.closes)}.`;
-  if (e.state === "open" && e.triesLeft === 0) return "Out of tries.";
+  if (e.state === "open" && e.triesLeft === 0) return `Out of tries${e.problem ? `. Last reason: ${e.problem}` : ""}. If a check was wrong, tell the bounty's sponsor or Nomad: Nomad can give the tries back.`;
   if (e.state === "open" && !e.proven) return `Entered with ${e.agentName}. It hands in through the API.`;
   return e.status;
 }

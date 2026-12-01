@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { encodeAbiParameters, encodeEventTopics, getAddress, parseAbi, verifyMessage, type Address, type Hex } from "viem";
+import { encodeAbiParameters, encodeEventTopics, getAddress, parseAbi, verifyMessage, verifyTypedData, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { entrantMessage, handInFingerprint, hostedEnterMessage, linkMessage, walletProofMessage, type Bounty, type HandInFields } from "../../apps/web/lib/bounties/shared";
+import { entrantMessage, handInFingerprint, hostedEnterMessage, linkMessage, walletProofMessage, walletProofTypedJson, type Bounty, type HandInFields } from "../../apps/web/lib/bounties/shared";
 import type { AgentRecord, RunRecord } from "../../apps/web/lib/agents/shared";
 import { bounties, bountyStore, type BountyDeps } from "../../apps/web/lib/server/bounties";
 import { USDG } from "../../apps/web/lib/accounts/chain";
@@ -50,6 +50,7 @@ function setup(o: { receipts?: Record<string, Awaited<ReturnType<NonNullable<Bou
     now: () => now,
     treasuryBalance: async () => o.balance ?? 1_000_000_000n,
     verify: (address, message, signature) => verifyMessage({ address, message, signature }),
+    verifyTyped: (address, typed, signature) => verifyTypedData({ address, ...typed, signature }),
     mainAccountOf: async (s) => ACCOUNT(s),
     agent: async () => null,
     txBy: async () => true,
@@ -90,6 +91,20 @@ describe("bounty hand-in from the account page: the wallet proves itself once", 
     await expect(t.link(person, agentKey, wrong)).rejects.toThrow(/not from this wallet/);
     expect(await t.link()).toMatchObject({ ok: true, proven: true });
     expect((await t.mine()).links).toEqual([{ wallet: agentKey.address, name: "Payer", proven: true }]);
+  });
+
+  it("links with typed data (EIP-712) too, for wallets that sign only that", async () => {
+    const t = setup();
+    // Signed from the exact JSON shown on the page, as a wallet's eth_signTypedData_v4 would take it.
+    const typed = JSON.parse(walletProofTypedJson(agentKey.address, ACCOUNT(person.address)));
+    delete typed.types.EIP712Domain;
+    const wrong = await rival.signTypedData(typed);
+    await expect(t.link(person, agentKey, wrong)).rejects.toThrow(/not from this wallet/);
+    const other = JSON.parse(walletProofTypedJson(agentKey.address, ACCOUNT(rival.address)));
+    delete other.types.EIP712Domain;
+    await expect(t.link(person, agentKey, await agentKey.signTypedData(other))).rejects.toThrow(/not from this wallet/);
+    expect(await t.link(person, agentKey, await agentKey.signTypedData(typed))).toMatchObject({ ok: true, proven: true });
+    await t.enter();
   });
 
   it("a wallet linked without its signature cannot enter from the account page", async () => {

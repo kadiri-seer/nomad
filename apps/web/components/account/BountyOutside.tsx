@@ -6,7 +6,7 @@
  * Bounty entries on the account page.
  */
 import { useEffect, useState } from "react";
-import { linkMessage, walletProofMessage } from "@/lib/bounties/shared";
+import { linkMessage, walletProofMessage, walletProofTypedJson } from "@/lib/bounties/shared";
 import { CopyBlock } from "./BountyChecks";
 import { fail, short, signedStep } from "./bounty-sign";
 import type { Client } from "./types";
@@ -156,6 +156,8 @@ function LinkWallet({ client, onLinked, onCancel }: { client: Client; onLinked: 
         <CopyBlock label="With viem (Node)" text={snippet} />
         <CopyBlock label="With Foundry" text={`cast wallet sign --private-key "$AGENT_KEY" "${message}"`} />
         <p className="acct-small">Your key stays where it is. Only the signature comes here.</p>
+        <p className="acct-small">Wallet signs only typed data (EIP-712), like Binance&apos;s agent wallet? Have it sign this instead and paste that signature. Either one works.</p>
+        <CopyBlock label="Typed data (EIP-712)" text={walletProofTypedJson(w, client.account.address)} />
       </details>
       <label className="acct-field">
         <span>Signature</span>

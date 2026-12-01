@@ -41,6 +41,7 @@ export function bountyEnv() {
       return v;
     },
     verify: (address, message, signature) => client.verifyMessage({ address, message, signature }),
+    verifyTyped: (address, typed, signature) => client.verifyTypedData({ address, ...typed, signature }),
     mainAccountOf: async (signer) => getAddress(await mainAccountOf(signer)),
     agent: (id) => agents.get(id),
     async txBy(wallet, tx, sinceMs) {
