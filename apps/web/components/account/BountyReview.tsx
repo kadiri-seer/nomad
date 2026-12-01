@@ -55,10 +55,14 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
   const [tab, setTab] = useState<Tab | null>(null);
 
   const step = <T,>(label: string, body: Record<string, unknown>) => signedStep<T>(client, "review", label, body);
+  // The list and, for the team, the bounties waiting for approval load side by side.
   const refresh = async () => {
-    setList((await step<{ bounties: Reviewed[] }>("list", { action: "list" })).bounties);
-    if (team) {
-      const p = await step<{ bounties: StoredBounty[]; approved?: Approved[]; others?: StoredBounty[] }>("pending", { action: "pending" });
+    const [l, p] = await Promise.all([
+      step<{ bounties: Reviewed[] }>("list", { action: "list" }),
+      team ? step<{ bounties: StoredBounty[]; approved?: Approved[]; others?: StoredBounty[] }>("pending", { action: "pending" }) : null
+    ]);
+    setList(l.bounties);
+    if (p) {
       setPending(p.bounties);
       setApproved(p.approved ?? []);
       setOthers(p.others ?? []);

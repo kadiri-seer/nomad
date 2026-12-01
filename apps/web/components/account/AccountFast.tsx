@@ -7,11 +7,20 @@
  */
 import Link from "next/link";
 import { lazy, Suspense, useEffect, useState } from "react";
+import { preconnect } from "react-dom";
 import { readSnapshot, type Snapshot } from "./snapshot";
 
-const Full = lazy(() => import("./AccountApp").then((m) => ({ default: m.AccountApp })));
+// The account code starts downloading as soon as this page's script runs, not after the first paint.
+const loadFull = () => import("./AccountApp");
+if (typeof window !== "undefined") void loadFull().catch(() => undefined);
+const Full = lazy(() => loadFull().then((m) => ({ default: m.AccountApp })));
 
 export function AccountFast({ enabled }: { enabled: boolean }) {
+  // Open the connections sign-in and the chain will need while the code downloads.
+  if (enabled) {
+    preconnect("https://auth.privy.io");
+    preconnect("https://rpc.mainnet.chain.robinhood.com");
+  }
   const [mounted, setMounted] = useState(false);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [wantLogin, setWantLogin] = useState(false);

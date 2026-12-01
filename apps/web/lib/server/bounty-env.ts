@@ -1,5 +1,5 @@
 /** Bounties wired to this deployment: Redis, Robinhood Chain reads, Venin and the secret scan. */
-import { decodeEventLog, getAddress, parseAbi, type Address, type Hex } from "viem";
+import { decodeEventLog, getAddress, isAddressEqual, parseAbi, recoverMessageAddress, recoverTypedDataAddress, type Address, type Hex } from "viem";
 import { scanText } from "@nomad/security";
 import { NOMAD, TREASURY, USDG } from "../accounts/chain";
 import { BOUNTIES, REVIEWERS, SPONSORS } from "../bounties/list";
@@ -15,6 +15,9 @@ import { BULL_MCP, createdAgreement } from "../bounties/bull";
 import { madeBy, type StoaService } from "../bounties/proof";
 import { repoChecker } from "./repo-check";
 import { idlexPayer, runnerSecret } from "./runner-keys";
+
+/** Whether a plain wallet's key made this signature (no chain call). False for anything else, which the chain then checks. */
+const signedBy = (address: Address, recovered: Promise<Address>) => recovered.then((a) => isAddressEqual(a, address)).catch(() => false);
 
 const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)"]);
 const TRANSFER = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
@@ -40,8 +43,9 @@ export function bountyEnv() {
       await agents.cacheSet(key, v.toString(), 120);
       return v;
     },
-    verify: (address, message, signature) => client.verifyMessage({ address, message, signature }),
-    verifyTyped: (address, typed, signature) => client.verifyTypedData({ address, ...typed, signature }),
+    // A plain wallet's signature is checked here at once; only a smart wallet's needs a call to the chain.
+    verify: async (address, message, signature) => (await signedBy(address, recoverMessageAddress({ message, signature }))) || client.verifyMessage({ address, message, signature }),
+    verifyTyped: async (address, typed, signature) => (await signedBy(address, recoverTypedDataAddress({ ...typed, signature }))) || client.verifyTypedData({ address, ...typed, signature }),
     mainAccountOf: async (signer) => getAddress(await mainAccountOf(signer)),
     agent: (id) => agents.get(id),
     async txBy(wallet, tx, sinceMs) {
