@@ -15,6 +15,8 @@ export const metadata: Metadata = {
   description:
     "Nomad moves AI agents between OpenClaw, Claude Code, Codex, Hermes and more. It preserves identity, memory and skills, previews every change and keeps backups.",
   applicationName: "Nomad",
+  // The name under the icon when the site is saved to a phone's home screen.
+  appleWebApp: { title: "Nomad" },
   openGraph: {
     title: "Nomad: move AI agents between platforms",
     description: "Portable AI agents with previews, backups and honest compatibility reports.",
