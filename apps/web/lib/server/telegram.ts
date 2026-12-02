@@ -77,6 +77,7 @@ export const COMMANDS: { command: string; description: string }[] = [
   { command: "pause", description: "Pause an agent" },
   { command: "resume", description: "Resume a paused agent" },
   { command: "tell", description: "Leave an agent a note for its next run" },
+  { command: "feedback", description: "Ask the Nomad team or send feedback" },
   { command: "unlink", description: "Stop alerts and unlink this chat" },
   { command: "help", description: "Everything this bot does" }
 ];
@@ -182,6 +183,8 @@ export type BotDeps = {
     addMove(id: string, m: Move): Promise<void>;
     addNote(id: string, text: string): Promise<void>;
   } | null;
+  /** Sends a question or feedback to the Nomad team; returns the reply to show. */
+  feedback: ((account: Address, text: string) => Promise<string>) | null;
   /** One short AI answer from an agent's own record, charged to its creator's credits. Null when the AI is off. */
   ask: ((agent: AgentRecord, question: string, record: string) => Promise<{ text: string } | { error: string }>) | null;
   /** Available credits, as shown on the site ("$4.20"). */
@@ -240,6 +243,7 @@ export function helpText(site: string) {
     "/pause <agent>  pause it",
     "/resume <agent>  resume it",
     "/tell <agent> <note>  a note it reads on its next run",
+    "/feedback <message>  ask the Nomad team a question or send feedback",
     "/unlink  stop alerts and unlink this chat",
     "",
     "Linked agents message you when they trade, write a report or stop, send a summary every morning, and tell you how your bounty hand-ins went. They only act within the limits you set on the site; withdrawing and funding stay there.",
@@ -302,6 +306,7 @@ async function answer(d: BotDeps, chat: number, priv: boolean, cmd: string, arg:
     case "pause":
     case "resume":
     case "tell":
+    case "feedback":
     case "unlink":
     case "stop": {
       if (!priv) return "That one only works in a private chat with me, so your agents stay private.";
@@ -312,6 +317,10 @@ async function answer(d: BotDeps, chat: number, priv: boolean, cmd: string, arg:
         return "Unlinked. Your agents won't message you here any more. Link again any time from your account page.";
       }
       if (!account) return `Link this chat to your Nomad account first: open ${d.site}/account and tap "Get alerts in Telegram".`;
+      if (cmd === "feedback") {
+        if (!arg) return "Write your question or feedback after the command, like: /feedback my agent only holds, what am I doing wrong?";
+        return d.feedback ? d.feedback(account, arg) : "Messages to the team aren't available right now. Use your account page.";
+      }
       if (!d.agents) return "Agents aren't available right now. Try again later.";
       if (cmd === "agents") return agents(d, account);
       if (cmd === "today") return today(d, account);

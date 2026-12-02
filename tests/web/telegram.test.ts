@@ -44,6 +44,7 @@ function setup() {
     username: "nomad_test_bot",
     limited: async () => false,
     agents: store,
+    feedback: async (account, text) => `sent ${account.slice(0, 6)}: ${text}`,
     ask: async (a, q, record) => (record.includes("Bought HOOD") ? { text: `I bought HOOD because it passed. (${q})` } : { error: "no record" }),
     credits: async () => "$4.20",
     usdg: async () => 3.2,
@@ -202,6 +203,17 @@ describe("Telegram bot", () => {
     await unlinkAccount(redis, ACCOUNT);
     await alertMove(d, a, { at: NOW, text: "Sold.", tx: "0xdef" });
     expect(sent.length).toBe(3);
+  });
+
+  it("sends feedback to the team from a linked private chat", async () => {
+    const t = setup();
+    await t.say("/feedback hello", -1, "group");
+    expect(t.last()).toMatch(/only works in a private chat/);
+    await t.say(`/start ${await newLinkCode(t.redis, ACCOUNT)}`);
+    await t.say("/feedback");
+    expect(t.last()).toMatch(/Write your question or feedback after the command/);
+    await t.say("/feedback my agents only hold");
+    expect(t.last()).toBe("sent 0x1111: my agents only hold");
   });
 
   it("makes a webhook secret Telegram accepts", () => {

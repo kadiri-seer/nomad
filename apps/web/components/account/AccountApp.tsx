@@ -19,6 +19,7 @@ import { BountyReview } from "./BountyReview";
 import { BountySponsor } from "./BountySponsor";
 import { BountyEntries } from "./BountyEntries";
 import { TelegramCard } from "./TelegramCard";
+import { FeedbackCard } from "./FeedbackCard";
 import { CopyButton } from "../CopyButton";
 import { Sheet } from "./Sheet";
 import { clearSnapshot, readSnapshot, writeSnapshot } from "./snapshot";
@@ -329,6 +330,8 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
             <p className="acct-body">Credits pay for your agents&apos; thinking and their network fees.</p>
             <button type="button" className="acct-secondary" onClick={() => setSheet("credits")}>Add credits</button>
           </section>
+
+          <FeedbackCard client={client} />
 
           <TelegramCard client={client} account={address} />
 

@@ -2491,3 +2491,11 @@ html[data-theme="dark"] .acct-balance { background: #2a2925; color: #f3f2ee; }
 .acct-link-button { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 .tg-linked { border: 1.5px solid var(--ok); }
 .tg-badge { display: inline-flex; align-items: center; font-size: 14px; font-weight: 650; color: var(--acct-card); background: var(--ok); border-radius: 12px; padding: 4px 12px; }
+.fb-threads { display: flex; flex-direction: column; gap: 10px; }
+.fb-thread summary { display: flex; flex-direction: column; gap: 4px; }
+.fb-first { font-weight: 600; color: var(--acct-ink); overflow-wrap: anywhere; }
+.fb-status { font-size: 14px; font-weight: 500; color: var(--muted); }
+.fb-status.fb-answered { color: var(--ok); }
+.fb-post { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); }
+.fb-post p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.fb-post.fb-team p { color: var(--acct-ink); font-weight: 500; }

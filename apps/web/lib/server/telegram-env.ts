@@ -12,6 +12,8 @@ import { sponsorDeps } from "./account-routes";
 import { gemini } from "./gemini";
 import { serverClient } from "./agent-exec";
 import { stoa } from "./stoa";
+import { REVIEWERS } from "../bounties/list";
+import { feedback, FeedbackError } from "./feedback";
 import { alertMove, COMMANDS, sendSummaries, tellAccount, telegramApi, webhookSecret, type BotDeps, type BountyLine } from "./telegram";
 
 export const WEBHOOK_URL = `${WEBSITE}/api/telegram/webhook`;
@@ -120,6 +122,15 @@ export async function botDeps(redis: RedisLike, api: ReturnType<typeof telegramA
     limited: async (chat) => (await store.count(`tg:${chat}:${Math.floor(Date.now() / 60_000)}`, 120)) > 20,
     agents: store,
     ask: asker(redis),
+    feedback: async (account, text) => {
+      try {
+        await feedback({ redis, now: () => Date.now(), team: REVIEWERS, notify: (a, t) => tellAccount({ redis, send: (c, m) => api.send(c, m) }, a, t) }).send(account, text, "telegram");
+        return "Sent to the Nomad team. Their answer will come here, and you'll see it on your account page under Questions and feedback.";
+      } catch (e) {
+        if (e instanceof FeedbackError) return e.message;
+        throw e;
+      }
+    },
     credits: async (account: Address) => `$${(await balanceOf({ redis }, account)).availableUsd}`,
     usdg: async (wallet: Address) => Number(await client.readContract({ address: USDG, abi: erc20Abi, functionName: "balanceOf", args: [wallet] })) / 1e6,
     stoa: s,
