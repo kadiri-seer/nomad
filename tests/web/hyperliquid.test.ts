@@ -133,6 +133,9 @@ describe("choosing a market", () => {
     expect(ruleChoice(candidates(MARKETS, []))).toMatchObject({ coin: "ETH", side: "SHORT" });
     const costly = MARKETS.map((m) => (m.coin === "ETH" ? { ...m, funding: -0.0005 } : m));
     expect(ruleChoice(candidates(costly, []))).toMatchObject({ coin: "BTC", side: "LONG" });
+    // A liquid coin up 74% in a day is a pump: it takes the steadier move instead.
+    const pumped = [...MARKETS, market({ asset: 3, coin: "MEME", mark: 0.000513, prevDay: 0.000294, dayVolumeUsd: 3e7 })];
+    expect(ruleChoice(candidates(pumped, []))).toMatchObject({ coin: "ETH" });
   });
   it("reads the AI's answer and refuses markets not offered", () => {
     const list = candidates(MARKETS, []);
