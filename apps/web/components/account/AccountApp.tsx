@@ -18,6 +18,7 @@ import { MyAgents } from "./MyAgents";
 import { BountyReview } from "./BountyReview";
 import { BountySponsor } from "./BountySponsor";
 import { BountyEntries } from "./BountyEntries";
+import { TelegramCard } from "./TelegramCard";
 import { CopyButton } from "../CopyButton";
 import { Sheet } from "./Sheet";
 import { clearSnapshot, readSnapshot, writeSnapshot } from "./snapshot";
@@ -309,6 +310,8 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
           <BountySponsor client={client} onConfirm={setConfirm} />
 
           <BountyReview client={client} />
+
+          <TelegramCard client={client} />
 
           <OtherTokens
             holdings={others}

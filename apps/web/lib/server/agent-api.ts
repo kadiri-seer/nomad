@@ -2,13 +2,15 @@
 import { createWalletClient, decodeEventLog, encodeFunctionData, erc20Abi, getAddress, http, isAddress, parseAbi, verifyMessage, type Address, type Hex } from "viem";
 import { toModularAccountV2 } from "@alchemy/smart-accounts";
 import { AGENTS_CONTRACT } from "../economy";
-import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, RUN_EVERY_HOURS, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type RunRecord, type Template } from "../agents/shared";
+import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, RUN_EVERY_HOURS, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type Move, type RunRecord, type Template } from "../agents/shared";
 import { NOMAD, PUBLIC_RPC, STOA_ROUTER, TREASURY, USDG } from "../accounts/chain";
 import { grantSigns } from "../agents/wallet";
-import { redisFromEnv } from "../redis";
+import { redisFromEnv, type RedisLike } from "../redis";
 import { balanceOf as creditBalance, chargeRun, gasCharge, refundRun } from "./credits";
 import { ethUsd, sponsorDeps } from "./account-routes";
-import { agentStore } from "./agents-store";
+import { agentStore, type AgentStore } from "./agents-store";
+import { alertWorthy } from "./telegram";
+import { telegramAlerter } from "./telegram-env";
 import { agentSender, expectedAgentWallet, mainAccountOf, serverClient } from "./agent-exec";
 import { gemini, type ResearchLimits } from "./gemini";
 import { toolKit, type ExtraTool } from "./agent-tools";
@@ -38,7 +40,23 @@ export function agentEnv() {
   const sp = sponsorDeps();
   const bundlerUrl = process.env.ALCHEMY_RPC_URL?.trim() ?? "";
   if (!redis || !secret || typeof sp === "string" || !bundlerUrl) return null;
-  return { redis, secret, sponsor: sp.sponsor, credits: sp.credits, bundlerUrl, store: agentStore(redis) };
+  return { redis, secret, sponsor: sp.sponsor, credits: sp.credits, bundlerUrl, store: withAlerts(redis, agentStore(redis)) };
+}
+
+/** The store, with its creator's Telegram (when linked) told about trades, reports and stopped runs as they are saved. */
+function withAlerts(redis: RedisLike, store: AgentStore): AgentStore {
+  const alert = telegramAlerter(redis);
+  if (!alert) return store;
+  const add = store.addMove;
+  return {
+    ...store,
+    async addMove(id: string, m: Move) {
+      await add(id, m);
+      if (!alertWorthy(m)) return;
+      const a = await store.get(id).catch(() => null);
+      if (a) await alert(a, m);
+    }
+  };
 }
 
 /** OddsEngine for agents, within a daily number of scans for all agents together, so Nomad's balance is never run down. */

@@ -7,6 +7,7 @@ import { agentEnv, runnerDeps } from "@/lib/server/agent-api";
 import { verifyGithubToken } from "@/lib/server/github-oidc";
 import { tick } from "@/lib/server/runner";
 import { noteRun } from "@/lib/server/agent-health";
+import { telegramMorning } from "@/lib/server/telegram-env";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -24,6 +25,8 @@ export async function POST(req: Request) {
   try {
     await noteRun(env.store, "github");
     const ran = await tick(runnerDeps(env), 240_000);
+    // Once a day: linked accounts' morning summary in Telegram (a daily lock keeps it to one, whichever schedule runs).
+    await telegramMorning(env.redis).catch(() => 0);
     return json({ ran: ran.length, agents: ran.map((r) => ({ id: r.id, moves: r.lines.length })) });
   } finally {
     await env.store.unlock("agent-tick");

@@ -141,6 +141,8 @@ export type BountyStore = ReturnType<typeof bountyStore>;
 export type WalletLink = { owner: Address; name: string; at: number; proven?: boolean };
 
 export type BountyDeps = {
+  /** Tells an account (by Nomad account or sign-in wallet) something, in Telegram when it linked one. Optional. */
+  notify?(account: string, text: string): Promise<void>;
   store: BountyStore;
   list: Bounty[];
   reviewers: Address[];
@@ -409,6 +411,20 @@ export function bounties(d: BountyDeps) {
       e.redo = undefined;
     }
     await d.store.put(e);
+    if (d.notify) await tellAbout(e, problem).catch(() => undefined);
+  }
+
+  /** The entrant hears how its hand-in went; on a pass, the bounty's sponsor and reviewers hear there is a new one. */
+  async function tellAbout(e: Entry, problem: string | null) {
+    const b = await byId(e.bounty).catch(() => null);
+    if (!b || !d.notify) return;
+    if (problem) {
+      const left = Math.max(0, MAX_TRIES - e.tries);
+      await d.notify(e.owner, `Your hand-in for "${b.title}" didn't pass: ${problem}. ${left} ${left === 1 ? "try" : "tries"} left.`);
+      return;
+    }
+    await d.notify(e.owner, `Your hand-in for "${b.title}" passed the checks and is in. You can replace it until the bounty closes.`);
+    for (const r of bountyReviewers(b)) if (lc(r) !== lc(e.owner)) await d.notify(r, `New hand-in for your bounty "${b.title}". Read it in Bounty review on your account page.`);
   }
 
   async function accountOf(signer: Address) {
@@ -480,6 +496,19 @@ export function bounties(d: BountyDeps) {
     isReviewer: isTeam,
 
     /** What anyone may see: open, upcoming, judging and decided bounties, never the entries. */
+    /** Bounties closing within `withinMs` where this account entered but has no passing hand-in (for reminders). */
+    async closingSoon(account: Address, withinMs = 36 * 3_600_000) {
+      const now = d.now();
+      const out: { title: string; closes: string }[] = [];
+      for (const b of await all()) {
+        const closes = Date.parse(b.closes);
+        if (now < Date.parse(b.opens) || now >= closes || closes - now > withinMs) continue;
+        const e = await d.store.entry(b.id, account);
+        if (e && !e.submission) out.push({ title: b.title, closes: b.closes });
+      }
+      return out;
+    },
+
     async publicList() {
       const list = await all();
       const f = await funded(list);
@@ -1170,6 +1199,7 @@ export function bounties(d: BountyDeps) {
             : `That transaction did not send ${b.prize.amount} ${b.prize.token} from the treasury to the winner's account. If it was just sent, wait a moment and try again.`
         );
       await setAward(b.id, result, { ...a, paidTx: tx, paidAt: d.now(), ...(a.escrow ? { paidVia: "bull" as const } : {}) });
+      if (d.notify) await d.notify(a.winner, `You won "${b.title}". ${b.prize.amount} ${b.prize.token} was sent to your Nomad account.`).catch(() => undefined);
       return { ok: true };
     }
   };

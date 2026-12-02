@@ -15,6 +15,7 @@ import { BULL_MCP, createdAgreement } from "../bounties/bull";
 import { madeBy, type StoaService } from "../bounties/proof";
 import { repoChecker } from "./repo-check";
 import { idlexPayer, runnerSecret } from "./runner-keys";
+import { telegramNotifier } from "./telegram-env";
 
 /** Whether a plain wallet's key made this signature (no chain call). False for anything else, which the chain then checks. */
 const signedBy = (address: Address, recovered: Promise<Address>) => recovered.then((a) => isAddressEqual(a, address)).catch(() => false);
@@ -29,7 +30,9 @@ export function bountyEnv() {
   if (!redis) return null;
   const agents = agentStore(redis);
   const client = serverClient();
+  const notify = telegramNotifier(redis);
   return bounties({
+    ...(notify ? { notify } : {}),
     store: bountyStore(redis),
     list: BOUNTIES,
     reviewers: REVIEWERS,

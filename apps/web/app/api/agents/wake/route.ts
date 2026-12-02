@@ -10,6 +10,7 @@ import { json } from "@/lib/server/account-routes";
 import { agentEnv, runnerDeps } from "@/lib/server/agent-api";
 import { tick } from "@/lib/server/runner";
 import { noteRun } from "@/lib/server/agent-health";
+import { telegramMorning } from "@/lib/server/telegram-env";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -25,6 +26,8 @@ async function wake(req: Request) {
   try {
     await noteRun(env.store, "vercel");
     const ran = await tick(runnerDeps(env), 240_000);
+    // Once a day: linked accounts' morning summary in Telegram (a daily lock keeps it to one, whichever schedule runs).
+    await telegramMorning(env.redis).catch(() => 0);
     return json({ ran: ran.length });
   } finally {
     await env.store.unlock("agent-tick");

@@ -2488,3 +2488,4 @@ html[data-theme="dark"] .acct-balance { background: #2a2925; color: #f3f2ee; }
 .bounty-text {
   white-space: pre-line;
 }
+.acct-link-button { display: flex; align-items: center; justify-content: center; text-decoration: none; }
