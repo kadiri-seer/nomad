@@ -9,6 +9,7 @@ import { WEBSITE } from "../site";
 import { agentStore } from "./agents-store";
 import { balanceOf, chargeRun } from "./credits";
 import { sponsorDeps } from "./account-routes";
+import { hlApi } from "./hyperliquid";
 import { gemini } from "./gemini";
 import { serverClient } from "./agent-exec";
 import { stoa } from "./stoa";
@@ -133,6 +134,7 @@ export async function botDeps(redis: RedisLike, api: ReturnType<typeof telegramA
     },
     credits: async (account: Address) => `$${(await balanceOf({ redis }, account)).availableUsd}`,
     usdg: async (wallet: Address) => Number(await client.readContract({ address: USDG, abi: erc20Abi, functionName: "balanceOf", args: [wallet] })) / 1e6,
+    hl: process.env.AGENT_HYPERLIQUID === "off" ? null : async (user: Address) => (await hlApi()).state(user),
     stoa: s,
     bounties: bountyList,
     nomadAi: async () => (await readAgent()).activity.map((a) => ({ time: a.time, text: a.text, kind: a.kind, ok: a.ok }))

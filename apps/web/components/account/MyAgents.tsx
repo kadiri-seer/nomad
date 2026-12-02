@@ -358,6 +358,11 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
                 Transaction
               </a>
             )}
+            {!m.tx && m.link?.startsWith("https://app.hyperliquid.xyz/") && (
+              <a href={m.link} target="_blank" rel="noopener noreferrer" className="acct-small">
+                On Hyperliquid
+              </a>
+            )}
           </li>
         ))}
       </ol>

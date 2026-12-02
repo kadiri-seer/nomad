@@ -141,7 +141,7 @@ async function countToday(redis: RedisLike, key: string, now: number) {
  * The moves worth a message: trades and payments (they have a transaction), reports, and a run that stopped. Bounty
  * hand-ins are told by the bounties themselves, with whether they passed.
  */
-export const alertWorthy = (m: Move) => !!m.tx || !!m.report || /^This run stopped/.test(m.text);
+export const alertWorthy = (m: Move) => !!m.tx || !!m.trade || !!m.report || /^This run stopped/.test(m.text);
 
 /** Sends an agent's move to its creator's linked chat, if they linked one. Never throws. */
 export async function alertMove(d: { redis: RedisLike; send(chat: string, text: string): Promise<void>; txUrl(h: Hex): string }, agent: Pick<AgentRecord, "name" | "owner">, m: Move) {
@@ -150,7 +150,7 @@ export async function alertMove(d: { redis: RedisLike; send(chat: string, text: 
     const chat = await chatOf(d.redis, agent.owner);
     if (!chat) return;
     const body = m.report ? clip(m.text, 900) : clip(m.text, 1500);
-    const tail = m.report ? `\n\nSend /report ${agent.name} for all of it.` : m.tx ? `\n\n${d.txUrl(m.tx)}` : "";
+    const tail = m.report ? `\n\nSend /report ${agent.name} for all of it.` : m.tx ? `\n\n${d.txUrl(m.tx)}` : m.link ? `\n\n${m.link}` : "";
     await d.send(chat, `${agent.name}: ${body}${tail}`);
   } catch {
     /* an alert never stops a run */
@@ -191,6 +191,8 @@ export type BotDeps = {
   credits(account: Address): Promise<string | null>;
   /** An agent wallet's USDG. */
   usdg(wallet: Address): Promise<number | null>;
+  /** A Hyperliquid account's value and open positions, for agents that trade there. */
+  hl?: ((user: Address) => Promise<{ accountValue: number; positions: { coin: string; size: number; entryPx: number; unrealizedPnl: number; leverage: number }[] }>) | null;
   stoa: {
     listTokens(): Promise<StoaToken[]>;
     safetyCheck(token: Address): Promise<Safety>;
@@ -538,7 +540,20 @@ async function ask(d: BotDeps, account: Address, a: AgentRecord, question: strin
   return `${a.name}: ${r.text}`;
 }
 
+async function hlHoldings(d: BotDeps, a: AgentRecord) {
+  if (!d.hl) return `${a.name} trades on Hyperliquid, which can't be read right now. Try again later.`;
+  const s = await d.hl(a.signer).catch(() => null);
+  if (!s) return `Hyperliquid didn't answer. Try again in a minute.`;
+  const open = s.positions.filter((p) => p.size !== 0);
+  const lines = [`${a.name} trades on Hyperliquid`, "", `Account value: ${usd(s.accountValue)}`];
+  for (const p of open) lines.push(`${p.coin}: ${p.leverage}x ${p.size > 0 ? "long" : "short"} ${Math.abs(p.size)} from ${usd(p.entryPx)}, ${p.unrealizedPnl >= 0 ? "up" : "down"} ${usd(Math.abs(p.unrealizedPnl))}`);
+  if (!open.length) lines.push("No open positions right now.");
+  lines.push("", "From Hyperliquid.");
+  return lines.join("\n");
+}
+
 async function holdings(d: BotDeps, a: AgentRecord) {
+  if (a.venue === "hyperliquid") return hlHoldings(d, a);
   const [held, usdg] = await Promise.all([d.agents!.positions(a.id), d.usdg(a.account).catch(() => null)]);
   const lines = [`${a.name} holds`, "", `USDG: ${usdg === null ? "n/a" : usdg.toFixed(2)}`];
   if (held.length) {

@@ -113,7 +113,8 @@ export const MIN_RUN_CREDITS_MICROS = 50_000n;
 
 export type Position = { token: Address; symbol: string; decimals: number; amount: string; costMicros: string; boughtAt: number };
 
-export type Move = { at: number; text: string; tx?: Hex; report?: boolean };
+/** One thing an agent did. `trade` marks a trade made off Robinhood Chain (Hyperliquid), `link` where to see it. */
+export type Move = { at: number; text: string; tx?: Hex; report?: boolean; trade?: boolean; link?: string };
 
 /**
  * One call a run made to an outside service: which service and tool, when, whether it answered, and a fingerprint
@@ -148,6 +149,10 @@ export type AgentRecord = {
   name: string;
   template: Template;
   limits: AgentLimits;
+  /** Where it trades: Robinhood Chain (absent) or Hyperliquid perpetuals, from its creator's linked account. */
+  venue?: "hyperliquid";
+  /** On Hyperliquid, the margin one trade may put in, in USD ("5"): Hyperliquid's $10 order minimum needs more. */
+  hlPerTradeUsd?: string;
   instructions?: string;
   runEveryHours: number;
   status: AgentStatus;
@@ -213,3 +218,8 @@ export const payGrantAction = (deferredAction: string) => `let it pay from its o
 export function ownerActionMessage(id: string, action: string, at: number) {
   return `Nomad agent ${id}: ${action} at ${at}`;
 }
+
+/** The margin a Hyperliquid trade may use, in USD: enough for Hyperliquid's $10 minimum at 3x, at most $100. */
+export const HL_MIN_PER_TRADE = 3.4;
+export const HL_MAX_PER_TRADE = 100;
+export const venueAction = (venue: "hyperliquid" | "robinhood", amount?: string) => (venue === "hyperliquid" ? `trade on hyperliquid with ${amount} usd a trade` : "trade on robinhood chain");

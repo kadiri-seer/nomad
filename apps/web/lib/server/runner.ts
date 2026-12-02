@@ -51,6 +51,7 @@ import type { RushrSafety } from "./rushr";
 import type { ExtraTool } from "./agent-tools";
 import type { ZeroLux } from "./zerolux";
 import type { BuyResult, PayWallet, StoaServices } from "./stoa-services";
+import { builderActive, hlRun, type HlApi } from "./hyperliquid";
 
 /**
  * A token an agent may consider: Stoa's market data and safety check, and Rushr's verdict when Rushr has one. A stock
@@ -61,6 +62,8 @@ export type Candidate = TokenMarket & { decimals: number; safety: Safety; rushr?
 type Call = { to: Address; data: Hex; value?: bigint };
 
 export type RunnerDeps = {
+  /** Hyperliquid, for agents set to trade there (lib/server/hyperliquid.ts). */
+  hl?: { api(): Promise<HlApi>; secret: Hex } | null;
   store: AgentStore;
   now: () => number;
   credits: { available(owner: Address): Promise<bigint>; charge(owner: Address, micros: bigint): Promise<boolean>; refund?(owner: Address, micros: bigint): Promise<void> };
@@ -215,7 +218,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -598,6 +601,41 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     lines.push(text);
     await d.store.addMove(agent.id, { at: now, text, report: true });
     if (!planted) await remember(r.text);
+    return finish();
+  }
+
+  // On Hyperliquid, its creator's linked account trades instead (any Robinhood Chain tokens it held were still sold
+  // by the rules above).
+  if (agent.venue === "hyperliquid" && agent.template !== "stocks") {
+    if (!d.hl) {
+      await note("Held: Hyperliquid trading is not available right now. It tries again next run.");
+      return finish();
+    }
+    const hl = d.hl;
+    const api = await hl.api();
+    await hlRun(agent, {
+      api,
+      secret: hl.secret,
+      now,
+      user: agent.signer,
+      note: async (text, extra) => {
+        lines.push(text);
+        await d.store.addMove(agent.id, { at: now, text, ...(extra?.trade ? { trade: true } : {}), ...(extra?.link ? { link: extra.link } : {}) });
+      },
+      ask: d.ai ? (prompt, system) => d.ai!.ask(prompt, system) : null,
+      builderActive: () =>
+        builderActive(api, {
+          get: async () => (await d.store.cacheGet<boolean>("hl-builder-active")) ?? null,
+          set: (v) => d.store.cacheSet("hl-builder-active", v, 600)
+        }),
+      opened: {
+        get: async () => (await d.store.cacheGet<Record<string, number>>(`hl-opened:${agent.id}`)) ?? {},
+        set: (v) => d.store.cacheSet(`hl-opened:${agent.id}`, v, 30 * 86_400)
+      },
+      trades: { used: traded(), limit, take: () => void (agent.tradesToday = traded() + 1) }
+    }).catch(async (e) => {
+      await note(`Hyperliquid did not answer this run (${String((e as Error).message ?? e).replace(/https?:\/\/\S+/g, "").slice(0, 140)}). It tries again next run.`);
+    });
     return finish();
   }
 

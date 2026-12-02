@@ -10,6 +10,7 @@ import { balanceOf as creditBalance, chargeRun, gasCharge, refundRun } from "./c
 import { ethUsd, sponsorDeps } from "./account-routes";
 import { agentStore, type AgentStore } from "./agents-store";
 import { alertWorthy } from "./telegram";
+import { hlApi, type HlApi } from "./hyperliquid";
 import { telegramAlerter } from "./telegram-env";
 import { agentSender, expectedAgentWallet, mainAccountOf, serverClient } from "./agent-exec";
 import { gemini, type ResearchLimits } from "./gemini";
@@ -42,6 +43,9 @@ export function agentEnv() {
   if (!redis || !secret || typeof sp === "string" || !bundlerUrl) return null;
   return { redis, secret, sponsor: sp.sponsor, credits: sp.credits, bundlerUrl, store: withAlerts(redis, agentStore(redis)) };
 }
+
+let hlApiP: Promise<HlApi> | null = null;
+const memoHl = () => (hlApiP ??= hlApi().catch((e) => ((hlApiP = null), Promise.reject(e))));
 
 /** The store, with its creator's Telegram (when linked) told about trades, reports and stopped runs as they are saved. */
 function withAlerts(redis: RedisLike, store: AgentStore): AgentStore {
@@ -94,6 +98,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     candidates: () => buildCandidates(s, env.store, (a) => rushrSafety(a)),
     stockCandidates: () => buildStockCandidates(s, env.store, async (a) => Number(await client.readContract({ address: a, abi: decimalsAbi, functionName: "decimals" }))),
     sender: (agent) => agentSender(agent, env.secret, env.sponsor, env.bundlerUrl),
+    // Hyperliquid, loaded only when an agent trades there; AGENT_HYPERLIQUID=off turns it off.
+    hl: process.env.AGENT_HYPERLIQUID === "off" ? null : { api: memoHl, secret: env.secret },
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
     ai: g ? { name: g.name, ask: g.ask, spentMicros: g.spentMicros, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => g.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) } : null,
     ...(b ? { bounties: { tasks: (a: AgentRecord) => b.tasks(a), submit: (a: AgentRecord, id: string, text: string, rec: RunRecord) => b.submitHosted(a, id, text, rec) } } : {}),

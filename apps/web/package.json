@@ -13,6 +13,7 @@
     "@alchemy/smart-accounts": "5.3.0",
     "@fontsource-variable/schibsted-grotesk": "^5.2.0",
     "@fontsource/ibm-plex-mono": "^5.2.0",
+    "@nktkas/hyperliquid": "0.33.3",
     "@nomad/adapters": "workspace:*",
     "@nomad/archive": "workspace:*",
     "@nomad/compatibility": "workspace:*",
@@ -23,11 +24,11 @@
     "@nomad/security": "workspace:*",
     "@nomad/storage": "workspace:*",
     "@privy-io/react-auth": "3.52.0",
+    "@veninlab/venin": "0.1.0",
     "next": "^16.0.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "viem": "^2.57.19",
-    "@veninlab/venin": "0.1.0"
+    "viem": "^2.57.19"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",

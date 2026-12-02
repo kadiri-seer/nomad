@@ -7,7 +7,8 @@ import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
-import { hiresAction, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, validHires, type HireLimits } from "@/lib/agents/shared";
+import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
+import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,8 @@ export async function POST(req: Request, ctx: Ctx) {
     instructions?: string;
     hires?: { perDay?: unknown; maxUsd?: unknown } | null;
     deferredAction?: unknown;
+    venue?: unknown;
+    amount?: unknown;
     sessionEntityId?: unknown;
     sessionDeadline?: unknown;
   };
@@ -69,7 +72,11 @@ export async function POST(req: Request, ctx: Ctx) {
               ? hiresAction(hires)
               : b.action === "pay-grant" && typeof b.deferredAction === "string"
                 ? payGrantAction(b.deferredAction)
-                : null;
+                : b.action === "venue" && b.venue === "robinhood"
+                  ? venueAction("robinhood")
+                  : b.action === "venue" && b.venue === "hyperliquid" && typeof b.amount === "string" && /^\d{1,3}(\.\d{1,2})?$/.test(b.amount)
+                    ? venueAction("hyperliquid", b.amount)
+                    : null;
   if (!action) return json({ error: "Unknown change." }, 400);
   const at = Number(b.at);
   if (!Number.isFinite(at) || Math.abs(Date.now() - at) > 10 * 60_000) return json({ error: "The signature is too old. Try again." }, 400);
@@ -100,6 +107,29 @@ export async function POST(req: Request, ctx: Ctx) {
     else delete a.instructions;
     await env.store.save(a);
     await env.store.addMove(id, { at: Date.now(), text: "Its creator changed its instructions." });
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "venue") {
+    if (b.venue === "robinhood") {
+      delete a.venue;
+      delete a.hlPerTradeUsd;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator moved it back to Robinhood Chain. Anything it holds on Hyperliquid stays in your Hyperliquid account until you close it there." });
+      return json({ agent: ownerAgent(a) });
+    }
+    const amount = Number(b.amount);
+    if (!(amount >= HL_MIN_PER_TRADE && amount <= HL_MAX_PER_TRADE)) return json({ error: `On Hyperliquid each trade needs $${HL_MIN_PER_TRADE} to $${HL_MAX_PER_TRADE}: Hyperliquid's smallest order is $10, and the agent uses 3x.` }, 400);
+    if (a.template !== "trader" && a.template !== "blank") return json({ error: "Only a Trader or an agent with its own instructions can trade on Hyperliquid." }, 400);
+    const others = (await env.store.ofOwner(a.owner)).filter((x) => x.id !== a.id && x.venue === "hyperliquid");
+    if (others.length) return json({ error: `${others[0].name} already trades on your Hyperliquid account. One agent at a time keeps their positions apart: move it back first.` }, 409);
+    const link = await hlLinkStatus(await hlApi(), env.secret, a.signer).catch(() => null);
+    if (!link) return json({ error: "Hyperliquid did not answer. Try again in a minute." }, 502);
+    if (!link.linked) return json({ error: "Connect your Hyperliquid account first, on your account page." }, 409);
+    a.venue = "hyperliquid";
+    a.hlPerTradeUsd = String(amount);
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: `Its creator set it to trade perpetuals on Hyperliquid, from your Hyperliquid account: up to $${amount} of margin a trade at up to 3x, with a take-profit and stop-loss on each.` });
+    if (a.status === "active") await env.store.schedule(id, Date.now());
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "hires") {

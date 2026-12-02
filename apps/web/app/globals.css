@@ -2491,6 +2491,9 @@ html[data-theme="dark"] .acct-balance { background: #2a2925; color: #f3f2ee; }
 .acct-link-button { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 .tg-linked { border: 1.5px solid var(--ok); }
 .tg-badge { display: inline-flex; align-items: center; font-size: 14px; font-weight: 650; color: var(--acct-card); background: var(--ok); border-radius: 12px; padding: 4px 12px; }
+.hl-check { display: flex; gap: 10px; align-items: flex-start; line-height: 1.4; }
+.hl-check input { width: 20px; height: 20px; margin-top: 1px; flex: none; accent-color: var(--brand); }
+a.acct-quiet { display: inline-flex; align-items: center; text-decoration: none; }
 .fb-threads { display: flex; flex-direction: column; gap: 10px; }
 .fb-thread summary { display: flex; flex-direction: column; gap: 4px; }
 .fb-first { font-weight: 600; color: var(--acct-ink); overflow-wrap: anywhere; }
