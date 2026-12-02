@@ -44,6 +44,12 @@ export async function ensureWebhook(redis: RedisLike, api: ReturnType<typeof tel
   await redis.cmd(["SET", HOOK, version, "EX", 7 * 86_400]);
 }
 
+/** Keeps the bot pointed at this site (a no-op once done). Called by the runner's schedule. */
+export async function telegramReady(redis: RedisLike) {
+  const token = telegramToken();
+  if (token) await ensureWebhook(redis, telegramApi(token), token);
+}
+
 /** Sends an agent's trades, reports and stopped runs to its creator's linked chat. Null when the bot isn't set up. */
 export function telegramAlerter(redis: RedisLike) {
   const token = telegramToken();
