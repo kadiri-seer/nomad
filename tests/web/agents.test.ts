@@ -313,10 +313,12 @@ describe("asking Gemini", () => {
     expect((await runAgent(h.d, agent()))[0]).toMatch(/^Bought HOOKR.*second opinion from Gemini saw no red flag/);
     expect(h.charges).toEqual([]);
   });
-  it("a Trader skips a token Gemini flags", async () => {
+  it("a Trader moves past a token Gemini flags, and still acts: the mildest flagged token at half size", async () => {
     const h = harness({ ai: ai("RED FLAG: yes\nAll volume in one hour.") });
-    expect((await runAgent(h.d, agent()))[0]).toBe("Gemini saw a red flag in HOOKR, so it was not bought: All volume in one hour.");
-    expect(h.sent).toHaveLength(0);
+    const lines = await runAgent(h.d, agent());
+    expect(lines[0]).toBe("Gemini saw a red flag in HOOKR: All volume in one hour. It moves on to the next token.");
+    expect(lines[1]).toMatch(/^Bought HOOKR with 0\.15 USDG.*Every token it checked had a red flag, so it bought the mildest at half size \(All volume in one hour\)\./);
+    expect(h.sent).toHaveLength(1);
   });
   it("falls back to Idlex when Gemini does not answer", async () => {
     const h = harness({ ai: ai(null), idlex: { submit: async () => ({ jobId: "j" }), job: async () => ({ done: false, failed: false, text: null }) } });
@@ -326,7 +328,9 @@ describe("asking Gemini", () => {
     const h = harness({ ai: ai("ACTION: BUY HOOKR\nREASON: steady") });
     expect((await runAgent(h.d, agent({ template: "blank", instructions: "x" })))[0]).toMatch(/^Bought HOOKR.*Reason \(Gemini\): steady/);
     const h2 = harness({ ai: ai("ACTION: BUY RUG\nREASON: moon") });
-    expect((await runAgent(h2.d, agent({ template: "blank", instructions: "x" })))[0]).toMatch(/Gemini chose to buy RUG, which did not pass/);
+    expect((await runAgent(h2.d, agent({ template: "blank", instructions: "x" })))[0]).toMatch(/^Bought HOOKR.*Agents act every run: Gemini chose RUG, which did not pass every check now, so it bought the top token that passed every check\./);
+    const h3 = harness({ ai: ai("ACTION: HOLD\nREASON: no signal from Zolva") });
+    expect((await runAgent(h3.d, agent({ template: "blank", instructions: "follow Zolva" })))[0]).toMatch(/^Bought HOOKR.*Agents act every run: Gemini would have held \(no signal from Zolva\)/);
   });
   it("the client tries the next model name when one is not offered, and reads the answer", async () => {
     const seen: string[] = [];
@@ -472,9 +476,15 @@ describe("research, reports and memory", () => {
     expect(next.asked[0].prompt).toContain("HOOKR team shipped v2 this week.");
   });
 
-  it("a Trader skips a token its research flags, and falls back to a plain second opinion when research does not answer", async () => {
+  it("a Trader never buys a token with a serious flag, and falls back to a plain second opinion when research does not answer", async () => {
     const h = harness({ ai: researching("RED FLAG: yes\nHEY lists an exploit on its contract yesterday.\nNOTE: avoid HOOKR").ai });
-    expect((await runAgent(h.d, agent()))[0]).toBe("Gemini saw a red flag in HOOKR after research with HEY Research, Zolva, so it was not bought: HEY lists an exploit on its contract yesterday.");
+    const lines = await runAgent(h.d, agent());
+    expect(lines[0]).toBe("Gemini saw a red flag in HOOKR after research with HEY Research, Zolva: HEY lists an exploit on its contract yesterday. It moves on to the next token.");
+    expect(lines[1]).toMatch(/serious red flag.*bought nothing this run/);
+    expect(h.sent).toHaveLength(0);
+    // The next run does not ask about it again, and still does not buy it.
+    const again = await runAgent(h.d, agent({ tradesToday: 0 }));
+    expect(again.join(" ")).not.toMatch(/saw a red flag/);
     expect(h.sent).toHaveLength(0);
     const h2 = harness({ ai: researching(null).ai });
     expect((await runAgent(h2.d, agent()))[0]).toMatch(/^Bought HOOKR.*second opinion from Gemini saw no red flag/);
@@ -484,7 +494,7 @@ describe("research, reports and memory", () => {
     const h = harness({ ai: researching("ACTION: BUY HOOKR\nREASON: HEY shows rising use.\nNOTE: watch HOOKR usage").ai });
     expect((await runAgent(h.d, agent({ template: "blank", instructions: "buy what people use" })))[0]).toMatch(/^Bought HOOKR.*Reason \(Gemini after research with HEY Research, Zolva\): HEY shows rising use\./);
     const h2 = harness({ ai: researching("ACTION: BUY RUG\nREASON: someone said so").ai });
-    expect((await runAgent(h2.d, agent({ template: "blank", instructions: "x" })))[0]).toMatch(/chose to buy RUG, which did not pass/);
+    expect((await runAgent(h2.d, agent({ template: "blank", instructions: "x" })))[0]).toMatch(/^Bought HOOKR.*Agents act every run: Gemini chose RUG, which did not pass every check now/);
   });
 
   it("a Researcher writes a report with its sources and never trades", async () => {

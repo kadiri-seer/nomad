@@ -197,8 +197,10 @@ describe("Stocks agents", () => {
     const none = harness({ stocks: await stockCandidates([stock({ halted: true })]) });
     expect((await runAgent(none.d, agent()))[0]).toMatch(/no stock token passed every check/);
     const off = harness({ stocks: await stockCandidates([stock()]), answer: "ACTION: BUY TSLA\nREASON: hype" });
-    expect((await runAgent(off.d, agent({ instructions: "Buy Tesla." })))[0]).toMatch(/TSLA, which did not pass/);
-    expect(off.sent).toHaveLength(0);
+    // It acts every run: Tesla is ruled out, so it buys the top stock token that passed instead, never TSLA itself.
+    const line = (await runAgent(off.d, agent({ instructions: "Buy Tesla." })))[0];
+    expect(line).toMatch(/Agents act every run: .*chose TSLA, which did not pass every check now/);
+    expect(line).not.toMatch(/^Bought TSLA/);
   });
 
   it("sells on its own, slower exits: up 10%, down 8%, or after 7 days", async () => {
