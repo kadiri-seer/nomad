@@ -12,6 +12,18 @@ import { telegramMessage, type TelegramAction } from "@/lib/telegram/shared";
 
 export const dynamic = "force-dynamic";
 
+/** Whether an account has linked Telegram alerts, and the bot's name. Says nothing about which chat. */
+export async function GET(req: Request) {
+  if (await rateLimited(req, "telegram-status", 60)) return json({ error: "Too many requests. Wait a minute." }, 429);
+  const token = telegramToken();
+  const redis = redisFromEnv();
+  if (!token || !redis) return json({ linked: false, ready: false });
+  const account = new URL(req.url).searchParams.get("account") ?? "";
+  if (!isAddress(account, { strict: false })) return json({ error: "account is not an address." }, 400);
+  const [chat, bot] = await Promise.all([chatOf(redis, getAddress(account)), botUsername(redis, telegramApi(token)).catch(() => null)]);
+  return json({ linked: !!chat, ready: true, bot });
+}
+
 export async function POST(req: Request) {
   if (await rateLimited(req, "telegram-link", 20)) return json({ error: "Too many tries. Wait a minute." }, 429);
   const token = telegramToken();

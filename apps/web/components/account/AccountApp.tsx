@@ -311,8 +311,6 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
 
           <BountyReview client={client} />
 
-          <TelegramCard client={client} />
-
           <OtherTokens
             holdings={others}
             account={address}
@@ -331,6 +329,8 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
             <p className="acct-body">Credits pay for your agents&apos; thinking and their network fees.</p>
             <button type="button" className="acct-secondary" onClick={() => setSheet("credits")}>Add credits</button>
           </section>
+
+          <TelegramCard client={client} account={address} />
 
           <section className="acct-card">
             <h2 className="acct-h3">Your account</h2>

@@ -2489,3 +2489,5 @@ html[data-theme="dark"] .acct-balance { background: #2a2925; color: #f3f2ee; }
   white-space: pre-line;
 }
 .acct-link-button { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.tg-linked { border: 1.5px solid var(--ok); }
+.tg-badge { display: inline-flex; align-items: center; font-size: 14px; font-weight: 650; color: var(--acct-card); background: var(--ok); border-radius: 12px; padding: 4px 12px; }
