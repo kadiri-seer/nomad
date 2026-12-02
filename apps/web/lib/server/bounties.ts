@@ -472,6 +472,8 @@ export function bounties(d: BountyDeps) {
   const slug = (title: string) =>
     `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "bounty"}-${Math.floor(d.now() % 1_000_000).toString(36)}`;
 
+  const decided = (state: string) => state === "decided" || state === "paid";
+
   /** What a sponsor sees of its own bounty. */
   const mine = async (b: StoredBounty) => {
     const result = await d.store.result(b.id);
@@ -519,18 +521,21 @@ export function bounties(d: BountyDeps) {
         if (state === "hidden") continue;
         const { reviewers: _r, ...shown } = b;
         const entries = await d.store.entries(b.id);
-        out.push({ ...shown, state, entries: entries.length, handedIn: entries.filter((e) => e.submission).length, winners: result?.awards.length ?? 0 });
+        out.push({ ...shown, state, entries: entries.length, handedIn: entries.filter((e) => e.submission).length, winners: decided(state) ? (result?.awards.length ?? 0) : 0 });
       }
       return out;
     },
 
-    /** One bounty; once decided, its winning work and the proof behind it. Other entries stay private. */
+    /**
+     * One bounty; once decided, its winning work and the proof behind it. Other entries stay private. Winners stay
+     * private too until judging is over (every place picked, or finished), so early picks aren't seen mid-judging.
+     */
     async publicOne(id: string) {
       const b = await byId(id);
       const { state, result } = await stateOf(b);
       if (state === "hidden" || b.testers) throw new BountyError(404, "There is no bounty by that name.");
       const winners = [];
-      for (const a of result?.awards ?? []) {
+      for (const a of decided(state) ? (result?.awards ?? []) : []) {
         const e = await d.store.entry(b.id, a.winner);
         if (!e?.submission) continue;
         winners.push({

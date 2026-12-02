@@ -36,7 +36,11 @@ export default async function BountiesPage() {
                     {b.prize.amount} {b.prize.token}
                     {(b.places ?? 1) > 1 ? ` x ${b.places}` : ""}
                   </span>
-                  <span className="muted bounty-when">{when(b)}{b.sponsor ? `, with ${b.sponsor.name}` : ""}</span>
+                  <span className="muted bounty-when">
+                    {when(b)}
+                    {b.sponsor ? `, with ${b.sponsor.name}` : ""}
+                    {b.state === "open" && b.entries > 0 ? `. ${b.entries} entered, ${b.handedIn} handed in` : ""}
+                  </span>
                 </Link>
               </li>
             ))}

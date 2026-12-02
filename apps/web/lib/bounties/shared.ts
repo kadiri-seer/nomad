@@ -163,7 +163,8 @@ export function bountyState(b: Bounty, result: BountyResult | null, now = Date.n
 
 /** The status line a creator sees for one entry. */
 export function entryStatus(e: Entry, title: string, state: BountyState, result: BountyResult | null): string {
-  const award = result?.awards.find((a) => a.winner.toLowerCase() === e.owner.toLowerCase());
+  // A pick is only told once judging is over, so nobody (the entrant included) learns of it mid-judging.
+  const award = state === "decided" || state === "paid" ? result?.awards.find((a) => a.winner.toLowerCase() === e.owner.toLowerCase()) : undefined;
   if (award) return award.paidTx ? `Won ${title}, paid` : `Won ${title}`;
   if (state === "decided" || state === "paid") return `${title}: not chosen`;
   if (e.submission) return `${title}: submitted`;

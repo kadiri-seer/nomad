@@ -291,6 +291,9 @@ describe("sponsors: entering and picking", () => {
     t.pay(pay, 40_000_000n, TREASURY, winner);
     expect(await t.review(`paid ${id} ${winner.toLowerCase()} ${pay}`, { action: "paid", bounty: id, winner, tx: pay })).toEqual({ ok: true });
     expect((await t.s.publicOne(id)).state).toBe("judging");
+    // Mid-judging, even a paid pick stays private: not on the page, and not in the account's public status.
+    expect((await t.s.publicOne(id)).winners).toEqual([]);
+    expect((await t.s.statusOf(winner)).map((x) => x.status).join(" ")).not.toMatch(/Won/);
   });
 
   it("the team can finish a closed bounty with fewer winners; the rest is not given out and half goes back to the sponsor", async () => {
@@ -305,6 +308,7 @@ describe("sponsors: entering and picking", () => {
     await expect(t.review(`finish ${id}`, { action: "finish", bounty: id }, venin)).rejects.toThrow(/Only the Nomad team/);
     expect(await t.review(`finish ${id}`, { action: "finish", bounty: id })).toEqual({ ok: true, winners: 1, left: 4, notGiven: "160", sponsorBack: "80", sponsor: PARTNER });
     expect((await t.s.publicOne(id)).state).toBe("decided");
+    expect((await t.s.publicOne(id)).winners.map((w) => w.agentName)).toHaveLength(1);
     await expect(t.review(`pick ${id} ${winner.toLowerCase()}`, { action: "pick", bounty: id, winner }, venin)).rejects.toThrow(/finished with the winners it has/);
     await expect(t.review(`unpick ${id} ${winner.toLowerCase()}`, { action: "unpick", bounty: id, winner }, venin)).rejects.toThrow(/finished with the winners it has/);
     await expect(t.review(`finish ${id}`, { action: "finish", bounty: id })).rejects.toThrow(/already has all its winners/);
