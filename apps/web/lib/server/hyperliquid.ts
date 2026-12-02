@@ -162,6 +162,10 @@ export type HlRunIo = {
   /** When this agent opened each of its positions. */
   opened: { get(): Promise<Record<string, number>>; set(v: Record<string, number>): Promise<void> };
   trades: { used: number; limit: number; take(): void };
+  /** The account's own key, when the account is Nomad's (Nomad AI) rather than a person's with a trade-only key. */
+  key?: Hex;
+  /** The most positions open at once (3 unless set). */
+  maxOpen?: number;
 };
 
 export const hlAccountUrl = (user: Address) => `https://app.hyperliquid.xyz/explorer/address/${user}`;
@@ -169,7 +173,7 @@ export const hlAccountUrl = (user: Address) => `https://app.hyperliquid.xyz/expl
 /** One Hyperliquid run for a trading agent: exits first, then one new position. */
 export async function hlRun(agent: AgentRecord, io: HlRunIo) {
   const { api, user } = io;
-  const key = hlAgentKey(io.secret, user);
+  const key = io.key ?? hlAgentKey(io.secret, user);
   const link = hlAccountUrl(user);
   const [state, markets, opened] = await Promise.all([api.state(user), api.markets(), io.opened.get()]);
   const byCoin = new Map(markets.map((m) => [m.coin, m]));
@@ -201,7 +205,7 @@ export async function hlRun(agent: AgentRecord, io: HlRunIo) {
     await io.note(`Held: today's trades are used up${live.size ? ` (one is kept for closing ${[...live.keys()].join(", ")})` : ""}.`);
     return save();
   }
-  if (live.size >= MAX_OPEN) {
+  if (live.size >= (io.maxOpen ?? MAX_OPEN)) {
     await io.note(`Held: it already has ${live.size} positions open (${[...live.keys()].join(", ")}), the most it keeps at once.`);
     return save();
   }

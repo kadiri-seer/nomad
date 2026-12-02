@@ -7,7 +7,7 @@
  * 10 minutes, so calling it early or often changes nothing.
  */
 import { json } from "@/lib/server/account-routes";
-import { agentEnv, runnerDeps } from "@/lib/server/agent-api";
+import { agentEnv, nomadAiHyperliquid, runnerDeps } from "@/lib/server/agent-api";
 import { tick } from "@/lib/server/runner";
 import { noteRun } from "@/lib/server/agent-health";
 import { telegramMorning, telegramReady } from "@/lib/server/telegram-env";
@@ -25,7 +25,10 @@ async function wake(req: Request) {
   if (!(await env.store.lock("agent-tick", 290))) return json({ ran: 0, note: "Another run is in progress." });
   try {
     await noteRun(env.store, "vercel");
-    const ran = await tick(runnerDeps(env), 240_000);
+    const deps = runnerDeps(env);
+    const ran = await tick(deps, 230_000);
+    // Nomad AI's own Hyperliquid trading, when its time has come. Never fails the schedule.
+    await nomadAiHyperliquid(env, deps).catch(() => undefined);
     // Once a day: linked accounts' morning summary in Telegram (a daily lock keeps it to one, whichever schedule runs).
     await telegramMorning(env.redis).catch(() => 0);
     await telegramReady(env.redis).catch(() => undefined);

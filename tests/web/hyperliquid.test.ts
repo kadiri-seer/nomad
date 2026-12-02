@@ -261,3 +261,40 @@ describe("hosted runs and alerts", () => {
     expect((await runAgent(d, a)).join("\n")).toMatch(/Hyperliquid trading is not available/);
   });
 });
+
+describe("Nomad AI on Hyperliquid", async () => {
+  const { nomadAiHlTick, nomadAiHlAddress, nomadAiHlKey, nomadAiHlMoves, NOMAD_AI_HL } = await import("../../apps/web/lib/server/nomad-ai-hl");
+  const cacheOf = () => {
+    const store = agentStore(new MemoryRedis());
+    return store;
+  };
+  it("waits, without trading, until its account is funded", async () => {
+    const cache = cacheOf();
+    const f = fakeApi({ state: { accountValue: 0, withdrawable: 0, positions: [] } });
+    expect(await nomadAiHlTick({ cache, api: f.api, secret: SECRET, now: NOW, ask: null })).toMatchObject({ ran: false, why: "not funded" });
+    expect(f.orders).toHaveLength(0);
+  });
+  it("trades from its own key once funded: every 30 minutes for two hours, then every 6 hours", async () => {
+    const cache = cacheOf();
+    let state: HlState = { accountValue: 20, withdrawable: 20, positions: [] };
+    const f = fakeApi();
+    f.api.state = async (u) => {
+      expect(u).toBe(nomadAiHlAddress(SECRET));
+      return state;
+    };
+    const ran: number[] = [];
+    for (let t = 0; t <= 8 * 3_600_000; t += 15 * 60_000) {
+      const r = await nomadAiHlTick({ cache, api: f.api, secret: SECRET, now: NOW + t, ask: null });
+      if (r.ran) ran.push(t / 60_000);
+      // Each fill becomes an open position (so the next run picks another market).
+      state = { ...state, positions: f.orders.filter((o) => !o.orders[0].trigger && !o.orders[0].reduceOnly).map((o, i) => ({ coin: ["ETH", "BTC", "X", "Y"][i] ?? "Z", size: 1, entryPx: 1, unrealizedPnl: 0, marginUsed: 4, leverage: 3 })) };
+    }
+    expect(ran).toEqual([0, 30, 60, 90, 120, 480]);
+    expect(f.orders[0].key).toBe(nomadAiHlKey(SECRET));
+    expect(f.orders[0].builder).toBeUndefined();
+    const moves = await nomadAiHlMoves(cache);
+    expect(moves.at(-1)?.text).toMatch(/funded with \$20\.00/);
+    expect(moves.some((m) => m.trade && /Opened a 3x/.test(m.text))).toBe(true);
+    expect(NOMAD_AI_HL.maxOpen).toBe(4);
+  });
+});

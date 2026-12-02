@@ -11,6 +11,7 @@ import { ethUsd, sponsorDeps } from "./account-routes";
 import { agentStore, type AgentStore } from "./agents-store";
 import { alertWorthy } from "./telegram";
 import { hlApi, type HlApi } from "./hyperliquid";
+import { nomadAiHlTick } from "./nomad-ai-hl";
 import { telegramAlerter } from "./telegram-env";
 import { agentSender, expectedAgentWallet, mainAccountOf, serverClient } from "./agent-exec";
 import { gemini, type ResearchLimits } from "./gemini";
@@ -46,6 +47,13 @@ export function agentEnv() {
 
 let hlApiP: Promise<HlApi> | null = null;
 const memoHl = () => (hlApiP ??= hlApi().catch((e) => ((hlApiP = null), Promise.reject(e))));
+
+/** Nomad AI's own Hyperliquid trading, on the same schedule as hosted agents (lib/server/nomad-ai-hl.ts). */
+export async function nomadAiHyperliquid(env: NonNullable<ReturnType<typeof agentEnv>>, deps: RunnerDeps) {
+  if (process.env.AGENT_HYPERLIQUID === "off" || process.env.NOMAD_AI_HYPERLIQUID === "off") return { ran: false as const, why: "off" };
+  const ai = deps.ai;
+  return nomadAiHlTick({ cache: env.store, api: await memoHl(), secret: env.secret, now: Date.now(), ask: ai ? (p, sys) => ai.ask(p, sys) : null });
+}
 
 /** The store, with its creator's Telegram (when linked) told about trades, reports and stopped runs as they are saved. */
 function withAlerts(redis: RedisLike, store: AgentStore): AgentStore {
