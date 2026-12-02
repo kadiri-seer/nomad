@@ -3,7 +3,7 @@
  * Privy keeps behind their Google sign-in), sending its operations through Nomad's bundler route with gas from
  * NomadPaymaster, balances, Stoa quotes and the calls for each action. Runs in the browser.
  */
-import { createPublicClient, encodeFunctionData, erc20Abi, formatUnits, http, parseUnits, toHex, type Address, type EIP1193Provider, type Hex } from "viem";
+import { createPublicClient, encodeFunctionData, erc20Abi, formatUnits, http, parseUnits, getTypesForEIP712Domain, toHex, type Address, type EIP1193Provider, type Hex, type TypedDataDomain } from "viem";
 import { toAccount } from "viem/accounts";
 import { createBundlerClient, createPaymasterClient } from "viem/account-abstraction";
 import { toModularAccountV2 } from "@alchemy/smart-accounts";
@@ -32,7 +32,9 @@ export function ownerFromProvider(address: Address, provider: EIP1193Provider) {
       return (await provider.request({ method: "personal_sign", params: [data, address] })) as Hex;
     },
     async signTypedData(typedData) {
-      return (await provider.request({ method: "eth_signTypedData_v4", params: [address, JSON.stringify(typedData, (_, v) => (typeof v === "bigint" ? v.toString() : v))] })) as Hex;
+      // eth_signTypedData_v4 wants the domain's own type listed, as viem's wallet client sends it.
+      const full = { ...typedData, types: { EIP712Domain: getTypesForEIP712Domain({ domain: typedData.domain as TypedDataDomain }), ...typedData.types } };
+      return (await provider.request({ method: "eth_signTypedData_v4", params: [address, JSON.stringify(full, (_, v) => (typeof v === "bigint" ? v.toString() : v))] })) as Hex;
     },
     async signTransaction() {
       throw new Error("Nomad accounts send user operations, not transactions.");
