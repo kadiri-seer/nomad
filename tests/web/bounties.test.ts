@@ -3,9 +3,9 @@ import { getAddress, verifyMessage, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { hostedEnterMessage, linkMessage, outsideEnterMessage, reviewMessage, similarity, submitMessage, type Bounty } from "../../apps/web/lib/bounties/shared";
 import { bounties, bountyStore, type BountyDeps } from "../../apps/web/lib/server/bounties";
-import { encodeFunctionData, erc20Abi } from "viem";
+import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, erc20Abi, parseAbiParameters } from "viem";
 import { TREASURY, USDG } from "../../apps/web/lib/accounts/chain";
-import { BULL_ABI, BULL_AGREEMENTS, checkEscrowPlan, confirmAndReleaseCalls } from "../../apps/web/lib/bounties/bull";
+import { BULL_ABI, BULL_AGREEMENTS, BULL_AGREEMENTS_V4, checkEscrowPlan, confirmAndReleaseCalls, createdAgreement } from "../../apps/web/lib/bounties/bull";
 import type { AgentRecord, RunRecord } from "../../apps/web/lib/agents/shared";
 import { MemoryRedis } from "../../apps/web/lib/redis";
 
@@ -281,9 +281,27 @@ describe("bounties: paying through Bull's escrow", () => {
       [{ extra: true }, /confirmation alone/],
       [{ expiry: nowSec + 3600 }, /expires too soon/],
       [{ value: 10n ** 18n }, /fee/],
-      [{ to: winner }, /Bull's agreements contract/]
+      [{ to: winner }, /Bull's agreements contract/],
+      // Approving one Bull contract while creating on the other is refused too.
+      [{ to: BULL_AGREEMENTS_V4 }, /approve exactly the prize/]
     ] as const)
       expect(() => checkEscrowPlan(planOf(bad as never), want), Object.keys(bad).join()).toThrow(why);
+    // Bull's previous contract (v4.1) is still Bull's: a plan wholly on it is used, and named as such.
+    expect(checkEscrowPlan(planOf({ to: BULL_AGREEMENTS_V4, spender: BULL_AGREEMENTS_V4 } as never), want).contract).toBe(BULL_AGREEMENTS_V4);
+    expect(ok.contract).toBe(BULL_AGREEMENTS);
+  });
+
+  it("releases a lock on the contract that holds it, and reads locks made on either Bull contract", () => {
+    expect(confirmAndReleaseCalls("5", BULL_AGREEMENTS).map((c) => c.to)).toEqual([BULL_AGREEMENTS, BULL_AGREEMENTS]);
+    expect(confirmAndReleaseCalls("5").map((c) => c.to)).toEqual([BULL_AGREEMENTS_V4, BULL_AGREEMENTS_V4]);
+    expect(() => confirmAndReleaseCalls("5", winner)).toThrow(/not Bull's/);
+    const log = (address: string) => {
+      const topics = encodeEventTopics({ abi: BULL_ABI, eventName: "AgreementCreated", args: { id: 7n, payer: arbiter, payee: winner } });
+      return { address, topics: topics as Hex[], data: encodeAbiParameters(parseAbiParameters("address, uint256, uint64, bytes32"), [USDG, units, BigInt(nowSec + 86_400), `0x${"0".repeat(64)}`]) };
+    };
+    expect(createdAgreement([log(BULL_AGREEMENTS)])?.contract).toBe(BULL_AGREEMENTS);
+    expect(createdAgreement([log(BULL_AGREEMENTS_V4)])?.id).toBe("7");
+    expect(createdAgreement([log(winner)])).toBeNull();
   });
 
   it("locks the prize from the treasury for the winner (no sign-in needed), then pays it when the reviewer's account releases it", async () => {
@@ -292,7 +310,7 @@ describe("bounties: paying through Bull's escrow", () => {
     const t = setup({
       now: NOW + 6 * DAY,
       bullPlan: async (args) => ((asked = args), planOf()),
-      escrowCreated: async (tx) => (tx === lockTx ? { id: "12", payer: TREASURY, payee: winner, asset: USDG, amount: units, expiresAt: NOW + 9 * DAY } : null)
+      escrowCreated: async (tx) => (tx === lockTx ? { contract: BULL_AGREEMENTS, id: "12", payer: TREASURY, payee: winner, asset: USDG, amount: units, expiresAt: NOW + 9 * DAY } : null)
     });
     t.setNow(NOW);
     await t.enter("1");
@@ -344,7 +362,7 @@ describe("bounties: paying through Bull's escrow", () => {
   });
 
   it("the reviewer's account confirms and releases in one operation", () => {
-    const [attest, release] = confirmAndReleaseCalls("12");
+    const [attest, release] = confirmAndReleaseCalls("12", BULL_AGREEMENTS);
     expect(attest.to).toBe(BULL_AGREEMENTS);
     expect(attest.data.slice(0, 10)).toBe(encodeFunctionData({ abi: BULL_ABI, functionName: "attest", args: [12n, 0n] }).slice(0, 10));
     expect(release.data).toBe(encodeFunctionData({ abi: BULL_ABI, functionName: "release", args: [12n] }));

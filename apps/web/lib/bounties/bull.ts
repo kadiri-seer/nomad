@@ -9,8 +9,14 @@
  */
 import { decodeEventLog, decodeFunctionData, encodeFunctionData, erc20Abi, parseAbi, type Address, type Hex } from "viem";
 
-/** Bull's agreements contract on Robinhood Chain. */
-export const BULL_AGREEMENTS: Address = "0x7AB58fAAe65eFCF0037635382cAA546EaC233DA6";
+/**
+ * Bull's agreements contract on Robinhood Chain (v5, from Dec 2, 2026, per bull.family/api/v1/trust), and the one
+ * before it (v4.1), which still holds any prize locked earlier and is still where those are released.
+ */
+export const BULL_AGREEMENTS: Address = "0x68EA365B103f98392B1e5Be9f38d4AD47B5178Ed";
+export const BULL_AGREEMENTS_V4: Address = "0x7AB58fAAe65eFCF0037635382cAA546EaC233DA6";
+const BULL_CONTRACTS = [BULL_AGREEMENTS, BULL_AGREEMENTS_V4].map((a) => a.toLowerCase());
+const isBull = (a: string) => BULL_CONTRACTS.includes(a.toLowerCase());
 export const BULL_MCP = "https://www.bull.family/api/mcp";
 export const bullAgreementPage = (id: string) => `https://www.bull.family/agreement/${id}`;
 /** How long the reviewer has to confirm before the treasury can be refunded. */
@@ -28,7 +34,7 @@ export const BULL_ABI = parseAbi([
 ]);
 
 export type Call = { to: Address; data: Hex; value: bigint };
-export type EscrowPlan = { calls: Call[]; feeWei: bigint; feeUsd: number | null; expiresAt: number; quoteExpiresAt: number | null };
+export type EscrowPlan = { contract: Address; calls: Call[]; feeWei: bigint; feeUsd: number | null; expiresAt: number; quoteExpiresAt: number | null };
 export type EscrowWant = { winner: Address; arbiter: Address; token: Address; amount: bigint; nowSec: number };
 
 const lc = (a: string) => a.toLowerCase();
@@ -54,12 +60,11 @@ export function checkEscrowPlan(plan: unknown, want: EscrowWant): EscrowPlan {
   const approve = tx(steps[0]);
   const create = tx(steps[1]);
 
+  if (!isBull(create.to)) throw new Error("Bull's plan does not go to Bull's agreements contract.");
   if (lc(approve.to) !== lc(want.token) || approve.value !== 0n) throw new Error("Bull's approve step is not for the prize token.");
   const a = decodeFunctionData({ abi: erc20Abi, data: approve.data });
-  if (a.functionName !== "approve" || lc(a.args[0] as string) !== lc(BULL_AGREEMENTS) || (a.args[1] as bigint) !== want.amount)
+  if (a.functionName !== "approve" || lc(a.args[0] as string) !== lc(create.to) || (a.args[1] as bigint) !== want.amount)
     throw new Error("Bull's approve step does not approve exactly the prize to Bull's agreements contract.");
-
-  if (lc(create.to) !== lc(BULL_AGREEMENTS)) throw new Error("Bull's plan does not go to Bull's agreements contract.");
   const c = decodeFunctionData({ abi: BULL_ABI, data: create.data });
   if (c.functionName !== "createAgreement") throw new Error("Bull's second step does not create an agreement.");
   const [terms, quote] = c.args as unknown as [
@@ -76,6 +81,7 @@ export function checkEscrowPlan(plan: unknown, want: EscrowWant): EscrowPlan {
   if (create.value !== quote.feeWei || create.value > MAX_FEE_WEI) throw new Error("Bull's fee in the plan is not what it should be.");
 
   return {
+    contract: create.to,
     calls: [approve, create],
     feeWei: create.value,
     feeUsd: typeof p.feeUsd === "number" ? p.feeUsd : null,
@@ -87,12 +93,12 @@ export function checkEscrowPlan(plan: unknown, want: EscrowWant): EscrowPlan {
 /** The agreement a createAgreement transaction made, from its receipt's logs. */
 export function createdAgreement(logs: readonly { address: string; data: Hex; topics: readonly Hex[] }[]) {
   for (const l of logs) {
-    if (lc(l.address) !== lc(BULL_AGREEMENTS)) continue;
+    if (!isBull(l.address)) continue;
     try {
       const ev = decodeEventLog({ abi: BULL_ABI, data: l.data, topics: l.topics as [Hex, ...Hex[]] });
       if (ev.eventName === "AgreementCreated") {
         const x = ev.args as { id: bigint; payer: Address; payee: Address; asset: Address; amount: bigint; expiry: bigint };
-        return { id: x.id.toString(), payer: x.payer, payee: x.payee, asset: x.asset, amount: x.amount, expiresAt: Number(x.expiry) * 1000 };
+        return { contract: l.address as Address, id: x.id.toString(), payer: x.payer, payee: x.payee, asset: x.asset, amount: x.amount, expiresAt: Number(x.expiry) * 1000 };
       }
     } catch {
       /* another event */
@@ -101,11 +107,18 @@ export function createdAgreement(logs: readonly { address: string; data: Hex; to
   return null;
 }
 
-/** What the arbiter sends to pay the winner: its confirmation, then the release, in one operation. */
-export function confirmAndReleaseCalls(id: string): Call[] {
+/**
+ * What the arbiter sends to pay the winner: its confirmation, then the release, in one operation, on the contract
+ * that holds the lock (locks recorded before contracts were noted are on v4.1).
+ */
+export function confirmAndReleaseCalls(id: string, contract: Address = BULL_AGREEMENTS_V4): Call[] {
+  if (!isBull(contract)) throw new Error("That is not Bull's agreements contract.");
   const n = BigInt(id);
   return [
-    { to: BULL_AGREEMENTS, data: encodeFunctionData({ abi: BULL_ABI, functionName: "attest", args: [n, 0n] }), value: 0n },
-    { to: BULL_AGREEMENTS, data: encodeFunctionData({ abi: BULL_ABI, functionName: "release", args: [n] }), value: 0n }
+    { to: contract, data: encodeFunctionData({ abi: BULL_ABI, functionName: "attest", args: [n, 0n] }), value: 0n },
+    { to: contract, data: encodeFunctionData({ abi: BULL_ABI, functionName: "release", args: [n] }), value: 0n }
   ];
 }
+
+/** The contract an award's lock is on: as recorded, or v4.1 for locks made before contracts were noted. */
+export const escrowContract = (e: { contract?: Address }) => e.contract ?? BULL_AGREEMENTS_V4;

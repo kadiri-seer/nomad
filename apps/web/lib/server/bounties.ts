@@ -6,7 +6,7 @@
  */
 import { getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
 import { NOMAD, TREASURY, USDG } from "../accounts/chain";
-import { BULL_AGREEMENTS, checkEscrowPlan, ESCROW_HOURS, type createdAgreement } from "../bounties/bull";
+import { checkEscrowPlan, ESCROW_HOURS, escrowContract, type createdAgreement } from "../bounties/bull";
 import type { AgentRecord, RunRecord } from "../agents/shared";
 import {
   BOUNTY_DAYS,
@@ -545,7 +545,7 @@ export function bounties(d: BountyDeps) {
           submission: e.submission,
           paidTx: a.paidTx ?? null,
           ...(a.paidVia ? { paidVia: a.paidVia } : {}),
-          ...(a.escrow ? { escrow: { id: a.escrow.id, expiresAt: a.escrow.expiresAt } } : {})
+          ...(a.escrow ? { escrow: { id: a.escrow.id, expiresAt: a.escrow.expiresAt, contract: escrowContract(a.escrow) } } : {})
         });
       }
       const { reviewers: _r, ...shown } = b;
@@ -930,7 +930,7 @@ export function bounties(d: BountyDeps) {
         throw new BountyError(400, `That transaction did not lock ${b.prize.amount} ${b.prize.token} from the treasury for the winner with Bull. If it was just sent, wait a moment and try again.`);
       // The same lock cannot stand for two winners.
       if (result.awards.some((x) => x !== a && x.escrow?.id === made.id)) throw new BountyError(409, "That lock is already recorded for another winner.");
-      await setAward(b.id, result, { ...a, escrow: { id: made.id, tx, expiresAt: made.expiresAt } });
+      await setAward(b.id, result, { ...a, escrow: { id: made.id, tx, expiresAt: made.expiresAt, contract: made.contract } });
       return { ok: true, escrow: made.id };
     },
 
@@ -1195,7 +1195,7 @@ export function bounties(d: BountyDeps) {
       const tx = body.tx as Hex;
       if (result.awards.some((x) => x.paidTx && lc(x.paidTx) === lc(tx))) throw new BountyError(409, "That payment is already recorded for another winner.");
       // Paid: released from Bull's escrow (the usual way), or sent straight from the treasury.
-      const from = a.escrow ? BULL_AGREEMENTS : undefined;
+      const from = a.escrow ? escrowContract(a.escrow) : undefined;
       if (!(await d.paid(b.prize.token, a.winner, prizeUnits(b), tx, from).catch(() => false)))
         throw new BountyError(
           400,

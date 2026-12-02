@@ -91,7 +91,7 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
   /** The team's Nomad account confirms, which releases the prize to the winner in the same operation. */
   const payOut = (b: Reviewed, a: Award) =>
     act(async () => {
-      const { txHash } = await send(client, confirmAndReleaseCalls(a.escrow!.id));
+      const { txHash } = await send(client, confirmAndReleaseCalls(a.escrow!.id, a.escrow!.contract));
       await step(`paid ${b.id} ${lc(a.winner)} ${lc(txHash)}`, { action: "paid", bounty: b.id, winner: a.winner, tx: txHash });
     });
   const pick = (b: Reviewed, winner: Address) => act(() => step(`pick ${b.id} ${lc(winner)}`, { action: "pick", bounty: b.id, winner }));

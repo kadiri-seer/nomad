@@ -124,7 +124,8 @@ export type Award = {
   winner: Address;
   pickedAt: number;
   /** The prize locked in Bull's arbiter escrow for the winner (lib/bounties/bull.ts), until the reviewer confirms. */
-  escrow?: { id: string; tx: Hex; expiresAt: number };
+  /** The prize's lock with Bull; `contract` is the agreements contract holding it (absent on early locks: v4.1). */
+  escrow?: { id: string; tx: Hex; expiresAt: number; contract?: Address };
   paidTx?: Hex;
   paidAt?: number;
   /** "bull" when the prize was released from Bull's escrow; otherwise it was sent from the treasury. */

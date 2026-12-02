@@ -1374,11 +1374,13 @@ const isBullScript = (a: string) => /(^|[\\/])bull-mcp\.mjs$/.test(a);
  * the wallet to sign a message each time. The local server (`node bull-mcp.mjs`, a file from bull.family) reads
  * BULL_AGENT_KEY, the agent's wallet key, and signs and sends escrow transactions itself. The key is never copied.
  */
-/** Bull's local server's limits and their defaults (bull-mcp.mjs 2026-11-27-b621e823). */
+/** Bull's local server's limits and their defaults (bull-mcp.mjs 2026-11-30-8c130297). */
 const BULL_LIMITS: [string, string, string][] = [
   ["BULL_MAX_ETH", "1", "ETH a transaction"],
   ["BULL_MAX_USDG", "1000", "USDG a deal"],
-  ["BULL_MCP_MAX_APPROVE", "no real cap (10^30)", "on approvals"]
+  ["BULL_MCP_MAX_APPROVE", "no real cap (10^30)", "on approvals"],
+  ["BRIDGE_ALLOWED_SPENDERS", "any spender the quoted bridge transaction targets", "on bridge approvals"],
+  ["BRIDGE_ETH_ALLOWED_TO", "none (native-coin bridge routes refused)", "on native-coin bridge routes"]
 ];
 
 const BULL: ServerProfile = {

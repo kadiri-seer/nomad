@@ -84,7 +84,7 @@ describe("Bull recognition", () => {
     const r = applyKnownServerProfile(local("node", ["bull-mcp.mjs"]), "Codex");
     expect(r.notes.filter((n) => n.level === "warning").map((n) => n.message).join("\n")).toContain("had no BULL_AGENT_KEY, and Bull's local server does not start without one. Set it on Codex, or use Bull's hosted server");
     expect(r.unsupported).toEqual([]);
-    expect(r.notes.map((n) => n.message).join("\n")).toContain('Limits for "x" on Codex: 1 ETH a transaction (default); 1000 USDG a deal (default); no real cap (10^30) on approvals (default).');
+    expect(r.notes.map((n) => n.message).join("\n")).toContain('Limits for "x" on Codex: 1 ETH a transaction (default); 1000 USDG a deal (default); no real cap (10^30) on approvals (default); any spender the quoted bridge transaction targets on bridge approvals (default); none (native-coin bridge routes refused) on native-coin bridge routes (default).');
     const set = applyKnownServerProfile(local("node", ["bull-mcp.mjs"], { BULL_MAX_USDG: { value: "50" } }), "Codex");
     expect(set.notes.map((n) => n.message).join("\n")).toContain("50 USDG a deal;");
   });
