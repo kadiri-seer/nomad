@@ -160,7 +160,7 @@ export async function alertMove(d: { redis: RedisLike; send(chat: string, text: 
 // ---------------------------------------------------------------------------------------------------------------
 // Chat
 
-export type BountyLine = { id: string; title: string; state: string; prize: { amount: string; token: string }; winners?: number; opens: string; closes: string };
+export type BountyLine = { id: string; title: string; state: string; prize: { amount: string; token: string }; places?: number; opens: string; closes: string };
 export type NomadAiMove = { time: string; text: string; kind: string; ok: boolean };
 
 export type BotDeps = {
@@ -416,7 +416,7 @@ async function bounties(d: BotDeps) {
   if (!list.length) return `No bounties are open right now. See past ones at ${d.site}/bounties`;
   const lines = ["Nomad bounties", ""];
   for (const b of list.slice(0, 8)) {
-    const n = b.winners ?? 1;
+    const n = b.places ?? 1;
     lines.push(b.title);
     lines.push(`${b.prize.amount} ${b.prize.token}${n > 1 ? ` each for ${n} winners` : ""}. ${b.state === "open" ? `Closes ${utc(b.closes)}` : `Opens ${utc(b.opens)}`}.`);
     lines.push(`${d.site}/bounties/${b.id}`, "");

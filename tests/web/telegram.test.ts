@@ -54,7 +54,7 @@ function setup() {
       marketContext: async () => ({ market: { fearAndGreed: { value: 40, label: "Fear" }, ethUsd: 3000 }, tokens: [{ address: TOKEN, symbol: "HOOD", priceUsd: 101.5, liquidityUsd: 50_000, volume24hUsd: 12_000, change24hPct: 2.5, riskLabel: null }] }),
       stockTokens: async () => []
     },
-    bounties: async () => [{ id: "b1", title: "Pay a Stoa service", state: "open", prize: { amount: "40", token: "USDG" }, winners: 5, opens: "2026-11-30T15:00:00Z", closes: "2026-12-10T15:00:00Z" }],
+    bounties: async () => [{ id: "b1", title: "Pay a Stoa service", state: "open", prize: { amount: "40", token: "USDG" }, places: 5, opens: "2026-11-30T15:00:00Z", closes: "2026-12-10T15:00:00Z" }],
     nomadAi: async () => [{ time: "2026-12-02T09:00:00Z", text: "Bought HOOD", kind: "trade", ok: true }]
   };
   const say = (text: string, chat = 7, type = "private") => handleUpdate(d, { message: { text, chat: { id: chat, type } } });
