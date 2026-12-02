@@ -860,6 +860,22 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   return finish();
 }
 
+/**
+ * Why a run stopped, in one line: the error's own short message plus the reason a service gave (viem keeps that in
+ * `details`, deeper in the error's causes). Addresses of services are removed, so no key in one is ever shown.
+ */
+export function runError(e: unknown) {
+  const top = e as { shortMessage?: string; message?: string; details?: string; cause?: unknown };
+  let details = "";
+  for (let c: unknown = e, i = 0; c && i < 6; c = (c as { cause?: unknown }).cause, i++) {
+    const d = (c as { details?: unknown }).details;
+    if (typeof d === "string" && d.trim()) details = d.trim();
+  }
+  const head = (top?.shortMessage ?? top?.message ?? "unknown error").split("\n")[0];
+  const text = details && !head.includes(details) ? `${head} (${details})` : head;
+  return text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim().slice(0, 240);
+}
+
 /** Runs the agents that are due, until the time budget runs out. */
 export async function tick(d: RunnerDeps, budgetMs: number, maxAgents = 25) {
   const started = Date.now();
@@ -874,7 +890,7 @@ export async function tick(d: RunnerDeps, budgetMs: number, maxAgents = 25) {
     try {
       ran.push({ id, lines: await runAgent(d, agent) });
     } catch (e) {
-      const msg = ((e as Error).message ?? "unknown error").replace(/https?:\/\/\S+/g, "").slice(0, 140);
+      const msg = runError(e);
       await d.store.addMove(id, { at: d.now(), text: `This run stopped: ${msg}` });
       await d.store.schedule(id, d.now() + agent.runEveryHours * HOUR);
       ran.push({ id, lines: [`error: ${msg}`] });

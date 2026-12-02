@@ -28,6 +28,31 @@ export async function mainAccountOf(signer: Address) {
   return (await expectedAgentWallet(signer, 0n)).address;
 }
 
+/**
+ * The smallest tip Alchemy's bundler accepts right now, with a tenth more so it still clears if it rises a little
+ * before the operation lands. A tip of zero is refused ("Missing or invalid parameters"). Robinhood Chain itself
+ * ignores the tip; the account pages ask the same thing.
+ */
+export async function bundlerMinTip(bundlerUrl: string, fetchImpl: typeof fetch = fetch): Promise<bigint> {
+  try {
+    const r = await fetchImpl(bundlerUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "rundler_maxPriorityFeePerGas", params: [] }),
+      signal: AbortSignal.timeout(10_000),
+      cache: "no-store"
+    });
+    const j = (await r.json()) as { result?: string };
+    if (typeof j.result === "string" && /^0x[0-9a-fA-F]+$/.test(j.result)) {
+      const min = BigInt(j.result);
+      return min + (min + 9n) / 10n;
+    }
+  } catch {
+    /* fall through */
+  }
+  return 0n;
+}
+
 export async function agentSender(agent: AgentRecord, secret: Hex, sponsorDeps: SponsorDeps, bundlerUrl: string) {
   const client = serverClient();
   const { address, factoryArgs } = await expectedAgentWallet(agent.signer, BigInt(agent.salt));
@@ -65,7 +90,8 @@ export async function agentSender(agent: AgentRecord, secret: Hex, sponsorDeps: 
       async estimateFeesPerGas() {
         const block = await client.getBlock();
         const base = block.baseFeePerGas ?? (await client.getGasPrice());
-        return { maxFeePerGas: base * 2n, maxPriorityFeePerGas: 0n };
+        const priority = await bundlerMinTip(bundlerUrl);
+        return { maxFeePerGas: base * 2n + priority, maxPriorityFeePerGas: priority };
       }
     }
   });

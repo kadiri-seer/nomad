@@ -10,8 +10,9 @@ import { privyKeysReady } from "@/lib/server/privy-auth";
 import { agentHealth, oddsCheck, researchCheck, zeroluxCheck } from "@/lib/server/agent-health";
 import { zerolux, ZEROLUX_FACTORIES, ZEROLUX_FACTORY_ABI } from "@/lib/server/zerolux";
 import { stoaServices } from "@/lib/server/stoa-services";
-import { serverClient } from "@/lib/server/agent-exec";
-import { erc20Abi } from "viem";
+import { bundlerMinTip, serverClient } from "@/lib/server/agent-exec";
+import { PAYMASTER } from "@/lib/accounts/chain";
+import { erc20Abi, formatEther } from "viem";
 import { USDG } from "@/lib/accounts/chain";
 import { buildCandidates } from "@/lib/server/runner";
 import { stoa } from "@/lib/server/stoa";
@@ -76,6 +77,26 @@ export async function GET(req: Request) {
     }).catch(() => null);
     const core = r?.ok ? ((await r.json()) as { resources?: { core?: { limit?: number; remaining?: number } } }).resources?.core : null;
     return json({ tokenSet: !!token, tokenWorks: !!token && !!r?.ok && (core?.limit ?? 0) > 60, limit: core?.limit ?? null, remaining: core?.remaining ?? null, ...(r && !r.ok ? { status: r.status } : {}) });
+  }
+  if (check === "gas") {
+    // Whether agents can send operations: the gas paymaster's deposit with the EntryPoint, the bundler's minimum
+    // tip and the chain's base fee. Public numbers only; the bundler's address (it holds a key) is never shown.
+    const env = agentEnv();
+    if (!env) return json({ ready: false });
+    const client = serverClient();
+    const ENTRY_POINT = "0x0000000071727De22E5E9d8BAf0edAc6f37da032" as const;
+    const abi = [{ type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] }] as const;
+    const [deposit, tip, block] = await Promise.all([
+      PAYMASTER ? client.readContract({ address: ENTRY_POINT, abi, functionName: "balanceOf", args: [PAYMASTER as `0x${string}`] }).catch(() => null) : null,
+      bundlerMinTip(env.bundlerUrl).catch(() => null),
+      client.getBlock().catch(() => null)
+    ]);
+    return json({
+      paymaster: PAYMASTER || null,
+      depositEth: deposit === null ? null : formatEther(deposit),
+      bundlerMinTipWei: tip === null ? null : tip.toString(),
+      baseFeeWei: block?.baseFeePerGas?.toString() ?? null
+    });
   }
   if (check === "research") {
     const env = agentEnv();
