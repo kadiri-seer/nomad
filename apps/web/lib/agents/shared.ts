@@ -211,6 +211,9 @@ export function viewMessage(signer: string, at: number) {
   return `Nomad agents: view my agents as ${signer.toLowerCase()} at ${at}`;
 }
 
+/** What the creator signs to change an agent's trading limits after creating it. */
+export const limitsAction = (l: AgentLimits) => `set limits ${l.perTradeUsd} usdg a trade, ${l.tradesPerDay} trades a day`;
+
 /** The message an agent's creator signs to pause, resume or change it. */
 /** What the creator signs to let an agent pay Stoa services from its own wallet: the new grant's fingerprint. */
 export const payGrantAction = (deferredAction: string) => `let it pay from its own wallet, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;

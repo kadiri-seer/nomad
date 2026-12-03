@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { encodeFunctionData, erc20Abi, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
 import { USDG } from "@/lib/accounts/chain";
 import { accountClient, fmtUsdg, publicClient, rememberTokens, type Call } from "@/lib/accounts/client";
-import { DEFAULT_RESEARCH, DEFAULT_STOCKS, hiresAction, type HireLimits, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, viewMessage, type Move, type Position } from "@/lib/agents/shared";
+import { DEFAULT_RESEARCH, DEFAULT_STOCKS, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, viewMessage, type Move, type Position } from "@/lib/agents/shared";
 import { grantSession } from "@/lib/agents/wallet";
 import { hostedEnterMessage } from "@/lib/bounties/shared";
 import { OutsideEnter } from "./BountyOutside";
@@ -305,6 +305,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
           ))}
         </select>
       </label>
+      {agent.template !== "researcher" && <LimitsEditor client={client} agent={agent} onChanged={onChanged} />}
       <label className="acct-field">
         <span>Paid help</span>
         <select
@@ -367,6 +368,56 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
         ))}
       </ol>
     </Sheet>
+  );
+}
+
+/** Changing an agent's trading limits after it was created, signed by its creator. */
+function LimitsEditor({ client, agent, onChanged }: { client: Client; agent: AgentView; onChanged: (a: AgentView) => void }) {
+  const [per, setPer] = useState(agent.limits.perTradeUsd);
+  const [day, setDay] = useState(agent.limits.tradesPerDay);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const perNum = Number(per);
+  const valid = /^\d{1,2}(\.\d{1,2})?$/.test(per) && perNum >= 0.1 && perNum <= MAX_PER_TRADE_USD;
+  const dirty = perNum !== Number(agent.limits.perTradeUsd) || day !== agent.limits.tradesPerDay;
+  const save = async () => {
+    setBusy(true);
+    try {
+      const limits = { perTradeUsd: perNum.toFixed(2), tradesPerDay: day };
+      const at = Date.now();
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, limitsAction(limits), at) });
+      const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "limits", limits, at, signature }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+      onChanged({ ...agent, ...j.agent });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="acct-field">
+      <span>Limits</span>
+      <div className="acct-grid2">
+        <input className="acct-input" aria-label="Most per trade, in USDG" inputMode="decimal" value={per} disabled={busy} onChange={(e) => setPer(e.target.value.replace(/[^0-9.]/g, "").slice(0, 5))} />
+        <select aria-label="Trades a day" value={day} disabled={busy} onChange={(e) => setDay(Number(e.target.value))}>
+          {Array.from({ length: MAX_TRADES_PER_DAY }, (_, i) => i + 1).map((n) => (
+            <option key={n} value={n}>
+              {n} {n === 1 ? "trade" : "trades"} a day
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className="acct-small">Most USDG per trade (0.10 to {MAX_PER_TRADE_USD}), and trades a day.</p>
+      {(dirty || saved) && (
+        <button type="button" className="acct-secondary" onClick={save} disabled={busy || !valid || saved}>
+          {saved ? "Saved" : busy ? "Saving..." : "Save limits"}
+        </button>
+      )}
+    </div>
   );
 }
 

@@ -7,7 +7,7 @@ import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
-import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
+import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
 import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
 
 export const dynamic = "force-dynamic";
@@ -40,6 +40,7 @@ export async function POST(req: Request, ctx: Ctx) {
     deferredAction?: unknown;
     venue?: unknown;
     amount?: unknown;
+    limits?: unknown;
     sessionEntityId?: unknown;
     sessionDeadline?: unknown;
   };
@@ -57,8 +58,18 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ error: (e as Error).message }, 400);
     }
   }
+  let limits: AgentLimits | null = null;
+  if (b.action === "limits") {
+    try {
+      limits = validLimits((b.limits ?? {}) as Partial<AgentLimits>);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+  }
   const action =
-    b.action === "pause" || b.action === "resume"
+    limits
+      ? limitsAction(limits)
+      : b.action === "pause" || b.action === "resume"
       ? b.action
       : b.action === "schedule" && (RUN_EVERY_HOURS as readonly number[]).includes(Number(b.runEveryHours))
         ? `run every ${Number(b.runEveryHours)} hours`
@@ -107,6 +118,14 @@ export async function POST(req: Request, ctx: Ctx) {
     else delete a.instructions;
     await env.store.save(a);
     await env.store.addMove(id, { at: Date.now(), text: "Its creator changed its instructions." });
+    return json({ agent: ownerAgent(a) });
+  }
+  if (limits) {
+    if (a.template === "researcher") return json({ error: "A Researcher never trades, so it has no trading limits." }, 400);
+    const before = a.limits;
+    a.limits = limits;
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: `Its creator changed its limits: up to ${limits.perTradeUsd} USDG a trade (was ${before.perTradeUsd}), ${limits.tradesPerDay} trades a day (was ${before.tradesPerDay}).` });
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "venue") {

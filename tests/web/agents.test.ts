@@ -4,7 +4,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { encodeCallsMAv2 } from "@alchemy/smart-accounts";
 import { NOMAD, STOA_ROUTER, TREASURY, USDG } from "../../apps/web/lib/accounts/chain";
 import { feeCalls } from "../../apps/web/lib/accounts/client";
-import { agentPackage, ownerActionMessage, validLimits, type AgentRecord } from "../../apps/web/lib/agents/shared";
+import { agentPackage, limitsAction, ownerActionMessage, validLimits, type AgentRecord } from "../../apps/web/lib/agents/shared";
 import { SESSION_FUNCTIONS } from "../../apps/web/lib/agents/wallet";
 import { agentStore } from "../../apps/web/lib/server/agents-store";
 import { gemini } from "../../apps/web/lib/server/gemini";
@@ -155,6 +155,9 @@ describe("agent package and limits", () => {
     expect(() => validLimits({ perTradeUsd: "51", tradesPerDay: 3 })).toThrow();
     expect(() => validLimits({ perTradeUsd: "1", tradesPerDay: 11 })).toThrow();
     expect(() => validLimits({ perTradeUsd: "0.05", tradesPerDay: 1 })).toThrow();
+  });
+  it("signs a limits change its creator can read", () => {
+    expect(ownerActionMessage("7", limitsAction(validLimits({ perTradeUsd: "1.5", tradesPerDay: 5 })), 1)).toBe("Nomad agent 7: set limits 1.50 usdg a trade, 5 trades a day at 1");
   });
 });
 
@@ -318,6 +321,18 @@ describe("asking Gemini", () => {
     const lines = await runAgent(h.d, agent());
     expect(lines[0]).toBe("Gemini saw a red flag in HOOKR: All volume in one hour. It moves on to the next token.");
     expect(lines[1]).toMatch(/^Bought HOOKR with 0\.15 USDG.*Every token it checked had a red flag, so it bought the mildest at half size \(All volume in one hour\)\./);
+    expect(h.sent).toHaveLength(1);
+  });
+  it("an agent with its own instructions moves on to the next token when its choice fails a last check", async () => {
+    // Its AI picks HOOKR, whose price impact is too high: in the same run it buys PONS instead of stopping.
+    const h = harness({
+      ai: ai("ACTION: BUY HOOKR\nREASON: steady"),
+      candidates: [candidate(TOKEN, "HOOKR"), candidate(TOKEN2, "PONS")],
+      quotes: (sell, buy, amount) => quoteFor(sell, buy, amount, WALLET, 1n, buy === TOKEN ? 4.2 : 0.5)
+    });
+    const lines = await runAgent(h.d, agent({ template: "blank", instructions: "x" }));
+    expect(lines[0]).toMatch(/^Skipped HOOKR: the price impact would be 4\.2%/);
+    expect(lines[1]).toMatch(/^Bought PONS.*Agents act every run: Gemini's choice, HOOKR, failed a last check, so it bought the top token that passed every check\./);
     expect(h.sent).toHaveLength(1);
   });
   it("falls back to Idlex when Gemini does not answer", async () => {

@@ -707,9 +707,9 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
    * Agents act every run. When an agent's AI holds, or no AI answers, it still buys the top token that passed every
    * hard check (sellable, low taxes, real liquidity, low price impact), trying the next if one fails a last check.
    */
-  const actAnyway = async (why: string) => {
+  const actAnyway = async (why: string, tried: string[] = []) => {
     if (!canBuy) return note(`Held: ${why}, and today's trades are used up.`);
-    for (const c of passing.slice(0, 3)) {
+    for (const c of passing.filter((x) => !tried.includes(lc(x.address))).slice(0, 3)) {
       const r = await buy(c, `Agents act every run: ${why}, so it bought the top token that passed every check.`);
       if (r !== "skipped") return;
     }
@@ -772,10 +772,13 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     if (dec.action === "buy") {
       const c = passing.find((x) => cleanSymbol(x.symbol).toUpperCase() === (dec.symbol ?? "").toUpperCase());
       if (!c) await (passing.length && canBuy ? actAnyway(`${by} chose ${dec.symbol ?? "a token"}, which did not pass every check now`) : note(`${by} chose to buy ${dec.symbol ?? "a token"}, which did not pass every check now. Held.`));
-      else await buy(c, dec.reason ? `Reason (${by}${sources(used)}): ${dec.reason}` : "");
+      // When its choice fails a last check (OddsEngine's facts, price impact), it moves on to the next token in the
+      // same run, as a Trader does, instead of stopping there.
+      else if ((await buy(c, dec.reason ? `Reason (${by}${sources(used)}): ${dec.reason}` : "")) === "skipped" && passing.length > 1)
+        await actAnyway(`${by}'s choice, ${cleanSymbol(c.symbol)}, failed a last check`, [lc(c.address)]);
     } else if (dec.action === "sell") {
       const p = held.find((x) => x.symbol.toUpperCase() === (dec.symbol ?? "").toUpperCase());
-      if (!p) await note(`${by} chose to sell ${dec.symbol ?? "a token"}, which it does not hold. Held.`);
+      if (!p) await (passing.length && canBuy ? actAnyway(`${by} chose to sell ${dec.symbol ?? "a token"}, which it does not hold`) : note(`${by} chose to sell ${dec.symbol ?? "a token"}, which it does not hold. Held.`));
       else if (traded() >= limit) await note(`${by} chose to sell ${p.symbol}, but today's trades are used up.`);
       else {
         const amount = BigInt(p.amount);
