@@ -15,6 +15,7 @@ import { OutsideEnter } from "./BountyOutside";
 import { Sheet } from "./Sheet";
 import { writeSnapshot } from "./snapshot";
 import type { Client, Confirm } from "./types";
+import type { Portfolio } from "@/lib/server/agent-portfolio";
 
 type AgentView = {
   id: string;
@@ -54,6 +55,7 @@ export function MyAgents({ client, onConfirm, version, onAgents }: { client: Cli
   const [open, setOpen] = useState<AgentView | null>(null);
   const [bountyStatus, setBountyStatus] = useState<Record<string, string>>({});
   const [entering, setEntering] = useState<string | null>(null);
+  const [values, setValues] = useState<Record<string, Portfolio>>({});
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("bounty");
     if (id && /^[a-z0-9-]{1,60}$/.test(id)) setEntering(id);
@@ -76,6 +78,11 @@ export function MyAgents({ client, onConfirm, version, onAgents }: { client: Cli
       setAgents(r.ok ? j.agents : []);
       if (r.ok) onAgents?.((j.agents as AgentView[]).map((a) => a.account));
       if (r.ok) writeSnapshot({ agents: (j.agents as AgentView[]).map((a) => ({ name: a.name, status: a.status })) });
+      // What each is worth, after the list shows (it reads prices and the chain).
+      if (r.ok && j.agents.length)
+        loadPortfolios(client)
+          .then((list) => setValues(Object.fromEntries(list.map((p) => [p.id, p]))))
+          .catch(() => undefined);
     } catch {
       setAgents([]);
     }
@@ -108,7 +115,7 @@ export function MyAgents({ client, onConfirm, version, onAgents }: { client: Cli
         <button key={a.id} type="button" className="acct-option" onClick={() => setOpen(a)}>
           <span>
             <strong>
-              {a.name} <span className="acct-small">· {a.status === "active" ? "Running" : "Paused"}</span>
+              {a.name} <span className="acct-small">· {a.status === "active" ? "Running" : "Paused"}{values[a.id] ? ` · ${worth(values[a.id])}` : ""}</span>
             </strong>
             <span className="acct-small">{bountyStatus[a.id] ?? (a.waitingFor ? `Waiting for ${a.waitingFor}` : a.lastMove ? `${a.lastMove.text.slice(0, 90)} (${ago(a.lastMove.at)})` : "No runs yet")}</span>
           </span>
@@ -278,7 +285,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
         <strong>{usdg === null ? "..." : `${fmtUsdg(usdg)} USDG`}</strong>
       </div>
       <code className="acct-address">{agent.account}</code>
-      {positions.length > 0 && <p className="acct-small">Holding: {positions.map((p) => p.symbol).join(", ")}</p>}
+      <PortfolioView client={client} agentId={agent.id} hasPositions={positions.length > 0} />
       <div className="acct-grid2">
         <input className="acct-input" aria-label="Amount to fund, in USDG" value={fund} inputMode="decimal" onChange={(e) => setFund(e.target.value.replace(/[^0-9.]/g, "").slice(0, 10))} />
         <button type="button" className="acct-primary" onClick={doFund} disabled={busy}>
@@ -368,6 +375,79 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
         ))}
       </ol>
     </Sheet>
+  );
+}
+
+/** Each agent's worth, for its creator: signed by the sign-in wallet like the moves (no prompt). */
+async function loadPortfolios(client: Client, id?: string): Promise<Portfolio[]> {
+  const at = Date.now();
+  const signature = await client.owner.signMessage({ message: viewMessage(client.signer, at) });
+  const r = await fetch("/api/agents/portfolio", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ signer: client.signer, at, signature, id }) });
+  const j = await r.json();
+  return r.ok ? (j.portfolios as Portfolio[]) : [];
+}
+
+const usd = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "-" : ""}${usd(n)}`;
+const pct = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(1)}%`;
+/** "$5.12, +2.4%" for the list: its value, and up or down on what was put in when that is known. */
+const worth = (p: Portfolio) => `${p.partial ? "about " : ""}${usd(p.valueUsd)}${p.pnlPct !== null ? `, ${pct(p.pnlPct)}` : ""}`;
+
+/** The agent's worth in its sheet: value now, up or down on what you put in, and each holding. */
+function PortfolioView({ client, agentId, hasPositions }: { client: Client; agentId: string; hasPositions: boolean }) {
+  const [p, setP] = useState<Portfolio | null | undefined>(undefined);
+  useEffect(() => {
+    loadPortfolios(client, agentId)
+      .then((list) => setP(list[0] ?? null))
+      .catch(() => setP(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId]);
+  if (p === undefined) return hasPositions ? <p className="acct-small">Working out what it holds is worth...</p> : null;
+  if (p === null) return null;
+  return (
+    <div className="pf">
+      <div className="acct-between">
+        <span>Value now</span>
+        <strong>
+          {p.partial ? "about " : ""}
+          {usd(p.valueUsd)}
+        </strong>
+      </div>
+      {p.pnlUsd !== null && p.pnlPct !== null && p.putInUsd !== null && (
+        <div className="acct-between">
+          <span className="acct-small">On the {usd(p.putInUsd)} you put in</span>
+          <span className={`acct-small ${p.pnlUsd >= 0 ? "pf-up" : "pf-down"}`}>
+            {signed(p.pnlUsd)} ({pct(p.pnlPct)})
+          </span>
+        </div>
+      )}
+      {p.holdings.map((h) => (
+        <div className="acct-between" key={h.token}>
+          <span className="acct-small">{h.symbol}</span>
+          <span className="acct-small">
+            {h.valueUsd === null ? "no price" : usd(h.valueUsd)}
+            {h.changePct !== null && <span className={h.changePct >= 0 ? "pf-up" : "pf-down"}> {pct(h.changePct)}</span>}
+          </span>
+        </div>
+      ))}
+      {p.partial && <p className="acct-small">Stoa has no price for one of its tokens now, so the value leaves it out.</p>}
+      {p.hyperliquid && (
+        <>
+          <div className="acct-between">
+            <span className="acct-small">Your Hyperliquid account</span>
+            <span className="acct-small">{usd(p.hyperliquid.accountValueUsd)}</span>
+          </div>
+          {p.hyperliquid.positions.map((x) => (
+            <div className="acct-between" key={x.coin}>
+              <span className="acct-small">
+                {x.coin} {x.side}
+              </span>
+              <span className={`acct-small ${x.unrealizedPnlUsd >= 0 ? "pf-up" : "pf-down"}`}>{signed(x.unrealizedPnlUsd)}</span>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
   );
 }
 
