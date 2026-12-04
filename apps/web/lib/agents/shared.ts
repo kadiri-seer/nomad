@@ -150,9 +150,11 @@ export type AgentRecord = {
   template: Template;
   limits: AgentLimits;
   /** Where it trades: Robinhood Chain (absent) or Hyperliquid perpetuals, from its creator's linked account. */
-  venue?: "hyperliquid";
+  venue?: "hyperliquid" | "polymarket";
   /** On Hyperliquid, the margin one trade may put in, in USD ("5"): Hyperliquid's $10 order minimum needs more. */
   hlPerTradeUsd?: string;
+  /** On Polymarket, the most one bet may use, in USD ("5"). */
+  pmPerTradeUsd?: string;
   instructions?: string;
   runEveryHours: number;
   status: AgentStatus;
@@ -225,4 +227,5 @@ export function ownerActionMessage(id: string, action: string, at: number) {
 /** The margin a Hyperliquid trade may use, in USD: enough for Hyperliquid's $10 minimum at 3x, at most $100. */
 export const HL_MIN_PER_TRADE = 3.4;
 export const HL_MAX_PER_TRADE = 100;
-export const venueAction = (venue: "hyperliquid" | "robinhood", amount?: string) => (venue === "hyperliquid" ? `trade on hyperliquid with ${amount} usd a trade` : "trade on robinhood chain");
+export const venueAction = (venue: "hyperliquid" | "polymarket" | "robinhood", amount?: string) =>
+  venue === "hyperliquid" ? `trade on hyperliquid with ${amount} usd a trade` : venue === "polymarket" ? `bet on polymarket with ${amount} usd a bet` : "trade on robinhood chain";

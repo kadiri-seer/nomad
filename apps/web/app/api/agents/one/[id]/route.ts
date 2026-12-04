@@ -9,6 +9,7 @@ import { json, rateLimited } from "@/lib/server/account-routes";
 import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
 import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
 import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
+import { PM_MAX_TRADE_USD, PM_MIN_TRADE_USD, pmLinkKey } from "@/lib/server/polymarket";
 
 export const dynamic = "force-dynamic";
 
@@ -85,8 +86,8 @@ export async function POST(req: Request, ctx: Ctx) {
                 ? payGrantAction(b.deferredAction)
                 : b.action === "venue" && b.venue === "robinhood"
                   ? venueAction("robinhood")
-                  : b.action === "venue" && b.venue === "hyperliquid" && typeof b.amount === "string" && /^\d{1,3}(\.\d{1,2})?$/.test(b.amount)
-                    ? venueAction("hyperliquid", b.amount)
+                  : b.action === "venue" && (b.venue === "hyperliquid" || b.venue === "polymarket") && typeof b.amount === "string" && /^\d{1,3}(\.\d{1,2})?$/.test(b.amount)
+                    ? venueAction(b.venue, b.amount)
                     : null;
   if (!action) return json({ error: "Unknown change." }, 400);
   const at = Number(b.at);
@@ -130,10 +131,27 @@ export async function POST(req: Request, ctx: Ctx) {
   }
   if (b.action === "venue") {
     if (b.venue === "robinhood") {
+      const was = a.venue === "polymarket" ? "Polymarket wallet" : "Hyperliquid account";
       delete a.venue;
       delete a.hlPerTradeUsd;
+      delete a.pmPerTradeUsd;
       await env.store.save(a);
-      await env.store.addMove(id, { at: Date.now(), text: "Its creator moved it back to Robinhood Chain. Anything it holds on Hyperliquid stays in your Hyperliquid account until you close it there." });
+      await env.store.addMove(id, { at: Date.now(), text: `Its creator moved it back to Robinhood Chain. Anything it holds in your ${was} stays there until you close it.` });
+      return json({ agent: ownerAgent(a) });
+    }
+    if (b.venue === "polymarket") {
+      const amount = Number(b.amount);
+      if (!(amount >= PM_MIN_TRADE_USD && amount <= PM_MAX_TRADE_USD)) return json({ error: `On Polymarket each bet can use $${PM_MIN_TRADE_USD} to $${PM_MAX_TRADE_USD}.` }, 400);
+      if (a.template !== "trader" && a.template !== "blank") return json({ error: "Only a Trader or an agent with its own instructions can bet on Polymarket." }, 400);
+      const others = (await env.store.ofOwner(a.owner)).filter((x) => x.id !== a.id && x.venue === "polymarket" && x.signer.toLowerCase() === a.signer.toLowerCase());
+      if (others.length) return json({ error: `${others[0].name} already bets from your Polymarket wallet. One agent at a time keeps their bets apart: move it back first.` }, 409);
+      if (!(await env.store.cacheGet(pmLinkKey(a.signer)))) return json({ error: "Connect your Polymarket wallet first, on your account page." }, 409);
+      a.venue = "polymarket";
+      a.pmPerTradeUsd = String(amount);
+      delete a.hlPerTradeUsd;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: `Its creator set it to bet on Polymarket from your Polymarket wallet: up to $${amount} a bet, on markets that end within two weeks.` });
+      if (a.status === "active") await env.store.schedule(id, Date.now());
       return json({ agent: ownerAgent(a) });
     }
     const amount = Number(b.amount);
@@ -146,6 +164,7 @@ export async function POST(req: Request, ctx: Ctx) {
     if (!link.linked) return json({ error: "Connect your Hyperliquid account first, on your account page." }, 409);
     a.venue = "hyperliquid";
     a.hlPerTradeUsd = String(amount);
+    delete a.pmPerTradeUsd;
     await env.store.save(a);
     await env.store.addMove(id, { at: Date.now(), text: `Its creator set it to trade perpetuals on Hyperliquid, from your Hyperliquid account: up to $${amount} of margin a trade at up to 3x, with a take-profit and stop-loss on each.` });
     if (a.status === "active") await env.store.schedule(id, Date.now());

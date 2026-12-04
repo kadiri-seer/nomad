@@ -52,6 +52,7 @@ import type { ExtraTool } from "./agent-tools";
 import type { ZeroLux } from "./zerolux";
 import type { BuyResult, PayWallet, StoaServices } from "./stoa-services";
 import { builderActive, hlRun, type HlApi } from "./hyperliquid";
+import { pmRun, type PmApi, type PmLink } from "./polymarket";
 
 /**
  * A token an agent may consider: Stoa's market data and safety check, and Rushr's verdict when Rushr has one. A stock
@@ -64,6 +65,8 @@ type Call = { to: Address; data: Hex; value?: bigint };
 export type RunnerDeps = {
   /** Hyperliquid, for agents set to trade there (lib/server/hyperliquid.ts). */
   hl?: { api(): Promise<HlApi>; secret: Hex } | null;
+  /** Polymarket, for agents set to bet there (lib/server/polymarket.ts): its creator's wallet and the API. */
+  pm?: { link(agent: AgentRecord): Promise<PmLink | null>; api(agent: AgentRecord): Promise<PmApi> } | null;
   store: AgentStore;
   now: () => number;
   credits: { available(owner: Address): Promise<bigint>; charge(owner: Address, micros: bigint): Promise<boolean>; refund?(owner: Address, micros: bigint): Promise<void> };
@@ -218,7 +221,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -636,6 +639,34 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     }).catch(async (e) => {
       await note(`Hyperliquid did not answer this run (${String((e as Error).message ?? e).replace(/https?:\/\/\S+/g, "").slice(0, 140)}). It tries again next run.`);
     });
+    return finish();
+  }
+
+  // On Polymarket, its creator's Polymarket wallet bets instead.
+  if (agent.venue === "polymarket" && agent.template !== "stocks") {
+    const link = d.pm ? await d.pm.link(agent).catch(() => null) : null;
+    if (!d.pm || !link) {
+      await note(d.pm ? "Held: your Polymarket wallet is not connected. Connect it from the Polymarket card on your account page." : "Held: Polymarket betting is not available right now. It tries again next run.");
+      return finish();
+    }
+    try {
+      const r = await pmRun(agent, {
+        api: await d.pm.api(agent),
+        key: "0x",
+        wallet: link.wallet,
+        now,
+        perTradeUsd: Number(agent.pmPerTradeUsd ?? 0),
+        ask: d.ai ? (prompt, system) => d.ai!.ask(prompt, system) : null,
+        trades: { used: traded(), limit }
+      });
+      for (const n of r.notes) {
+        lines.push(n.text);
+        await d.store.addMove(agent.id, { at: now, text: n.text, ...(n.trade ? { trade: true } : {}), ...(n.link ? { link: n.link } : {}) });
+      }
+      if (r.took) agent.tradesToday = traded() + r.took;
+    } catch (e) {
+      await note(`Polymarket did not answer this run (${String((e as Error).message ?? e).replace(/https?:\/\/\S+/g, "").slice(0, 140)}). It tries again next run.`);
+    }
     return finish();
   }
 

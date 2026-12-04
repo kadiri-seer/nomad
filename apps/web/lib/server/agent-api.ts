@@ -12,6 +12,8 @@ import { agentStore, type AgentStore } from "./agents-store";
 import { alertWorthy } from "./telegram";
 import { hlApi, type HlApi } from "./hyperliquid";
 import { nomadAiHlTick } from "./nomad-ai-hl";
+import { actSignature, pmApi, pmLinkKey, remotePmApi, type PmLink, type PmOp } from "./polymarket";
+import { WEBSITE } from "../site";
 import { telegramAlerter } from "./telegram-env";
 import { agentSender, expectedAgentWallet, mainAccountOf, serverClient } from "./agent-exec";
 import { gemini, type ResearchLimits } from "./gemini";
@@ -44,6 +46,15 @@ export function agentEnv() {
   if (!redis || !secret || typeof sp === "string" || !bundlerUrl) return null;
   return { redis, secret, sponsor: sp.sponsor, credits: sp.credits, bundlerUrl, store: withAlerts(redis, agentStore(redis)) };
 }
+
+/** Calls the Dublin executor for one agent, signed with the runner's secret. */
+const pmActor = (secret: Hex, agentId: string) => async (op: PmOp) => {
+  const body = JSON.stringify({ ...op, agentId, at: Date.now() });
+  const r = await fetch(`${process.env.NOMAD_SITE_URL?.trim() || WEBSITE}/api/polymarket/act`, { method: "POST", headers: { "content-type": "application/json", "x-nomad-act": actSignature(secret, body) }, body, cache: "no-store" });
+  const j = (await r.json().catch(() => ({}))) as { result?: unknown; error?: string };
+  if (!r.ok) throw new Error(j.error ?? `the Polymarket executor answered ${r.status}`);
+  return j.result;
+};
 
 let hlApiP: Promise<HlApi> | null = null;
 const memoHl = () => (hlApiP ??= hlApi().catch((e) => ((hlApiP = null), Promise.reject(e))));
@@ -108,6 +119,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     sender: (agent) => agentSender(agent, env.secret, env.sponsor, env.bundlerUrl),
     // Hyperliquid, loaded only when an agent trades there; AGENT_HYPERLIQUID=off turns it off.
     hl: process.env.AGENT_HYPERLIQUID === "off" ? null : { api: memoHl, secret: env.secret },
+    // Polymarket: reads from here, orders through the Dublin executor (app/api/polymarket/act).
+    pm: process.env.AGENT_POLYMARKET === "off" ? null : { link: (a) => env.store.cacheGet<PmLink>(pmLinkKey(a.signer)), api: async (a) => remotePmApi(await pmApi(), pmActor(env.secret, a.id)) },
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
     ai: g ? { name: g.name, ask: g.ask, spentMicros: g.spentMicros, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => g.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) } : null,
     ...(b ? { bounties: { tasks: (a: AgentRecord) => b.tasks(a), submit: (a: AgentRecord, id: string, text: string, rec: RunRecord) => b.submitHosted(a, id, text, rec) } } : {}),

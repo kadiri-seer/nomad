@@ -21,6 +21,7 @@ import { BountyEntries } from "./BountyEntries";
 import { TelegramCard } from "./TelegramCard";
 import { FeedbackCard } from "./FeedbackCard";
 import { HyperliquidCard } from "./HyperliquidCard";
+import { PolymarketCard } from "./PolymarketCard";
 import { CopyButton } from "../CopyButton";
 import { Sheet } from "./Sheet";
 import { clearSnapshot, readSnapshot, writeSnapshot } from "./snapshot";
@@ -333,6 +334,8 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
           </section>
 
           <HyperliquidCard client={client} account={address} />
+
+          <PolymarketCard client={client} account={address} />
 
           <FeedbackCard client={client} />
 
