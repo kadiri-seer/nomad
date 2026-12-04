@@ -6,5 +6,12 @@
       "path": "/api/agents/wake",
       "requestMethod": "POST"
     }
+  },
+  "functions": {
+    "app/api/polymarket/**/*.ts": {
+      "regions": [
+        "dub1"
+      ]
+    }
   }
 }
