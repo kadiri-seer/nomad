@@ -35,18 +35,21 @@ export async function GET(req: Request) {
   const agents = (await env.store.ofOwner(getAddress(owner))).filter((a) => a.signer.toLowerCase() === signer.toLowerCase());
   const trading = agents.find((a) => a.venue === "polymarket");
   // Whether Polymarket takes orders from where this runs (Dublin), checked at most hourly.
-  let serverAllowed = await env.store.cacheGet<boolean>("pm:server-allowed");
-  if (serverAllowed === null) {
-    serverAllowed = await fetch("https://polymarket.com/api/geoblock", { cache: "no-store" })
-      .then((r) => r.json() as Promise<{ blocked?: boolean }>)
-      .then((g) => g.blocked === false)
-      .catch(() => false);
-    await env.store.cacheSet("pm:server-allowed", serverAllowed, 3600);
+  const geoKey = `pm:server-geo:${process.env.VERCEL_REGION ?? "local"}`;
+  let geo = await env.store.cacheGet<{ allowed: boolean; country: string | null }>(geoKey);
+  if (!geo) {
+    geo = await fetch("https://polymarket.com/api/geoblock", { cache: "no-store" })
+      .then((r) => r.json() as Promise<{ blocked?: boolean; country?: string }>)
+      .then((g) => ({ allowed: g.blocked === false, country: g.country ?? null }))
+      .catch(() => ({ allowed: false, country: null }));
+    await env.store.cacheSet(geoKey, geo, geo.allowed ? 3600 : 300);
   }
+  const serverAllowed = geo.allowed;
   const base = {
     ready: !!builder && serverAllowed,
     builderSet: !!builder,
     serverAllowed,
+    serverCountry: geo.country,
     region: process.env.VERCEL_REGION ?? null,
     session: pmSessionAddress(env.secret, signer),
     collateral: PM_COLLATERAL,
