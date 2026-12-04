@@ -47,7 +47,7 @@ export function agentEnv() {
   return { redis, secret, sponsor: sp.sponsor, credits: sp.credits, bundlerUrl, store: withAlerts(redis, agentStore(redis)) };
 }
 
-/** Calls the Dublin executor for one agent, signed with the runner's secret. */
+/** Calls the Stockholm executor for one agent, signed with the runner's secret. */
 const pmActor = (secret: Hex, agentId: string) => async (op: PmOp) => {
   const body = JSON.stringify({ ...op, agentId, at: Date.now() });
   const r = await fetch(`${process.env.NOMAD_SITE_URL?.trim() || WEBSITE}/api/polymarket/act`, { method: "POST", headers: { "content-type": "application/json", "x-nomad-act": actSignature(secret, body) }, body, cache: "no-store" });
@@ -119,7 +119,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     sender: (agent) => agentSender(agent, env.secret, env.sponsor, env.bundlerUrl),
     // Hyperliquid, loaded only when an agent trades there; AGENT_HYPERLIQUID=off turns it off.
     hl: process.env.AGENT_HYPERLIQUID === "off" ? null : { api: memoHl, secret: env.secret },
-    // Polymarket: reads from here, orders through the Dublin executor (app/api/polymarket/act).
+    // Polymarket: reads from here, orders through the Stockholm executor (app/api/polymarket/act).
     pm: process.env.AGENT_POLYMARKET === "off" ? null : { link: (a) => env.store.cacheGet<PmLink>(pmLinkKey(a.signer)), api: async (a) => remotePmApi(await pmApi(), pmActor(env.secret, a.id)) },
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
     ai: g ? { name: g.name, ask: g.ask, spentMicros: g.spentMicros, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => g.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) } : null,
