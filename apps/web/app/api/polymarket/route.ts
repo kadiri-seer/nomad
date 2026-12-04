@@ -34,8 +34,20 @@ export async function GET(req: Request) {
   const link = await env.store.cacheGet<PmLink>(pmLinkKey(signer));
   const agents = (await env.store.ofOwner(getAddress(owner))).filter((a) => a.signer.toLowerCase() === signer.toLowerCase());
   const trading = agents.find((a) => a.venue === "polymarket");
+  // Whether Polymarket takes orders from where this runs (Dublin), checked at most hourly.
+  let serverAllowed = await env.store.cacheGet<boolean>("pm:server-allowed");
+  if (serverAllowed === null) {
+    serverAllowed = await fetch("https://polymarket.com/api/geoblock", { cache: "no-store" })
+      .then((r) => r.json() as Promise<{ blocked?: boolean }>)
+      .then((g) => g.blocked === false)
+      .catch(() => false);
+    await env.store.cacheSet("pm:server-allowed", serverAllowed, 3600);
+  }
   const base = {
-    ready: !!builder,
+    ready: !!builder && serverAllowed,
+    builderSet: !!builder,
+    serverAllowed,
+    region: process.env.VERCEL_REGION ?? null,
     session: pmSessionAddress(env.secret, signer),
     collateral: PM_COLLATERAL,
     trading: trading ? { id: trading.id, name: trading.name, perTradeUsd: trading.pmPerTradeUsd ?? null } : null,
