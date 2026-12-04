@@ -1,5 +1,5 @@
 /**
- * Polymarket orders for hosted agents, placed from Dublin: Polymarket refuses orders from US servers, and Nomad's
+ * Polymarket orders for hosted agents, placed from Stockholm: Polymarket refuses orders from US servers, and Nomad's
  * runner runs in Washington. Only the runner can call this (its own signature on the body); each call acts for one
  * agent that trades on Polymarket, with its creator's session key, within that agent's amount per trade.
  */
@@ -9,7 +9,7 @@ import { agentEnv } from "@/lib/server/agent-api";
 import { actSignature, pmApi, pmBuilder, pmLinkKey, pmSessionKey, PM_MAX_TRADE_USD, type PmLink, type PmOp } from "@/lib/server/polymarket";
 
 export const dynamic = "force-dynamic";
-export const preferredRegion = "dub1";
+export const preferredRegion = "arn1";
 export const maxDuration = 60;
 
 export async function POST(req: Request) {

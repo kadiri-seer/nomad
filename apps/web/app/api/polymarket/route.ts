@@ -11,7 +11,7 @@ import { viewMessage } from "@/lib/agents/shared";
 import { PM_BRIDGE, PM_COLLATERAL, pmApi, pmBuilder, pmLinkKey, pmLinkMessage, pmProfileUrl, pmSessionAddress, pmSessionKey, type PmLink } from "@/lib/server/polymarket";
 
 export const dynamic = "force-dynamic";
-export const preferredRegion = "dub1";
+export const preferredRegion = "arn1";
 export const maxDuration = 30;
 
 const bridge = async (path: string, body: unknown) => {
@@ -34,7 +34,7 @@ export async function GET(req: Request) {
   const link = await env.store.cacheGet<PmLink>(pmLinkKey(signer));
   const agents = (await env.store.ofOwner(getAddress(owner))).filter((a) => a.signer.toLowerCase() === signer.toLowerCase());
   const trading = agents.find((a) => a.venue === "polymarket");
-  // Whether Polymarket takes orders from where this runs (Dublin), checked at most hourly.
+  // Whether Polymarket takes orders from where this runs (Stockholm), checked at most hourly.
   const geoKey = `pm:server-geo:${process.env.VERCEL_REGION ?? "local"}`;
   let geo = await env.store.cacheGet<{ allowed: boolean; country: string | null }>(geoKey);
   if (!geo) {

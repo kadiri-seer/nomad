@@ -10,7 +10,7 @@
   "functions": {
     "app/api/polymarket/**/*.ts": {
       "regions": [
-        "dub1"
+        "arn1"
       ]
     }
   }

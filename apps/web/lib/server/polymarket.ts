@@ -6,7 +6,7 @@
  * orders, never withdraw), and one of their agents then bets there: each run it sells what reached its target, cut its
  * loss or nears its end, then buys one outcome on one liquid market that ends within two weeks, sized by the agent's
  * own limit. Orders carry Nomad's builder code. Polymarket refuses orders from the US, so they are placed from Vercel's
- * Dublin region (app/api/polymarket/act).
+ * Stockholm region (app/api/polymarket/act).
  */
 import { createHmac } from "node:crypto";
 import { concat, keccak256, toHex, type Address, type Hex } from "viem";
@@ -285,14 +285,14 @@ export async function pmApi(builderCode?: string, fetchImpl: typeof fetch = fetc
 export type PmLink = { wallet: Address; session: Address; at: number };
 export const pmLinkKey = (signer: Address) => `pm:link:${signer.toLowerCase()}`;
 
-/** The runner's own signature on a request to the Dublin executor (only Nomad's server can make one). */
+/** The runner's own signature on a request to the Stockholm executor (only Nomad's server can make one). */
 export const actSignature = (secret: Hex, body: string) => keccak256(concat([secret, toHex("nomad-polymarket-act"), toHex(body)]));
 
 export type PmOp = { op: "cash" } | { op: "buy"; assetId: string; amountUsd: number; maxPrice: number } | { op: "sell"; assetId: string; shares: number; minPrice: number };
 
 /**
  * The runner's Polymarket API for one agent: reads directly, orders (and the balance, which needs the session key's
- * CLOB credentials) through the Dublin executor, since Polymarket refuses orders from US servers.
+ * CLOB credentials) through the Stockholm executor, since Polymarket refuses orders from US servers.
  */
 export function remotePmApi(read: Pick<PmApi, "markets" | "positions">, act: (op: PmOp) => Promise<unknown>): PmApi {
   return {
