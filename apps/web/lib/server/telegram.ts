@@ -182,6 +182,8 @@ export type BotDeps = {
     unschedule(id: string): Promise<void>;
     addMove(id: string, m: Move): Promise<void>;
     addNote(id: string, text: string): Promise<void>;
+    /** Cached values; an autonomous agent's written strategy is under `strategy:<id>`. */
+    cacheGet?<T>(key: string): Promise<T | null>;
   } | null;
   /** Sends a question or feedback to the Nomad team; returns the reply to show. */
   feedback: ((account: Address, text: string) => Promise<string>) | null;
@@ -518,11 +520,31 @@ async function splitAgent(d: BotDeps, account: Address, arg: string): Promise<{ 
 }
 
 /** What an agent has done and remembers, for /ask: its kind, instructions, notes, holdings and latest moves. */
+/** The last few /ask exchanges with one agent, so a follow-up question makes sense to it. */
+export type AskTurn = { at: number; q: string; a: string };
+const ASK_HISTORY = 6;
+const askKey = (account: Address, id: string) => `nomad:tg:askhist:${account.toLowerCase()}:${id}`;
+async function askHistory(d: BotDeps, account: Address, id: string): Promise<AskTurn[]> {
+  const raw = (await d.redis.cmd(["LRANGE", askKey(account, id), 0, ASK_HISTORY - 1]).catch(() => null)) as string[] | null;
+  return (raw ?? []).map((r) => JSON.parse(r) as AskTurn).reverse();
+}
+async function addAskTurn(d: BotDeps, account: Address, id: string, t: AskTurn) {
+  await d.redis.cmd(["LPUSH", askKey(account, id), JSON.stringify(t)]);
+  await d.redis.cmd(["LTRIM", askKey(account, id), 0, ASK_HISTORY - 1]);
+  await d.redis.cmd(["EXPIRE", askKey(account, id), 7 * 86_400]);
+}
+
 async function recordOf(d: BotDeps, a: AgentRecord) {
-  const [moves, notes, held] = await Promise.all([d.agents!.moves(a.id, 15), d.agents!.notes(a.id, 8).catch(() => []), d.agents!.positions(a.id).catch(() => [] as Position[])]);
+  const [moves, notes, held, strategy] = await Promise.all([
+    d.agents!.moves(a.id, 15),
+    d.agents!.notes(a.id, 12).catch(() => []),
+    d.agents!.positions(a.id).catch(() => [] as Position[]),
+    d.agents!.cacheGet ? d.agents!.cacheGet<string>(`strategy:${a.id}`).catch(() => null) : Promise.resolve(null)
+  ]);
   return [
     `Agent: ${a.name}, a ${KIND[a.template] ?? a.template} agent, ${a.status}, runs every ${a.runEveryHours} hours.`,
     a.instructions ? `Its creator's instructions: ${clip(a.instructions, 600)}` : "",
+    strategy ? `The strategy it wrote for itself: ${clip(strategy, 800)}` : "",
     held.length ? `It holds: ${held.map((p) => `${p.symbol} (bought ${ago(d.now() - p.boughtAt)} for ${(Number(p.costMicros) / 1e6).toFixed(2)} USD)`).join(", ")}.` : "It holds no tokens.",
     notes.length ? `Its notes, newest first:\n${notes.map((n) => `- ${clip(n.text, 300)}`).join("\n")}` : "",
     `Its latest moves, newest first:\n${moves.map((m) => `- ${new Date(m.at).toISOString().slice(0, 16)}Z: ${clip(m.text, m.report ? 700 : 300)}`).join("\n") || "- none yet"}`
@@ -535,9 +557,16 @@ async function ask(d: BotDeps, account: Address, a: AgentRecord, question: strin
   if (!question) return `What do you want to ask ${a.name}? Like: /ask ${a.name} why did you buy that?`;
   if (!d.ask) return "Asking agents isn't available right now. Try again later.";
   if ((await countToday(d.redis, `ask:${account.toLowerCase()}`, d.now())) > ASKS_PER_DAY) return `That's ${ASKS_PER_DAY} questions today. Ask again tomorrow.`;
-  const r = await d.ask(a, clip(question, 500), await recordOf(d, a));
+  const history = await askHistory(d, account, a.id).catch(() => []);
+  const convo = history.length ? `\n\nYour recent conversation with your creator, oldest first:\n${history.map((t) => `Creator: ${clip(t.q, 300)}\nYou: ${clip(t.a, 400)}`).join("\n")}` : "";
+  const r = await d.ask(a, clip(question, 500), `${await recordOf(d, a)}${convo}`);
   if ("error" in r) return r.error;
-  return `${a.name}: ${r.text}`;
+  // A NOTE: line is something the creator told it to keep: it goes into the notes it reads every run.
+  const m = /\n?NOTE:\s*(.+)$/i.exec(r.text);
+  const answer = (m ? r.text.slice(0, m.index) : r.text).trim();
+  if (m && d.agents) await d.agents.addNote(a.id, `My creator told me: ${clip(m[1], 300)}`).catch(() => undefined);
+  await addAskTurn(d, account, a.id, { at: d.now(), q: clip(question, 500), a: clip(answer, 800) }).catch(() => undefined);
+  return `${a.name}: ${answer}${m ? "\n\n(Saved to its notes for its next runs.)" : ""}`;
 }
 
 async function hlHoldings(d: BotDeps, a: AgentRecord) {

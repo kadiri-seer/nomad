@@ -32,7 +32,7 @@ function agent(over: Partial<AgentRecord> = {}): AgentRecord {
   } as AgentRecord;
 }
 
-function setup() {
+function setup(over: Partial<BotDeps> = {}) {
   const redis = new MemoryRedis();
   const store = agentStore(redis);
   const sent: { chat: number; text: string }[] = [];
@@ -55,7 +55,8 @@ function setup() {
       stockTokens: async () => []
     },
     bounties: async () => [{ id: "b1", title: "Pay a Stoa service", state: "open", prize: { amount: "40", token: "USDG" }, places: 5, opens: "2026-11-30T15:00:00Z", closes: "2026-12-10T15:00:00Z" }],
-    nomadAi: async () => [{ time: "2026-12-02T09:00:00Z", text: "Bought HOOD", kind: "trade", ok: true }]
+    nomadAi: async () => [{ time: "2026-12-02T09:00:00Z", text: "Bought HOOD", kind: "trade", ok: true }],
+    ...over
   };
   const say = (text: string, chat = 7, type = "private") => handleUpdate(d, { message: { text, chat: { id: chat, type } } });
   const last = () => sent[sent.length - 1]?.text ?? "";
@@ -118,6 +119,21 @@ describe("Telegram bot", () => {
     expect(t.last()).toMatch(/already paused/);
     await t.say("/moves nobody");
     expect(t.last()).toMatch(/None of your agents is called "nobody"/);
+  });
+
+  it("/ask remembers the conversation, sees the agent's strategy, and keeps what the creator tells it", async () => {
+    const records: string[] = [];
+    const t = setup({ ask: async (_a, q, record) => (records.push(record), { text: q.includes("prefer") ? "Understood.\nNOTE: prefers tokens with real users" : `Answer to ${q}` }) });
+    await t.store.create(agent());
+    await t.store.cacheSet("strategy:a1", "Buy tokens whose use is rising.", 3600);
+    await t.say(`/start ${await newLinkCode(t.redis, ACCOUNT)}`);
+    await t.say("/ask what is your plan?");
+    expect(t.last()).toBe("Scout: Answer to what is your plan?");
+    expect(records[0]).toContain("The strategy it wrote for itself: Buy tokens whose use is rising.");
+    await t.say("/ask I prefer tokens people actually use");
+    expect(t.last()).toBe("Scout: Understood.\n\n(Saved to its notes for its next runs.)");
+    expect(records[1]).toMatch(/Creator: what is your plan\?\nYou: Answer to what is your plan\?/);
+    expect((await t.store.notes("a1"))[0].text).toBe("My creator told me: prefers tokens with real users");
   });
 
   it("asks, shows holdings, runs, resumes and takes notes for a linked creator", async () => {

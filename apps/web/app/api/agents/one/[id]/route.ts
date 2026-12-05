@@ -97,7 +97,7 @@ export async function POST(req: Request, ctx: Ctx) {
   // A change is made once per signature: one seen in transit cannot be sent again to undo or repeat it.
   if (b.action !== "read" && b.action !== "view" && !(await env.store.lock(`owner-sig:${keccak256(b.signature as Hex)}`, 15 * 60))) return json({ error: "That signature was used already. Try again." }, 409);
   // Its instructions are private: only its creator reads or changes them. A Trader follows Nomad's rules instead.
-  if (b.action === "read") return json({ instructions: a.instructions ?? "" });
+  if (b.action === "read") return json({ instructions: a.instructions ?? "", strategy: (await env.store.cacheGet<string>(`strategy:${id}`).catch(() => null)) ?? "" });
   if (b.action === "view") return json({ agent: ownerAgent(a), moves: await env.store.moves(id, 30), positions: await env.store.positions(id) });
   if (b.action === "pay-grant") {
     try {

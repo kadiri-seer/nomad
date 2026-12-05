@@ -505,11 +505,58 @@ describe("research, reports and memory", () => {
     expect((await runAgent(h2.d, agent()))[0]).toMatch(/^Bought HOOKR.*second opinion from Gemini saw no red flag/);
   });
 
-  it("an agent with its own instructions researches, then acts only within the checks", async () => {
-    const h = harness({ ai: researching("ACTION: BUY HOOKR\nREASON: HEY shows rising use.\nNOTE: watch HOOKR usage").ai });
-    expect((await runAgent(h.d, agent({ template: "blank", instructions: "buy what people use" })))[0]).toMatch(/^Bought HOOKR.*Reason \(Gemini after research with HEY Research, Zolva\): HEY shows rising use\./);
-    const h2 = harness({ ai: researching("ACTION: BUY RUG\nREASON: someone said so").ai });
-    expect((await runAgent(h2.d, agent({ template: "blank", instructions: "x" })))[0]).toMatch(/^Bought HOOKR.*Agents act every run: Gemini chose RUG, which did not pass every check now/);
+  /** A tool AI that follows a script of tool calls (as the model would), then answers. */
+  const scripted = (steps: [string, Record<string, unknown>][], answer: string) => {
+    const results: string[] = [];
+    const asked: { prompt: string; system: string }[] = [];
+    const ai: RunnerDeps["ai"] = {
+      name: "Gemini",
+      ask: async () => "plain",
+      withTools: async (prompt, system, _limits, extra) => {
+        asked.push({ prompt, system });
+        for (const [name, args] of steps) {
+          const t = (extra ?? []).find((x) => x.declaration.name === name);
+          results.push(t ? await t.run(args) : `no tool ${name}`);
+        }
+        return { text: answer, used: ["Nomad", "HEY Research"] };
+      }
+    };
+    return { ai, results, asked };
+  };
+
+  it("an agent with its own instructions directs its own run: research, a buy, a lesson and a strategy", async () => {
+    const s = scripted(
+      [
+        ["nomad_recall", {}],
+        ["nomad_tradable_tokens", {}],
+        ["nomad_buy", { symbol: "HOOKR", reason: "HEY shows rising use." }],
+        ["nomad_remember", { note: "HOOKR usage rose after v2." }],
+        ["nomad_update_strategy", { strategy: "Buy tokens whose real use is rising; sell after a week." }]
+      ],
+      "SUMMARY: Bought HOOKR because its use is rising."
+    );
+    const h = harness({ ai: s.ai });
+    const lines = await runAgent(h.d, agent({ template: "blank", instructions: "buy what people use" }));
+    expect(s.asked[0].system).toMatch(/This run is yours to direct/);
+    expect(s.asked[0].prompt).toContain("buy what people use");
+    expect(s.results[1]).toMatch(/HOOKR/);
+    expect(s.results[2]).toMatch(/^Bought HOOKR.*Reason \(its own choice\): HEY shows rising use\./);
+    expect(lines.at(-1)).toBe("Bought HOOKR because its use is rising. (Used: HEY Research.)");
+    expect((await h.store.notes("7"))[0].text).toBe("HOOKR usage rose after v2.");
+    expect(h.sent).toHaveLength(1);
+    // Next run it sees the strategy it wrote.
+    const s2 = scripted([], "SUMMARY: Held: nothing new.");
+    await runAgent({ ...h.d, ai: s2.ai }, (await h.store.get("7"))!);
+    expect(s2.asked[0].prompt).toContain("Buy tokens whose real use is rising");
+  });
+
+  it("an autonomous agent may choose not to trade, and Nomad's checks still refuse what doesn't pass", async () => {
+    const s = scripted([["nomad_buy", { symbol: "RUG", reason: "someone said so" }]], "SUMMARY: Researched only; nothing met my strategy.");
+    const h = harness({ ai: s.ai });
+    const lines = await runAgent(h.d, agent({ template: "blank", instructions: "be picky" }));
+    expect(s.results[0]).toMatch(/not among the tokens that passed every check/);
+    expect(h.sent).toHaveLength(0);
+    expect(lines.at(-1)).toBe("No trade this run. Researched only; nothing met my strategy. (Used: HEY Research.)");
   });
 
   it("a Researcher writes a report with its sources and never trades", async () => {

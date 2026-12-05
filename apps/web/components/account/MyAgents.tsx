@@ -506,6 +506,7 @@ const templateLabel = (t: string) => (t === "researcher" ? "Researcher" : t === 
 /** Reading and changing an agent's instructions, both signed by its creator (nobody else can see them). */
 function Instructions({ client, agent }: { client: Client; agent: AgentView }) {
   const [text, setText] = useState<string | null>(null);
+  const [strategy, setStrategy] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const send = async (action: "read" | "instructions", label: string, extra: object = {}) => {
@@ -519,7 +520,9 @@ function Instructions({ client, agent }: { client: Client; agent: AgentView }) {
   const open = async () => {
     setBusy(true);
     try {
-      setText(((await send("read", "read instructions")) as { instructions: string }).instructions);
+      const j = (await send("read", "read instructions")) as { instructions: string; strategy?: string };
+      setStrategy(j.strategy ?? "");
+      setText(j.instructions);
     } catch (e) {
       fail(e);
     } finally {
@@ -554,6 +557,12 @@ function Instructions({ client, agent }: { client: Client; agent: AgentView }) {
       <button type="button" className="acct-primary" onClick={save} disabled={busy || saved}>
         {saved ? "Saved" : busy ? "Saving..." : "Save instructions"}
       </button>
+      {agent.template === "blank" && (
+        <div className="acct-field">
+          <span>Its own strategy</span>
+          <p className="acct-small">{strategy || "None yet. The agent writes and updates this itself as it learns, and reads it at the start of every run."}</p>
+        </div>
+      )}
     </div>
   );
 }

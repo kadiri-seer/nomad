@@ -18,6 +18,8 @@ export type McpStore = {
   moves(id: string, n: number): Promise<{ at: number; text: string; tx?: string; link?: string }[]>;
   schedule(id: string, at: number): Promise<void>;
   unschedule(id: string): Promise<void>;
+  /** An autonomous agent's own strategy is under `strategy:<id>`. */
+  cacheGet?<T>(key: string): Promise<T | null>;
 };
 export type McpDeps = {
   store: McpStore;
@@ -42,7 +44,7 @@ export const TOOLS = [
   {
     name: "agent_details",
     title: "Show an agent",
-    description: "One agent in full: its limits and schedule, its value, what it holds with gains or losses, and its latest moves.",
+    description: "One agent in full: its limits and schedule, its value, the strategy it wrote for itself, what it holds with gains or losses, and its latest moves.",
     inputSchema: { type: "object", properties: agentArg, required: ["agent"], additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false }
   },
@@ -157,11 +159,16 @@ export async function callTool(d: McpDeps, grant: Grant, name: string, args: Jso
   const a = picked;
 
   if (name === "agent_details") {
-    const [p, moves] = await Promise.all([withTimeout(d.portfolio(a).catch(() => null), 10000), d.store.moves(a.id, 10).catch(() => [])]);
+    const [p, moves, strategy] = await Promise.all([
+      withTimeout(d.portfolio(a).catch(() => null), 10000),
+      d.store.moves(a.id, 10).catch(() => []),
+      d.store.cacheGet ? d.store.cacheGet<string>(`strategy:${a.id}`).catch(() => null) : Promise.resolve(null)
+    ]);
     const lines = [
       `${a.name} (#${a.id}), ${kind(a.template)} on ${where(a)}: ${a.status === "active" ? `running every ${a.runEveryHours} hours` : "paused"}.`,
       a.template === "researcher" ? "It researches and writes reports; it never trades." : `Limits: up to ${a.venue === "hyperliquid" ? `$${a.hlPerTradeUsd} of margin` : a.venue === "polymarket" ? `$${a.pmPerTradeUsd}` : `${a.limits.perTradeUsd} USDG`} a trade, ${a.limits.tradesPerDay} trades a day.`,
       `Worth ${worthLine(p)}.`,
+      ...(strategy ? [`Its own strategy (it writes this itself): ${strategy}`] : []),
       ...(p?.holdings.length ? ["Holds:", ...p.holdings.map((h) => `- ${h.symbol}: ${h.valueUsd === null ? "no price now" : usd(h.valueUsd)}${h.changePct !== null ? ` (${pct(h.changePct)} on what it paid)` : ""}`)] : []),
       ...(p?.hyperliquid ? [`Hyperliquid account: ${usd(p.hyperliquid.accountValueUsd)}`, ...p.hyperliquid.positions.map((x) => `- ${x.coin} ${x.side}: ${x.unrealizedPnlUsd >= 0 ? "+" : "-"}${usd(Math.abs(x.unrealizedPnlUsd))}`)] : []),
       ...(moves.length ? ["Latest moves:", ...moves.map((m) => `- ${new Date(m.at).toISOString().slice(0, 16).replace("T", " ")} UTC: ${m.text.slice(0, 300)}`)] : ["No moves yet."])

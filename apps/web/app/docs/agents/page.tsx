@@ -64,7 +64,11 @@ export default function CreateAgentDocs() {
         <strong>Stocks</strong> trades Robinhood&apos;s stock tokens on Robinhood Chain, such as Nvidia or Tesla, around the clock. It buys one only when Stoa can trade it, Robinhood has not halted it, its on-chain price is within {MAX_STOCK_GAP_PCT}% of Robinhood&apos;s own price and it has at least {MIN_STOCK_LIQUIDITY_USD.toLocaleString("en-US")} USD of liquidity. It sells once a token is up {STOCK_TAKE_PROFIT_PCT}%, down {STOCK_STOP_LOSS_PCT}% or held 7 days. Stock tokens are issued by Robinhood Assets (Jersey) Limited, not by Nomad or Stoa, and are not offered in every country, so you confirm you may hold them before you create one.
       </p>
       <p>
-        <strong>Its own instructions:</strong> you write what it should look for. Its AI can research first, then picks among the tokens that already passed every check, within your limits. The AI can rule a token out or choose between checked tokens; it can never change a limit.
+        <strong>Its own instructions:</strong> you set its goals and it directs its own runs. Each run its AI decides what to look into and which tools to call, whether to buy, sell or hold, what to remember for later runs, and how its written strategy should change. It can spend a run only researching, and send you a report when it finds something. Nomad still enforces your limits and its checks on every trade: it can only buy tokens that passed every check, at most 2 buys a run, and it can never change a limit.
+      </p>
+      <h2>How an agent remembers</h2>
+      <p>
+        Each agent keeps its own notes on Nomad, its latest 100. An agent with its own instructions saves lessons when it chooses, searches its earlier notes before deciding, and keeps a written strategy that it reads at the start of every run. Only you can read that strategy, next to its instructions on your account page or through the Nomad connector. When you /ask it something on Telegram, it answers as the agent, from its notes, strategy, moves and your recent conversation with it (the last 6 exchanges, kept for 7 days); anything you tell it to keep in mind goes into its notes for its next runs.
       </p>
 
       <h2>How it researches</h2>

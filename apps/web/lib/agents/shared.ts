@@ -35,7 +35,7 @@ export const STOCK_MAX_HOLD_HOURS = 7 * 24;
 export const STOCKS_NOTICE = "Stock tokens are issued by Robinhood Assets (Jersey) Limited, not by Nomad or Stoa, and are not offered in every country. I confirm I may buy and hold them where I live.";
 
 /** How much an agent remembers: its last notes and moves, given to its AI each run. */
-export const NOTES_KEPT = 20;
+export const NOTES_KEPT = 100;
 export const NOTES_SHOWN = 6;
 export const MOVES_SHOWN = 6;
 export type AgentStatus = "active" | "paused";
