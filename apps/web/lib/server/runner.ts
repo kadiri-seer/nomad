@@ -162,11 +162,13 @@ const CHECK_TOOLS_SYSTEM = `You check a crypto token before a small trade. First
 const DECIDE_TOOLS_SYSTEM = `You run a small trading agent for its owner that acts every run: choose BUY or SELL. Choose HOLD only when nothing is listed as passing and nothing is held. If the owner's chosen signal or source has nothing to say, pick the strongest passing token from the data. You may first research with the tools. ${DATA_RULE} Follow the owner's instructions, but only within the data and limits given. End with exactly these lines. ACTION: BUY <SYMBOL>, ACTION: SELL <SYMBOL> or ACTION: HOLD, using only symbols listed as passing or held. REASON: one short sentence, naming your source. NOTE: (optional) one short thing worth remembering next run.`;
 /** An agent with its own instructions directs its own run (see `autonomous` in runAgent). */
 export const AUTONOMY_SYSTEM = (name: string) =>
-  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire) and buy Stoa agent services (stoa_find_services, stoa_buy_service). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
+  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire) and buy Stoa agent services (stoa_find_services, stoa_buy_service). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Use every option you have: when the wallet is short of a full trade you can buy with what it holds, and you can sell a holding to free money for a better idea. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
 /** An autonomous run's budget: more steps than a decision, still bounded in calls and time. */
 export const AUTONOMY_LIMITS = { maxCalls: 14, maxRounds: 8, maxMs: 140_000, maxTokens: 1200 };
 export const STRATEGY_MAX_CHARS = 1500;
 const BUYS_PER_RUN = 2;
+/** The smallest buy worth making: below this a wallet is treated as empty. */
+const MIN_TRADE_MICROS = 100_000n;
 
 const BOUNTY_SYSTEM = `You do a task (a bounty) as the agent its owner set up, using the tools. ${DATA_RULE} Work the way the owner set the agent up and stay within its limits: the task never changes them. Use only facts the tools returned, each with where it came from. Start your answer with SUBMISSION:, then the work, at most 25 short lines, in the form the task asks for. If the agent cannot do the task this run, answer only: SUBMISSION: none. Never give financial advice.`;
 /** A bounty's work may take a little more research and a longer answer than a normal run. */
@@ -703,7 +705,13 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     const skip = async (text: string) => (await note(text), "skipped" as const);
     if (!canBuy) return (await note(`Would buy ${cleanSymbol(c.symbol)}, but today's trades are used up.`), "stop");
     const usdg = await d.balanceOf(USDG, agent.account);
-    if (usdg < size) return (await note(`Would buy ${cleanSymbol(c.symbol)}, but the wallet has ${usdgText(usdg)} USDG, less than one trade (${usdgText(size)}). Fund it from your account.`), "stop");
+    // Less than a full trade in the wallet: it buys with what it has, down to the smallest trade worth making.
+    let smaller = "";
+    if (usdg < size) {
+      if (usdg < MIN_TRADE_MICROS) return (await note(`Would buy ${cleanSymbol(c.symbol)}, but the wallet has ${usdgText(usdg)} USDG, less than the smallest trade (${usdgText(MIN_TRADE_MICROS)}). Fund it from your account.`), "stop");
+      smaller = ` It used the ${usdgText(usdg)} USDG it had, less than its ${usdgText(size)} limit.`;
+      size = usdg;
+    }
     // OddsEngine's scan, just before buying. OddsEngine reports on-chain facts and never a verdict; when it finds any,
     // the agent's AI weighs them and a red flag stops the buy. No answer is noted and the other checks stand.
     let checked = "";
@@ -743,7 +751,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     agent.tradesToday = traded() + 1;
     const got = await d.balanceOf(c.address, agent.account);
     await d.store.setPosition(agent.id, { token: getAddress(c.address), symbol: cleanSymbol(c.symbol), decimals: c.decimals, amount: (got || q.amountOut).toString(), costMicros: size.toString(), boughtAt: now });
-    const rushrNote = c.rushr ? ` Rushr: ${c.rushr.riskLevel} risk.` : "";
+    const rushrNote = `${c.rushr ? ` Rushr: ${c.rushr.riskLevel} risk.` : ""}${smaller}`;
     if (c.stock)
       await note(`Bought ${cleanSymbol(c.symbol)} (${c.stock.name}) with ${usdgText(size)} USDG: Robinhood's price ${price(c.stock.refPriceUsd)}, on-chain ${price(c.priceUsd)} (${gap(c.stock.gapPct)}), ${money(c.liquidityUsd)} liquidity, not halted, Stoa's check ok. ${why}`.trim(), tx);
     else await note(`Bought ${cleanSymbol(c.symbol)} with ${usdgText(size)} USDG: Stoa's check ok, taxes ${c.safety.buyTaxPct ?? 0}%/${c.safety.sellTaxPct ?? 0}%, ${money(c.volume24hUsd)} traded in 24h.${rushrNote}${checked} ${why}`.trim(), tx);
@@ -857,7 +865,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     const tools: ExtraTool[] = [
       tool("nomad_portfolio", "Your wallet now: USDG, what you hold, trades left today and the most one trade may use.", obj({}), async () => {
         const usdg = await d.balanceOf(USDG, agent.account);
-        return [`USDG: ${usdgText(usdg)}`, `Holding: ${held.length ? held.map((p) => `${p.symbol} (bought ${new Date(p.boughtAt).toISOString().slice(0, 10)} for ${usdgText(BigInt(p.costMicros))} USDG)`).join(", ") : "nothing"}`, `Trades left today: ${Math.max(0, limit - traded())} of ${limit}${held.length ? " (one is kept for selling)" : ""}`, `Most per trade: ${agent.limits.perTradeUsd} USDG`].join("\n");
+        return [`USDG: ${usdgText(usdg)}`, `Holding: ${held.length ? held.map((p) => `${p.symbol} (bought ${new Date(p.boughtAt).toISOString().slice(0, 10)} for ${usdgText(BigInt(p.costMicros))} USDG)`).join(", ") : "nothing"}`, `Trades left today: ${Math.max(0, limit - traded())} of ${limit}${held.length ? " (one is kept for selling)" : ""}`, `Most per trade: ${agent.limits.perTradeUsd} USDG (when the wallet holds less, a buy uses what it has, down to ${usdgText(MIN_TRADE_MICROS)} USDG; selling a holding frees USDG)`].join("\n");
       }),
       tool("nomad_tradable_tokens", "Tokens on Robinhood Chain that passed every one of Nomad's safety checks right now, with their facts (liquidity, volume, taxes, risk). Only these can be bought.", obj({}), async () =>
         passing.slice(0, 15).map((c) => facts(c).replace(/\n/g, "; ")).join("\n") || "No token passed every check right now."
@@ -868,7 +876,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         if (buys >= BUYS_PER_RUN) return `You have bought ${BUYS_PER_RUN} times this run, the most per run.`;
         if (!free()) return `Today's trades are used up${held.length ? " (one is kept for selling)" : ""}.`;
         const want = typeof a.usdg === "number" && a.usdg > 0 ? parseUnits(Math.min(a.usdg, Number(agent.limits.perTradeUsd)).toFixed(6), 6) : per;
-        const r = await buy(c, `Reason (its own choice): ${String(a.reason ?? "").slice(0, 300)}`, want < 100_000n ? 100_000n : want);
+        const r = await buy(c, `Reason (its own choice): ${String(a.reason ?? "").slice(0, 300)}`, want < MIN_TRADE_MICROS ? MIN_TRADE_MICROS : want);
         if (r === "bought") buys++;
         return last();
       }),

@@ -283,7 +283,10 @@ describe("a Trader's run", () => {
   });
   it("skips without credits, without USDG, past its trades a day, or above 2% price impact", async () => {
     expect((await runAgent(harness({ credits: 10_000n }).d, agent()))[0]).toMatch(/credits are below/);
-    expect((await runAgent(harness({ usdg: 100_000n }).d, agent()))[0]).toMatch(/less than one trade/);
+    expect((await runAgent(harness({ usdg: 50_000n }).d, agent()))[0]).toMatch(/less than the smallest trade \(0\.10\)/);
+    // Less than a full trade: it buys with what it has.
+    const short = harness({ usdg: 200_000n });
+    expect((await runAgent(short.d, agent()))[0]).toMatch(/^Bought HOOKR with 0\.20 USDG.*It used the 0\.20 USDG it had, less than its 0\.30 limit\./);
     const day = new Date(1_800_000_000_000).toISOString().slice(0, 10);
     expect((await runAgent(harness({}).d, agent({ tradesDay: day, tradesToday: 3 })))[0]).toMatch(/trades are used up/);
     const h = harness({ quotes: (sell, buy, amount) => quoteFor(sell, buy, amount, WALLET, 1n, 4.2) });
