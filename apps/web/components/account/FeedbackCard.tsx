@@ -3,7 +3,7 @@
  * Questions and feedback to the Nomad team. Sending and reading are signed (no prompt); nothing is fetched until the
  * person taps, so the page loads no slower. The team gets its inbox in the same card and answers there.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FEEDBACK_MAX, feedbackMessage, feedbackPayload, type FeedbackAction, type FeedbackThread } from "@/lib/feedback/shared";
 import type { Client } from "./types";
 
@@ -12,7 +12,6 @@ const when = (t: number) => {
   return `${d.getUTCDate()} ${d.toLocaleString("en-GB", { month: "short", timeZone: "UTC" })}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
 };
 const short = (a: string) => `${a.slice(0, 6)}...${a.slice(-4)}`;
-const STATUS = { open: "Waiting for an answer", answered: "Answered", closed: "Closed" } as const;
 
 export function FeedbackCard({ client }: { client: Client }) {
   const [text, setText] = useState("");
@@ -20,7 +19,7 @@ export function FeedbackCard({ client }: { client: Client }) {
   const [note, setNote] = useState<string | null>(null);
   const [mine, setMine] = useState<FeedbackThread[] | null>(null);
   const [inbox, setInbox] = useState<FeedbackThread[] | null>(null);
-  const [tab, setTab] = useState<"mine" | "inbox">("mine");
+  const [tab, setTab] = useState<"mine" | "inbox">("inbox");
 
   const call = async <T,>(action: FeedbackAction, fields: { text?: string; id?: string } = {}): Promise<T> => {
     const at = Date.now();
@@ -54,10 +53,14 @@ export function FeedbackCard({ client }: { client: Client }) {
       await load();
     });
 
-  const open = inbox?.filter((t) => t.status === "open").length ?? 0;
+  const waiting = inbox?.filter((t) => t.status === "open").length ?? 0;
+  // Opened from a notice's link (…/account#feedback): bring this card into view.
+  useEffect(() => {
+    if (window.location.hash === "#feedback") document.getElementById("feedback")?.scrollIntoView({ block: "start" });
+  }, []);
 
   return (
-    <section className="acct-card">
+    <section className="acct-card" id="feedback">
       <h2 className="acct-h3">Questions and feedback</h2>
       <p className="acct-body">Stuck, or something not working the way you expect? Tell the Nomad team. We answer here, and in Telegram if you linked it.</p>
       <label className="acct-field">
@@ -69,7 +72,7 @@ export function FeedbackCard({ client }: { client: Client }) {
       </button>
       {mine === null && (
         <button type="button" className="acct-quiet" disabled={busy} onClick={() => run(load)}>
-          See your messages
+          {busy ? "Opening..." : "See your messages"}
         </button>
       )}
       {note && <p className="acct-small">{note}</p>}
@@ -78,19 +81,25 @@ export function FeedbackCard({ client }: { client: Client }) {
         <>
           {inbox !== null && (
             <div className="review-tabs" role="tablist">
-              <button type="button" role="tab" aria-selected={tab === "mine"} onClick={() => setTab("mine")}>
-                Yours
-              </button>
               <button type="button" role="tab" aria-selected={tab === "inbox"} onClick={() => setTab("inbox")}>
                 Team inbox
-                {open > 0 && <span className="review-count">{open}</span>}
+                {waiting > 0 && <span className="review-count">{waiting}</span>}
+              </button>
+              <button type="button" role="tab" aria-selected={tab === "mine"} onClick={() => setTab("mine")}>
+                Yours
               </button>
             </div>
           )}
           {tab === "inbox" && inbox !== null ? (
-            <Threads list={inbox} team busy={busy} onReply={(id, t) => run(async () => (await call("answer", { id, text: t }), await load()))} onClose={(id) => run(async () => (await call("close", { id }), await load()))} />
+            <Inbox
+              list={inbox}
+              busy={busy}
+              onRefresh={() => run(load)}
+              onAnswer={(id, t) => run(async () => (await call("answer", { id, text: t }), await load()))}
+              onClose={(id) => run(async () => (await call("close", { id }), await load()))}
+            />
           ) : (
-            <Threads list={mine} busy={busy} onReply={(id, t) => run(async () => (await call("reply", { id, text: t }), await load()))} />
+            <Mine list={mine} busy={busy} onReply={(id, t) => run(async () => (await call("reply", { id, text: t }), await load()))} />
           )}
         </>
       )}
@@ -98,59 +107,141 @@ export function FeedbackCard({ client }: { client: Client }) {
   );
 }
 
-function Threads({ list, team, busy, onReply, onClose }: { list: FeedbackThread[]; team?: boolean; busy: boolean; onReply(id: string, text: string): void; onClose?(id: string): void }) {
-  if (!list.length) return <p className="acct-small">{team ? "No messages yet." : "You haven't sent anything yet."}</p>;
+/** "5 min ago", "3 h ago", "2 days ago", then the date. */
+const ago = (t: number) => {
+  const m = Math.max(0, Math.round((Date.now() - t) / 60_000));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 24 * 60) return `${Math.round(m / 60)} h ago`;
+  if (m < 7 * 24 * 60) return `${Math.round(m / 1440)} day${Math.round(m / 1440) > 1 ? "s" : ""} ago`;
+  return when(t).replace(/, .*$/, "");
+};
+/** The newest thing the other side said: what the row shows. */
+const latest = (t: FeedbackThread, from: "you" | "team") => [...t.posts].reverse().find((p) => p.by === from) ?? t.posts[t.posts.length - 1];
+const FILTERS = [
+  { key: "open", label: "Waiting" },
+  { key: "answered", label: "Answered" },
+  { key: "closed", label: "Closed" }
+] as const;
+
+/** The team's inbox: one filter at a time, each person's threads together, one conversation open at a time. */
+function Inbox({ list, busy, onRefresh, onAnswer, onClose }: { list: FeedbackThread[]; busy: boolean; onRefresh(): void; onAnswer(id: string, text: string): void; onClose(id: string): void }) {
+  const [filter, setFilter] = useState<FeedbackThread["status"]>(list.some((t) => t.status === "open") ? "open" : "answered");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const shown = list.filter((t) => t.status === filter).sort((a, b) => b.last - a.last);
+  const people = new Map<string, FeedbackThread[]>();
+  for (const t of shown) people.set(t.account, [...(people.get(t.account) ?? []), t]);
+  const count = (k: FeedbackThread["status"]) => list.filter((t) => t.status === k).length;
   return (
-    <div className="fb-threads">
-      {list.map((t) => (
-        <Thread key={t.id} t={t} team={team} busy={busy} onReply={onReply} onClose={onClose} />
+    <div className="fb-inbox">
+      <div className="fb-bar">
+        <div className="fb-filters" role="tablist" aria-label="Show">
+          {FILTERS.map((f) => (
+            <button key={f.key} type="button" role="tab" aria-selected={filter === f.key} onClick={() => (setFilter(f.key), setOpenId(null))}>
+              {f.label} <span>{count(f.key)}</span>
+            </button>
+          ))}
+        </div>
+        <button type="button" className="fb-refresh" disabled={busy} onClick={onRefresh}>
+          {busy ? "..." : "Refresh"}
+        </button>
+      </div>
+      {!shown.length && <p className="acct-small">{filter === "open" ? "Nothing waiting. All caught up." : "Nothing here."}</p>}
+      {[...people.entries()].map(([account, threads]) => (
+        <section key={account} className="fb-person">
+          <header className="fb-person-head">
+            <span className="fb-who">{short(account)}</span>
+            <span className="fb-meta">
+              {threads.some((t) => t.via === "telegram") ? "Telegram · " : ""}
+              {threads.length > 1 ? `${threads.length} conversations` : "1 conversation"}
+            </span>
+          </header>
+          {threads.map((t) => (
+            <Row key={t.id} t={t} side="you" open={openId === t.id} onToggle={() => setOpenId(openId === t.id ? null : t.id)}>
+              <Conversation t={t} team />
+              {t.status !== "closed" && <Answer busy={busy} label="Answer" onSend={(text) => onAnswer(t.id, text)} onClose={() => onClose(t.id)} />}
+            </Row>
+          ))}
+        </section>
       ))}
     </div>
   );
 }
 
-function Thread({ t, team, busy, onReply, onClose }: { t: FeedbackThread; team?: boolean; busy: boolean; onReply(id: string, text: string): void; onClose?(id: string): void }) {
-  const [reply, setReply] = useState("");
-  const first = t.posts[0]?.text ?? "";
+/** An account's own threads, newest first, one open at a time. */
+function Mine({ list, busy, onReply }: { list: FeedbackThread[]; busy: boolean; onReply(id: string, text: string): void }) {
+  const [openId, setOpenId] = useState<string | null>(list.find((t) => t.status === "answered")?.id ?? null);
+  if (!list.length) return <p className="acct-small">You haven&apos;t sent anything yet.</p>;
   return (
-    <details className="acct-details fb-thread" open={team ? t.status === "open" : t.status === "answered"}>
-      <summary>
-        <span className="fb-first">{first.length > 80 ? `${first.slice(0, 77)}...` : first}</span>
-        <span className={`fb-status fb-${t.status}`}>
-          {team ? `${short(t.account)}${t.via === "telegram" ? ", Telegram" : ""}. ` : ""}
-          {STATUS[t.status]}
+    <div className="fb-inbox">
+      {[...list]
+        .sort((a, b) => b.last - a.last)
+        .map((t) => (
+          <Row key={t.id} t={t} side={t.status === "answered" ? "team" : "you"} open={openId === t.id} onToggle={() => setOpenId(openId === t.id ? null : t.id)}>
+            <Conversation t={t} />
+            {t.status !== "closed" && <Answer busy={busy} label="Reply" onSend={(text) => onReply(t.id, text)} />}
+          </Row>
+        ))}
+    </div>
+  );
+}
+
+/** One conversation as a row: the newest line, when, and its state. Opens in place. */
+function Row({ t, side, open, onToggle, children }: { t: FeedbackThread; side: "you" | "team"; open: boolean; onToggle(): void; children: React.ReactNode }) {
+  const p = latest(t, side);
+  return (
+    <div className={`fb-row${open ? " fb-row-open" : ""}`}>
+      <button type="button" className="fb-row-head" aria-expanded={open} onClick={onToggle}>
+        <span className={`fb-dot fb-${t.status}`} aria-hidden />
+        <span className="fb-preview">{p.text}</span>
+        <span className="fb-when">
+          {ago(t.last)}
+          {t.posts.length > 1 ? ` · ${t.posts.length} messages` : ""}
         </span>
-      </summary>
+      </button>
+      {open && <div className="fb-body">{children}</div>}
+    </div>
+  );
+}
+
+function Conversation({ t, team }: { t: FeedbackThread; team?: boolean }) {
+  return (
+    <div className="fb-convo">
       {t.posts.map((p, i) => (
-        <div key={i} className={`fb-post fb-${p.by}`}>
-          <span className="acct-small">{p.by === "team" ? "Nomad team" : team ? "Them" : "You"}, {when(p.at)}</span>
+        <div key={i} className={`fb-bubble fb-${p.by}`}>
+          <span className="fb-by">
+            {p.by === "team" ? "Nomad team" : team ? short(t.account) : "You"} · {when(p.at)}
+          </span>
           <p>{p.text}</p>
         </div>
       ))}
-      {t.status !== "closed" && (
-        <>
-          <label className="acct-field">
-            <span>{team ? "Answer" : "Reply"}</span>
-            <textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={3} maxLength={FEEDBACK_MAX} />
-          </label>
-          <button
-            type="button"
-            className="acct-secondary"
-            disabled={busy || !reply.trim()}
-            onClick={() => {
-              onReply(t.id, reply);
-              setReply("");
-            }}
-          >
-            {team ? "Send answer" : "Send reply"}
+    </div>
+  );
+}
+
+function Answer({ busy, label, onSend, onClose }: { busy: boolean; label: string; onSend(text: string): void; onClose?(): void }) {
+  const [text, setText] = useState("");
+  return (
+    <div className="fb-answer">
+      <textarea aria-label={label} value={text} onChange={(e) => setText(e.target.value)} rows={4} maxLength={FEEDBACK_MAX} placeholder={`${label}...`} />
+      <div className="fb-answer-actions">
+        {onClose && (
+          <button type="button" className="acct-quiet" disabled={busy} onClick={onClose}>
+            Close without answering
           </button>
-          {team && onClose && (
-            <button type="button" className="acct-quiet" disabled={busy} onClick={() => onClose(t.id)}>
-              Close without answering
-            </button>
-          )}
-        </>
-      )}
-    </details>
+        )}
+        <button
+          type="button"
+          className="acct-secondary"
+          disabled={busy || !text.trim()}
+          onClick={() => {
+            onSend(text);
+            setText("");
+          }}
+        >
+          {label === "Answer" ? "Send answer" : "Send reply"}
+        </button>
+      </div>
+    </div>
   );
 }

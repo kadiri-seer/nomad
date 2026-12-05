@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { scanText } from "@nomad/security";
 import type { RedisLike } from "../redis";
 import { FEEDBACK_MAX, type FeedbackThread } from "../feedback/shared";
+import { WEBSITE } from "../site";
 
 const THREAD = (id: string) => `nomad:fb:${id}`;
 const ALL = "nomad:fb:all";
@@ -60,10 +61,15 @@ export function feedback(d: FeedbackDeps) {
     if (n === 1) await d.redis.cmd(["EXPIRE", k, 2 * 86_400]);
     return n > FEEDBACK_PER_DAY;
   };
-  const tellTeam = async (account: string, text: string, kind: "new" | "reply") => {
+  /** One clear notice per message: who, from where, how many of theirs are waiting, the message, and where to answer. */
+  const tellTeam = async (account: string, text: string, kind: "new" | "reply", via: "site" | "telegram" = "site") => {
     if (!d.notify) return;
+    const theirs = await list(OF(account), 30).catch(() => []);
+    const waiting = theirs.filter((t) => t.status === "open").length;
     const head = kind === "new" ? `New message from ${short(account)}` : `${short(account)} replied`;
-    for (const t of d.team) await d.notify(t, `${head}:\n\n${clip(text, 1200)}\n\nAnswer it in Questions and feedback on your account page.`).catch(() => undefined);
+    const meta = [via === "telegram" ? "sent from Telegram" : "sent from the site", waiting > 1 ? `${waiting} of theirs waiting` : ""].filter(Boolean).join(" · ");
+    const body = `${head}\n${meta}\n\n${clip(text, 1200)}\n\nAnswer: ${WEBSITE}/account#feedback`;
+    for (const t of d.team) await d.notify(t, body).catch(() => undefined);
   };
 
   return {
@@ -74,7 +80,7 @@ export function feedback(d: FeedbackDeps) {
       const now = d.now();
       const thread: FeedbackThread = { id: randomBytes(9).toString("base64url"), account: account.toLowerCase(), at: now, last: now, status: "open", posts: [{ at: now, by: "you", text: t }], via };
       await put(thread);
-      await tellTeam(account, t, "new");
+      await tellTeam(account, t, "new", via);
       return thread;
     },
 
@@ -88,7 +94,7 @@ export function feedback(d: FeedbackDeps) {
       thread.last = d.now();
       thread.status = "open";
       await put(thread);
-      await tellTeam(account, t, "reply");
+      await tellTeam(account, t, "reply", thread.via);
       return thread;
     },
 

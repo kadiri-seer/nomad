@@ -20,7 +20,7 @@ describe("questions and feedback", () => {
     const th = await t.f.send(A, "  My agents only hold. Am I doing something wrong?  ");
     expect(th.posts[0].text).toBe("My agents only hold. Am I doing something wrong?");
     expect(t.told[0]).toMatchObject({ to: TEAM });
-    expect(t.told[0].text).toMatch(/^New message from 0x1111\.\.\.1111:\n\nMy agents only hold/);
+    expect(t.told[0].text).toMatch(/^New message from 0x1111\.\.\.1111\nsent from the site\n\nMy agents only hold[\s\S]*\n\nAnswer: https:\/\/www\.thenomad\.website\/account#feedback$/);
     t.tick();
     await t.f.answer(th.id, "They now act every run.");
     expect(t.told[1]).toEqual({ to: A, text: expect.stringMatching(/^The Nomad team answered your message:\n\nThey now act every run\./) });
