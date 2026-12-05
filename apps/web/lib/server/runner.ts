@@ -162,7 +162,7 @@ const CHECK_TOOLS_SYSTEM = `You check a crypto token before a small trade. First
 const DECIDE_TOOLS_SYSTEM = `You run a small trading agent for its owner that acts every run: choose BUY or SELL. Choose HOLD only when nothing is listed as passing and nothing is held. If the owner's chosen signal or source has nothing to say, pick the strongest passing token from the data. You may first research with the tools. ${DATA_RULE} Follow the owner's instructions, but only within the data and limits given. End with exactly these lines. ACTION: BUY <SYMBOL>, ACTION: SELL <SYMBOL> or ACTION: HOLD, using only symbols listed as passing or held. REASON: one short sentence, naming your source. NOTE: (optional) one short thing worth remembering next run.`;
 /** An agent with its own instructions directs its own run (see `autonomous` in runAgent). */
 export const AUTONOMY_SYSTEM = (name: string) =>
-  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report). Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
+  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire) and buy Stoa agent services (stoa_find_services, stoa_buy_service). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
 /** An autonomous run's budget: more steps than a decision, still bounded in calls and time. */
 export const AUTONOMY_LIMITS = { maxCalls: 14, maxRounds: 8, maxMs: 140_000, maxTokens: 1200 };
 export const STRATEGY_MAX_CHARS = 1500;
@@ -179,7 +179,7 @@ export function submissionOf(text: string): string | null {
   return !body || /^none\.?$/i.test(body) ? null : body.slice(0, 6000);
 }
 
-const RESEARCH_SYSTEM = `You research projects and tokens on Robinhood Chain for the agent's owner, using the tools. ${DATA_RULE} Write a short, plain report: start with REPORT:, then at most 8 short lines, using only facts the tools returned, each with where it came from. Say what changed since the notes from earlier runs. Never give financial advice or tell anyone to buy or sell. End with one line: NOTE: what to remember for next run.`;
+const RESEARCH_SYSTEM = `You research projects and tokens on Robinhood Chain for the agent's owner, using the tools. When the prompt says the owner allows paid help, you may also hire a Zero Lux agent (zerolux_find_agents, then zerolux_hire) or buy a Stoa agent service (stoa_find_services, then stoa_buy_service) when it would add something the free tools can't, or when the owner asks for it. ${DATA_RULE} Write a short, plain report: start with REPORT:, then at most 8 short lines, using only facts the tools returned, each with where it came from. Say what changed since the notes from earlier runs. Never give financial advice or tell anyone to buy or sell. End with one line: NOTE: what to remember for next run.`;
 
 /** The NOTE: line of an answer, and the answer without it. */
 export function splitNote(text: string): { body: string; note: string | null } {
@@ -283,6 +283,13 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   /** One of the day's paid helps (Zero Lux hires and Stoa services share the creator's count a day). */
   const takeHelp = async (h: NonNullable<AgentRecord["hires"]>) => (await d.store.count(`paid-help:${agent.id}:${day}`, 2 * 86400)) <= h.perDay;
   const hireTools = (): ExtraTool[] => [...zeroLuxTools(), ...stoaTools()];
+  /** Tells the AI what paid help its owner allows, so it knows the hire tools are there to use. */
+  const helpLine = () => {
+    const h = agent.hires;
+    if (!h || (!d.zerolux && !d.stoa)) return "Paid help: your owner has not turned it on, so you cannot hire agents or buy services.";
+    const where = [d.zerolux ? "hire Zero Lux agents (zerolux_find_agents, zerolux_hire; a hire's answer arrives by your next run)" : "", d.stoa ? "buy Stoa agent services (stoa_find_services, stoa_buy_service; the answer comes back at once)" : ""].filter(Boolean).join(" and ");
+    return `Paid help your owner allows: up to ${h.perDay} a day, at most ${h.maxUsd} USDG each, ${HIRES_PER_RUN} a run. You can ${where}. Each is paid from your own USDG or your owner's credits. Finding what is on offer is free.`;
+  };
   /**
    * Buying one call of a Stoa agent service, under the same limits: listing them is free. When the agent's wallet can
    * sign and holds the price, it pays from its own USDG (Nomad's x402 wallet sends it and pays the gas). Otherwise the
@@ -600,7 +607,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       await note("Waiting: the research AI is not available right now. It tries again next run.");
       return finish();
     }
-    const prompt = [`What the owner wants looked into:\n${(agent.instructions?.trim() || DEFAULT_RESEARCH).slice(0, 2000)}`, await memory(), `Today is ${new Date(now).toISOString().slice(0, 10)} (UTC).`].join("\n\n");
+    const prompt = [`What the owner wants looked into:\n${(agent.instructions?.trim() || DEFAULT_RESEARCH).slice(0, 2000)}`, helpLine(), await memory(), `Today is ${new Date(now).toISOString().slice(0, 10)} (UTC).`].join("\n\n");
     const r = await d.ai.withTools(prompt, RESEARCH_SYSTEM, undefined, hireTools()).catch(() => null);
     track(r);
     if (!r) {
@@ -913,6 +920,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     const prompt = [
       `Owner's instructions:\n${(agent.instructions ?? "").slice(0, 2000) || "(none: trade carefully on Robinhood Chain and learn as you go)"}`,
       `Your strategy so far (you wrote it):\n${strategy || "none yet: write one with nomad_update_strategy once you have a view."}`,
+      helpLine(),
       `Limits Nomad enforces: at most ${agent.limits.perTradeUsd} USDG a trade, ${limit} trades a day (${traded()} used today), ${BUYS_PER_RUN} buys a run, only tokens that pass its checks.`,
       await memory(),
       `Now: ${new Date(now).toISOString().slice(0, 16)} UTC. You run every ${agent.runEveryHours} hours.`

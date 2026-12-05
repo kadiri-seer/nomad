@@ -229,6 +229,23 @@ describe("Stoa agent services: an agent's run", () => {
     expect(notes.join("\n")).toMatch(/Bought one call of Stoa service Stoa trade brief \(example\) for 0\.01 USDG/);
   });
 
+  it("tells an agent with its own instructions what paid help it may use, and lets it buy on its own", async () => {
+    const h = harness({ asks: [{ id: "ed1bd215" }] });
+    const prompts: string[] = [];
+    const withTools = h.d.ai!.withTools!;
+    h.d.ai = { ...h.d.ai!, withTools: async (p, s, l, extra) => (prompts.push(`${s}\n${p}`), withTools(p, s, l, extra)) };
+    await runAgent(h.d, agent({ template: "blank", instructions: "use paid research" }));
+    expect(prompts[0]).toMatch(/Paid help your owner allows: up to 2 a day, at most 0\.25 USDG each/);
+    expect(prompts[0]).toMatch(/buy Stoa agent services \(stoa_find_services, stoa_buy_service/);
+    expect(h.bought).toEqual(["ed1bd215"]);
+    const off = harness({});
+    const offPrompts: string[] = [];
+    const w2 = off.d.ai!.withTools!;
+    off.d.ai = { ...off.d.ai!, withTools: async (p, s, l, extra) => (offPrompts.push(p), w2(p, s, l, extra)) };
+    await runAgent(off.d, agent({ template: "researcher", hires: undefined })).catch(() => undefined);
+    expect(offPrompts[0] ?? "").toMatch(/your owner has not turned it on|^$/);
+  });
+
   it("gives credits back when nothing was paid, keeps them when the payment went through, and shares the day's count with hires", async () => {
     const unpaid = harness({ buy: () => ({ status: "failed", reason: "Stoa did not answer.", paid: false }), asks: [{ id: "ed1bd215" }] });
     await runAgent(unpaid.d, agent());
