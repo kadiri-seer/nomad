@@ -22,9 +22,16 @@ export function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS });
 }
 
-/** No server-to-client stream: each request gets its whole answer in the response. */
-export function GET() {
-  return new Response("Use POST.", { status: 405, headers: { ...CORS, allow: "POST, OPTIONS" } });
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nomad connector</title>
+<style>body{font:16px/1.55 system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;padding:48px 22px;color:#141412;background:#efede6}h1{font-size:24px;margin:0 0 10px}code{background:#fff;border:1px solid #d9d6cc;border-radius:8px;padding:10px 12px;display:block;margin:14px 0;word-break:break-all;font-size:15px}p,li{color:#3d3b36}ol{padding-left:20px}a{color:#1d5cff}@media(prefers-color-scheme:dark){body{background:#141412;color:#efede6}p,li{color:#c9c6bc}code{background:#1f1f1c;border-color:#34332f;color:#efede6}}</style></head>
+<body><h1>This is Nomad's connector address</h1><p>It isn't a page to open. Paste it into ChatGPT or Claude to manage your Nomad agents from chat:</p><code>${WEBSITE}/mcp</code>
+<ol><li><strong>Claude:</strong> Settings, Connectors, Add custom connector.</li><li><strong>ChatGPT:</strong> Settings, Apps, Advanced settings, Developer mode, then Create app.</li></ol>
+<p>You'll sign in with Google and tap Allow. It can see and manage your agents, never move your money.</p><p><a href="${WEBSITE}/account">Go to your Nomad account</a></p></body></html>`;
+
+/** In a browser: a page saying what this address is. For apps: no server-to-client stream, so 405. */
+export function GET(req: Request) {
+  if ((req.headers.get("accept") ?? "").includes("text/html")) return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
+  return new Response("Use POST.", { status: 405, headers: { ...CORS, allow: "POST, OPTIONS", "content-type": "text/plain; charset=utf-8" } });
 }
 
 export async function POST(req: Request) {
