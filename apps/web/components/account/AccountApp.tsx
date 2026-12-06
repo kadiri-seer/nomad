@@ -11,7 +11,7 @@ import { PrivyProvider, usePrivy, useWallets } from "@privy-io/react-auth";
 import { formatUnits, parseAbi, parseUnits, type Address } from "viem";
 import { MIN_TOPUP_USDG, PRIVY_APP_ID, PAYMASTER, NOMAD, USDG } from "@/lib/accounts/chain";
 import { AGENTS_CONTRACT } from "@/lib/economy";
-import { AGENT_FEE_BURN_BPS, AGENT_FEE_USD, DEFAULT_RESEARCH, DEFAULT_RUN_EVERY_HOURS, DEFAULT_STOCKS, MAX_STOCK_GAP_PCT, registerMessage, RUN_EVERY_HOURS, STOCK_STOP_LOSS_PCT, STOCK_TAKE_PROFIT_PCT, STOCKS_NOTICE, type Template } from "@/lib/agents/shared";
+import { AGENT_FEE_BURN_BPS, AGENT_FEE_USD, DEFAULT_RESEARCH, DEFAULT_RUN_EVERY_HOURS, DEFAULT_STOCKS, MAX_STOCK_GAP_PCT, registerMessage, everyLabel, runEveryOptions, STOCK_STOP_LOSS_PCT, STOCK_TAKE_PROFIT_PCT, STOCKS_NOTICE, type Template } from "@/lib/agents/shared";
 import { grantSession, newSalt } from "@/lib/agents/wallet";
 import { betaMessage, CREATE_BETA_ONLY } from "@/lib/agents/beta";
 import { MyAgents } from "./MyAgents";
@@ -461,6 +461,8 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
   const [perDay, setPerDay] = useState(3);
   const [every, setEvery] = useState<number>(DEFAULT_RUN_EVERY_HOURS);
   const [burnBps, setBurnBps] = useState<bigint | null>(null);
+  // 15 minutes is only for an agent with its own instructions: another kind falls back to the default.
+  const schedule = runEveryOptions(template).includes(every) ? every : DEFAULT_RUN_EVERY_HOURS;
   const burnedOf = (f: bigint) => (f * (burnBps ?? 0n)) / 10_000n;
   // `fee` is what creating costs in $NOMAD: the contract's own fee while it has one, otherwise $5 at Stoa's price now.
   const [fee, setFee] = useState<bigint | null>(null);
@@ -551,7 +553,7 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
             tradesPerDay: perDay,
             ...(own ? { instructions: own } : {}),
             ...(stocks ? { stocksConfirmed: true } : {}),
-            runEveryHours: every,
+            runEveryHours: schedule,
             sessionEntityId: grant.entityId,
             sessionDeadline: grant.deadline,
             deferredAction: grant.deferredAction,
@@ -641,10 +643,10 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
       )}
       <label className="acct-field">
         <span>How often it runs</span>
-        <select value={every} onChange={(e) => setEvery(Number(e.target.value))}>
-          {RUN_EVERY_HOURS.map((h) => (
+        <select value={schedule} onChange={(e) => setEvery(Number(e.target.value))}>
+          {runEveryOptions(template).map((h) => (
             <option key={h} value={h}>
-              {h === 1 ? "Every hour" : h === 24 ? "Once a day" : `Every ${h} hours`}
+              {everyLabel(h)}
             </option>
           ))}
         </select>

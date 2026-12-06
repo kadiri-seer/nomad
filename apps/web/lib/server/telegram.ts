@@ -13,6 +13,7 @@ import { getAddress, isAddress, type Address, type Hex } from "viem";
 import type { RedisLike } from "../redis";
 import { scanText } from "@nomad/security";
 import type { AgentRecord, Move, Position, Template } from "../agents/shared";
+import { everyText } from "../agents/shared";
 import type { Market, Safety, StockToken, StoaToken, TokenMarket } from "./stoa";
 
 const CODE = (c: string) => `nomad:tg:code:${c}`;
@@ -458,7 +459,7 @@ async function agents(d: BotDeps, account: Address) {
   const rows = await Promise.all(
     list.map(async (a, i) => {
       const [bal, last] = await Promise.all([d.usdg(a.account).catch(() => null), d.agents!.moves(a.id, 1).catch(() => [] as Move[])]);
-      const status = a.status === "active" ? `active, runs every ${a.runEveryHours} hours` : "paused";
+      const status = a.status === "active" ? `active, runs every ${everyText(a.runEveryHours)}` : "paused";
       return [`${i + 1}. ${a.name}  (${KIND[a.template] ?? a.template}, ${status})`, `   Wallet: ${bal === null ? "n/a" : `${bal.toFixed(2)} USDG`}. Last move ${last[0] ? ago(d.now() - last[0].at) : "none yet"}.`].join("\n");
     })
   );
@@ -542,7 +543,7 @@ async function recordOf(d: BotDeps, a: AgentRecord) {
     d.agents!.cacheGet ? d.agents!.cacheGet<string>(`strategy:${a.id}`).catch(() => null) : Promise.resolve(null)
   ]);
   return [
-    `Agent: ${a.name}, a ${KIND[a.template] ?? a.template} agent, ${a.status}, runs every ${a.runEveryHours} hours.`,
+    `Agent: ${a.name}, a ${KIND[a.template] ?? a.template} agent, ${a.status}, runs every ${everyText(a.runEveryHours)}.`,
     a.instructions ? `Its creator's instructions: ${clip(a.instructions, 600)}` : "",
     strategy ? `The strategy it wrote for itself: ${clip(strategy, 800)}` : "",
     held.length ? `It holds: ${held.map((p) => `${p.symbol} (bought ${ago(d.now() - p.boughtAt)} for ${(Number(p.costMicros) / 1e6).toFixed(2)} USD)`).join(", ")}.` : "It holds no tokens.",
@@ -611,7 +612,7 @@ async function runNow(d: BotDeps, a: AgentRecord) {
 }
 
 async function resume(d: BotDeps, a: AgentRecord) {
-  if (a.status === "active") return `${a.name} is already running every ${a.runEveryHours} hours.`;
+  if (a.status === "active") return `${a.name} is already running every ${everyText(a.runEveryHours)}.`;
   a.status = "active";
   await d.agents!.save(a);
   await d.agents!.schedule(a.id, d.now());

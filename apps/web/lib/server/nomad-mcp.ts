@@ -5,7 +5,7 @@
  */
 import type { Address } from "viem";
 import type { AgentRecord } from "../agents/shared";
-import { MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, validLimits } from "../agents/shared";
+import { everyText, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, validLimits } from "../agents/shared";
 import type { RedisLike } from "../redis";
 import type { Portfolio } from "./agent-portfolio";
 import type { Grant } from "./oauth";
@@ -129,7 +129,7 @@ export async function callTool(d: McpDeps, grant: Grant, name: string, args: Jso
       })
     );
     const text = rows
-      .map(({ a, p, last }) => `${a.name} (#${a.id}): ${kind(a.template)}, ${a.status === "active" ? `running every ${a.runEveryHours} hours` : "paused"}, on ${where(a)}. Worth ${worthLine(p)}.${last ? ` Latest: ${last.text.slice(0, 220)}` : ""}`)
+      .map(({ a, p, last }) => `${a.name} (#${a.id}): ${kind(a.template)}, ${a.status === "active" ? `running every ${everyText(a.runEveryHours)}` : "paused"}, on ${where(a)}. Worth ${worthLine(p)}.${last ? ` Latest: ${last.text.slice(0, 220)}` : ""}`)
       .join("\n\n");
     return ok(text, {
       agents: rows.map(({ a, p, last }) => ({
@@ -165,7 +165,7 @@ export async function callTool(d: McpDeps, grant: Grant, name: string, args: Jso
       d.store.cacheGet ? d.store.cacheGet<string>(`strategy:${a.id}`).catch(() => null) : Promise.resolve(null)
     ]);
     const lines = [
-      `${a.name} (#${a.id}), ${kind(a.template)} on ${where(a)}: ${a.status === "active" ? `running every ${a.runEveryHours} hours` : "paused"}.`,
+      `${a.name} (#${a.id}), ${kind(a.template)} on ${where(a)}: ${a.status === "active" ? `running every ${everyText(a.runEveryHours)}` : "paused"}.`,
       a.template === "researcher" ? "It researches and writes reports; it never trades." : `Limits: up to ${a.venue === "hyperliquid" ? `$${a.hlPerTradeUsd} of margin` : a.venue === "polymarket" ? `$${a.pmPerTradeUsd}` : `${a.limits.perTradeUsd} USDG`} a trade, ${a.limits.tradesPerDay} trades a day.`,
       `Worth ${worthLine(p)}.`,
       ...(strategy ? [`Its own strategy (it writes this itself): ${strategy}`] : []),
@@ -195,7 +195,7 @@ export async function callTool(d: McpDeps, grant: Grant, name: string, args: Jso
   }
 
   if (name === "resume_agent") {
-    if (a.status === "active") return ok(`${a.name} is already running every ${a.runEveryHours} hours.`);
+    if (a.status === "active") return ok(`${a.name} is already running every ${everyText(a.runEveryHours)}.`);
     a.status = "active";
     await d.store.save(a);
     await d.store.schedule(a.id, d.now());

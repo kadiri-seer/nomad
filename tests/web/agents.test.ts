@@ -11,7 +11,7 @@ import { gemini } from "../../apps/web/lib/server/gemini";
 import { cappedOddsEngine, checkDollarFee } from "../../apps/web/lib/server/agent-api";
 import { verifyGithubToken } from "../../apps/web/lib/server/github-oidc";
 import { idlexPayer, runnerSecret, sessionKey, sessionSigner } from "../../apps/web/lib/server/runner-keys";
-import { buildCandidates, cleanSymbol, parseDecision, passesChecks, reportOf, runAgent, splitNote, swapCalls, tick, type Candidate, type RunnerDeps } from "../../apps/web/lib/server/runner";
+import { buildCandidates, cleanSymbol, nextRunIn, parseDecision, passesChecks, reportOf, runAgent, splitNote, swapCalls, tick, type Candidate, type RunnerDeps } from "../../apps/web/lib/server/runner";
 import { classifyAgentMove } from "../../apps/web/lib/server/sponsor";
 import type { Quote } from "../../apps/web/lib/server/stoa";
 import { stoaSwap } from "../../apps/web/lib/accounts/stoa-swap";
@@ -551,6 +551,34 @@ describe("research, reports and memory", () => {
     const s2 = scripted([], "SUMMARY: Held: nothing new.");
     await runAgent({ ...h.d, ai: s2.ai }, (await h.store.get("7"))!);
     expect(s2.asked[0].prompt).toContain("Buy tokens whose real use is rising");
+  });
+
+  it("an autonomous run that stops partway says why and keeps what it did; its prompt carries its runtime", async () => {
+    const asked: string[] = [];
+    const ai: RunnerDeps["ai"] = {
+      name: "Gemini",
+      ask: async () => "plain",
+      problem: () => "Google's AI was too busy to answer (rate limited)",
+      withTools: async (prompt, _s, _l, extra) => {
+        asked.push(prompt);
+        await extra!.find((x) => x.declaration.name === "nomad_buy")!.run({ symbol: "HOOKR", reason: "rising use" });
+        return { text: "", used: ["Nomad"], calls: [{ service: "Nomad", tool: "nomad_buy", ok: true } as never], stopped: "Google's AI was too busy to answer (rate limited)" };
+      }
+    };
+    const h = harness({ ai });
+    const lines = await runAgent(h.d, agent({ template: "blank", instructions: "x".repeat(3900), runEveryHours: 0.25 }));
+    expect(asked[0]).toContain("x".repeat(3900));
+    expect(asked[0]).toMatch(/Your runtime: you run every 15 minutes\. This run allows up to 14 tool calls over 8 rounds/);
+    expect(asked[0]).toMatch(/latest 1000.*up to 3000 characters/);
+    expect(h.sent).toHaveLength(1);
+    expect(lines.at(-1)).toBe("Its AI stopped partway: Google's AI was too busy to answer (rate limited), after 1 tool calls. What it did before that stands.");
+    const none = harness({ ai: { ...ai, withTools: async () => null } });
+    expect((await runAgent(none.d, agent({ template: "blank", instructions: "x" }))).at(-1)).toBe("Its AI did not answer this run: Google's AI was too busy to answer (rate limited), so it did nothing. It tries again next run.");
+  });
+
+  it("a 15-minute agent is due again before the next wake", () => {
+    expect(nextRunIn(0.25)).toBe(10 * 60_000);
+    expect(nextRunIn(6)).toBe(6 * 3_600_000);
   });
 
   it("an autonomous agent may choose not to trade, and Nomad's checks still refuse what doesn't pass", async () => {

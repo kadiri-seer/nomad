@@ -30,6 +30,8 @@ import {
   STOCK_TAKE_PROFIT_PCT,
   MAX_PRICE_IMPACT_PCT,
   NOTES_KEPT,
+  INSTRUCTIONS_MAX,
+  everyText,
   MAX_TAX_PCT,
   MIN_LIQUIDITY_USD,
   MIN_RUN_CREDITS_MICROS,
@@ -97,7 +99,9 @@ export type RunnerDeps = {
     ask(prompt: string, system: string): Promise<string | null>;
     /** What its answers have cost so far, in micro-USD; each run is charged its own share. */
     spentMicros?(): number;
-    withTools?(prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]): Promise<{ text: string; used: string[]; calls?: ToolCallRecord[]; model?: string | null } | null>;
+    withTools?(prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]): Promise<{ text: string; used: string[]; calls?: ToolCallRecord[]; model?: string | null; stopped?: string } | null>;
+    /** Why its last request failed, if it did. */
+    problem?(): string | null;
   };
   /**
    * The bounties an agent has entered and not yet handed in (it works on the first each run), and handing work in,
@@ -164,9 +168,14 @@ const DECIDE_TOOLS_SYSTEM = `You run a small trading agent for its owner that ac
 export const AUTONOMY_SYSTEM = (name: string) =>
   `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire) and buy Stoa agent services (stoa_find_services, stoa_buy_service). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Use every option you have: when the wallet is short of a full trade you can buy with what it holds, and you can sell a holding to free money for a better idea. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
 /** An autonomous run's budget: more steps than a decision, still bounded in calls and time. */
-export const AUTONOMY_LIMITS = { maxCalls: 14, maxRounds: 8, maxMs: 140_000, maxTokens: 1200 };
-export const STRATEGY_MAX_CHARS = 1500;
+export const AUTONOMY_LIMITS = { maxCalls: 14, maxRounds: 8, maxMs: 120_000, maxTokens: 4000 };
+export const STRATEGY_MAX_CHARS = 3000;
 const BUYS_PER_RUN = 2;
+/**
+ * When the next run is due. Nomad's schedule wakes every 15 minutes, so a 15-minute agent is due a few minutes early:
+ * a run that started late in one wake is still due by the next one.
+ */
+export const nextRunIn = (everyHours: number) => everyHours * HOUR - (everyHours < 1 ? 5 * 60_000 : 0);
 /** The smallest buy worth making: below this a wallet is treated as empty. */
 const MIN_TRADE_MICROS = 100_000n;
 
@@ -472,7 +481,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     for (const k of [...OWNER_FIELDS, ...GRANT_FIELDS]) if (!(k in merged)) delete (agent as unknown as Record<string, unknown>)[k];
     Object.assign(agent, merged);
     await d.store.save(agent);
-    if (agent.status === "active") await d.store.schedule(agent.id, now + (agent.pendingJob ? PENDING_RECHECK_MS : agent.runEveryHours * HOUR));
+    if (agent.status === "active") await d.store.schedule(agent.id, now + (agent.pendingJob ? PENDING_RECHECK_MS : nextRunIn(agent.runEveryHours)));
     return lines;
   };
 
@@ -487,12 +496,12 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     rec.bounty = task.id;
     const setup =
       agent.template === "stocks"
-        ? `A Stocks agent. It trades only Robinhood's stock tokens that Stoa routes, that are not halted and whose on-chain price is within ${MAX_STOCK_GAP_PCT}% of Robinhood's price, and sells at up ${STOCK_TAKE_PROFIT_PCT}%, down ${STOCK_STOP_LOSS_PCT}% or after 7 days, within its limits (${agent.limits.perTradeUsd} USDG a trade, ${agent.limits.tradesPerDay} trades a day). What the owner wants:\n${(agent.instructions?.trim() || DEFAULT_STOCKS).slice(0, 2000)}`
+        ? `A Stocks agent. It trades only Robinhood's stock tokens that Stoa routes, that are not halted and whose on-chain price is within ${MAX_STOCK_GAP_PCT}% of Robinhood's price, and sells at up ${STOCK_TAKE_PROFIT_PCT}%, down ${STOCK_STOP_LOSS_PCT}% or after 7 days, within its limits (${agent.limits.perTradeUsd} USDG a trade, ${agent.limits.tradesPerDay} trades a day). What the owner wants:\n${(agent.instructions?.trim() || DEFAULT_STOCKS).slice(0, INSTRUCTIONS_MAX)}`
         : agent.template === "trader"
         ? `A Trader. It follows Nomad's trading rules: it buys only tokens that pass Stoa's, Rushr's and OddsEngine's checks, and sells at up 25%, down 20% or after 48 hours, within its limits (${agent.limits.perTradeUsd} USDG a trade, ${agent.limits.tradesPerDay} trades a day).`
         : agent.template === "researcher"
-          ? `A Researcher. It never trades. What the owner wants it to look into:\n${(agent.instructions?.trim() || DEFAULT_RESEARCH).slice(0, 2000)}`
-          : `Its owner's instructions:\n${(agent.instructions ?? "").slice(0, 2000)}\nIts limits: ${agent.limits.perTradeUsd} USDG a trade, ${agent.limits.tradesPerDay} trades a day.`;
+          ? `A Researcher. It never trades. What the owner wants it to look into:\n${(agent.instructions?.trim() || DEFAULT_RESEARCH).slice(0, INSTRUCTIONS_MAX)}`
+          : `Its owner's instructions:\n${(agent.instructions ?? "").slice(0, INSTRUCTIONS_MAX)}\nIts limits: ${agent.limits.perTradeUsd} USDG a trade, ${agent.limits.tradesPerDay} trades a day.`;
     const prompt = [
       `The task (${task.title}):\n${task.brief}`,
       `What to hand in: ${task.result}`,
@@ -609,7 +618,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       await note("Waiting: the research AI is not available right now. It tries again next run.");
       return finish();
     }
-    const prompt = [`What the owner wants looked into:\n${(agent.instructions?.trim() || DEFAULT_RESEARCH).slice(0, 2000)}`, helpLine(), await memory(), `Today is ${new Date(now).toISOString().slice(0, 10)} (UTC).`].join("\n\n");
+    const prompt = [`What the owner wants looked into:\n${(agent.instructions?.trim() || DEFAULT_RESEARCH).slice(0, INSTRUCTIONS_MAX)}`, helpLine(), await memory(), `Today is ${new Date(now).toISOString().slice(0, 10)} (UTC).`].join("\n\n");
     const r = await d.ai.withTools(prompt, RESEARCH_SYSTEM, undefined, hireTools()).catch(() => null);
     track(r);
     if (!r) {
@@ -926,22 +935,30 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       })
     ];
     const prompt = [
-      `Owner's instructions:\n${(agent.instructions ?? "").slice(0, 2000) || "(none: trade carefully on Robinhood Chain and learn as you go)"}`,
+      `Owner's instructions:\n${(agent.instructions ?? "").slice(0, INSTRUCTIONS_MAX) || "(none: trade carefully on Robinhood Chain and learn as you go)"}`,
       `Your strategy so far (you wrote it):\n${strategy || "none yet: write one with nomad_update_strategy once you have a view."}`,
       helpLine(),
       `Limits Nomad enforces: at most ${agent.limits.perTradeUsd} USDG a trade, ${limit} trades a day (${traded()} used today), ${BUYS_PER_RUN} buys a run, only tokens that pass its checks.`,
+      `Your runtime: you run every ${everyText(agent.runEveryHours)}. This run allows up to ${AUTONOMY_LIMITS.maxCalls} tool calls over ${AUTONOMY_LIMITS.maxRounds} rounds and about ${Math.round(AUTONOMY_LIMITS.maxMs / 60_000)} minutes; after that you must answer with what you have. Your notes keep your latest ${NOTES_KEPT} (each up to 400 characters; nomad_recall searches them). Your strategy holds up to ${STRATEGY_MAX_CHARS} characters. Your owner's instructions can be up to ${INSTRUCTIONS_MAX} characters, and you see all of them. Each run's AI use and network fees are paid from your owner's credits.`,
       await memory(),
-      `Now: ${new Date(now).toISOString().slice(0, 16)} UTC. You run every ${agent.runEveryHours} hours.`
+      `Now: ${new Date(now).toISOString().slice(0, 16)} UTC. You run every ${everyText(agent.runEveryHours)}.`
     ].join("\n\n");
     const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...tools]).catch(() => null);
     track(r);
+    const why = d.ai?.problem?.();
     if (!r) {
-      await note("Its AI did not answer this run, so it did nothing. It tries again next run.");
+      await note(`Its AI did not answer this run${why ? `: ${why}` : ""}, so it did nothing. It tries again next run.`);
+      return;
+    }
+    const looked = r.used.filter((s) => s !== "Nomad");
+    const usedText = looked.length ? ` (Used: ${looked.join(", ")}.)` : "";
+    if (r.stopped) {
+      // It worked partway: what it bought, sold or saved before stopping stands (see the moves above).
+      await note(`${traded() === startTrades ? "No trade this run. " : ""}Its AI stopped partway: ${r.stopped}, after ${r.calls?.length ?? 0} tool calls. What it did before that stands.${usedText}`);
       return;
     }
     const summary = (/SUMMARY:\s*([\s\S]+)/i.exec(r.text)?.[1] ?? r.text).replace(/\s+/g, " ").trim().slice(0, 500);
-    const looked = r.used.filter((s) => s !== "Nomad");
-    await note(`${traded() === startTrades ? "No trade this run. " : ""}${summary || "It finished without a summary."}${looked.length ? ` (Used: ${looked.join(", ")}.)` : ""}`);
+    await note(`${traded() === startTrades ? "No trade this run. " : ""}${summary || "It finished without a summary."}${usedText}`);
   };
 
   if (agent.template === "trader") {
@@ -1041,7 +1058,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   }
   const usdg = await d.balanceOf(USDG, agent.account);
   const prompt = [
-    `Owner's instructions:\n${(stocks ? agent.instructions?.trim() || DEFAULT_STOCKS : (agent.instructions ?? "")).slice(0, 2000)}`,
+    `Owner's instructions:\n${(stocks ? agent.instructions?.trim() || DEFAULT_STOCKS : (agent.instructions ?? "")).slice(0, INSTRUCTIONS_MAX)}`,
     `Limits: at most ${agent.limits.perTradeUsd} USDG a trade, ${limit} trades a day (${traded()} used today). Wallet: ${usdgText(usdg)} USDG.`,
     `Holding: ${held.length ? held.map((p) => p.symbol).join(", ") : "nothing"}.`,
     stocks
@@ -1083,12 +1100,14 @@ export async function tick(d: RunnerDeps, budgetMs: number, maxAgents = 25) {
       await d.store.unschedule(id);
       continue;
     }
+    // An agent that directs its own run needs room to finish inside this wake; otherwise it stays due for the next.
+    if (agent.template === "blank" && d.ai?.withTools && Date.now() - started > budgetMs - AUTONOMY_LIMITS.maxMs - 30_000) continue;
     try {
       ran.push({ id, lines: await runAgent(d, agent) });
     } catch (e) {
       const msg = runError(e);
       await d.store.addMove(id, { at: d.now(), text: `This run stopped: ${msg}` });
-      await d.store.schedule(id, d.now() + agent.runEveryHours * HOUR);
+      await d.store.schedule(id, d.now() + nextRunIn(agent.runEveryHours));
       ran.push({ id, lines: [`error: ${msg}`] });
     }
   }

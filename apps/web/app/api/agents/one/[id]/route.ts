@@ -7,7 +7,7 @@ import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
-import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
+import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
 import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
 import { PM_MAX_TRADE_USD, PM_MIN_TRADE_USD, pmLinkKey } from "@/lib/server/polymarket";
 
@@ -72,7 +72,7 @@ export async function POST(req: Request, ctx: Ctx) {
       ? limitsAction(limits)
       : b.action === "pause" || b.action === "resume"
       ? b.action
-      : b.action === "schedule" && (RUN_EVERY_HOURS as readonly number[]).includes(Number(b.runEveryHours))
+      : b.action === "schedule" && (RUN_EVERY_HOURS_CUSTOM as readonly number[]).includes(Number(b.runEveryHours))
         ? `run every ${Number(b.runEveryHours)} hours`
         : b.action === "read"
           ? "read instructions"
@@ -187,9 +187,10 @@ export async function POST(req: Request, ctx: Ctx) {
     await env.store.schedule(id, now);
     await env.store.addMove(id, { at: now, text: "Resumed by its creator. Its next run is within 15 minutes." });
   } else {
+    if (!runEveryOptions(a.template).includes(Number(b.runEveryHours))) return json({ error: "Only an agent with its own instructions can run every 15 minutes." }, 400);
     a.runEveryHours = Number(b.runEveryHours);
     if (a.status === "active") await env.store.schedule(id, Math.min(now + a.runEveryHours * 3_600_000, (a.lastRunAt ?? now) + a.runEveryHours * 3_600_000));
-    await env.store.addMove(id, { at: now, text: `Now runs every ${a.runEveryHours} hours.` });
+    await env.store.addMove(id, { at: now, text: `Now runs every ${everyText(a.runEveryHours)}.` });
   }
   await env.store.save(a);
   return json({ agent: ownerAgent(a) });

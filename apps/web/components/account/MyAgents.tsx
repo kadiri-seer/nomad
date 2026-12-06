@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { encodeFunctionData, erc20Abi, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
 import { USDG } from "@/lib/accounts/chain";
 import { accountClient, fmtUsdg, publicClient, rememberTokens, type Call } from "@/lib/accounts/client";
-import { DEFAULT_RESEARCH, DEFAULT_STOCKS, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS, viewMessage, type Move, type Position } from "@/lib/agents/shared";
+import { DEFAULT_RESEARCH, DEFAULT_STOCKS, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
 import { grantSession } from "@/lib/agents/wallet";
 import { hostedEnterMessage } from "@/lib/bounties/shared";
 import { OutsideEnter } from "./BountyOutside";
@@ -305,9 +305,9 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       <label className="acct-field">
         <span>How often it runs</span>
         <select value={agent.runEveryHours} disabled={busy} onChange={(e) => change("schedule", Number(e.target.value))}>
-          {RUN_EVERY_HOURS.map((h) => (
+          {runEveryOptions(agent.template).map((h) => (
             <option key={h} value={h}>
-              {h === 1 ? "Every hour" : h === 24 ? "Once a day" : `Every ${h} hours`}
+              {everyLabel(h)}
             </option>
           ))}
         </select>

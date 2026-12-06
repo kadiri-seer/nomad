@@ -160,6 +160,45 @@ describe("Gemini with tools", () => {
     const quota = gemini("k", { fetchImpl: (async () => new Response("{}", { status: 429 })) as unknown as typeof fetch });
     expect(await quota.withTools("p", "s", kit([]))).toBeNull();
   });
+
+  it("asks again when Google is busy mid-run, and keeps what it did when Google stays down", async () => {
+    const waits: number[] = [];
+    let n = 0;
+    const flaky = (async () => {
+      n++;
+      if (n === 1) return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "hey_chain_overview", args: {} } }] } }] }));
+      if (n === 2) return new Response("{}", { status: 429 });
+      return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "SUMMARY: researched" }] } }] }));
+    }) as unknown as typeof fetch;
+    const r = await gemini("k", { fetchImpl: flaky, sleep: async (ms) => void waits.push(ms) }).withTools("p", "s", kit([]));
+    expect(r?.text).toBe("SUMMARY: researched");
+    expect(waits).toEqual([2000]);
+
+    let m = 0;
+    const down = (async () => (++m === 1 ? new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "hey_chain_overview", args: {} } }] } }] })) : new Response("{}", { status: 429 }))) as unknown as typeof fetch;
+    const g = gemini("k", { fetchImpl: down, sleep: async () => undefined });
+    const partial = await g.withTools("p", "s", kit([]));
+    expect(partial).toMatchObject({ text: "", stopped: "Google's AI was too busy to answer (rate limited)" });
+    expect(m).toBe(4); // the first answer, then three tries of the next
+
+    const slow = gemini("k", { fetchImpl: (async () => { throw new DOMException("timed out", "TimeoutError"); }) as unknown as typeof fetch, sleep: async () => undefined });
+    expect(await slow.withTools("p", "s", kit([]))).toBeNull();
+    expect(slow.problem()).toBe("Google's AI took longer than 30 seconds to answer");
+  });
+
+  it("asks once more for the answer when thinking used up its length", async () => {
+    const bodies: Body[] = [];
+    const fetchImpl = (async (_u: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)) as Body);
+      return bodies.length === 1
+        ? new Response(JSON.stringify({ candidates: [{ finishReason: "MAX_TOKENS", content: { role: "model", parts: [] } }] }))
+        : new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "SUMMARY: held" }] } }] }));
+    }) as unknown as typeof fetch;
+    const r = await gemini("k", { fetchImpl }).withTools("p", "s", kit([]), { maxCalls: 3, maxRounds: 4, maxMs: 60_000, maxTokens: 100 });
+    expect(r?.text).toBe("SUMMARY: held");
+    expect(bodies[1].contents[0].parts.at(-1)).toMatchObject({ text: expect.stringMatching(/final answer now/) });
+    expect((bodies[1] as unknown as { generationConfig: { maxOutputTokens: number } }).generationConfig.maxOutputTokens).toBe(200);
+  });
 });
 
 describe("Rushr's public reads", () => {

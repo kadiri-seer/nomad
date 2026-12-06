@@ -35,7 +35,7 @@ export const STOCK_MAX_HOLD_HOURS = 7 * 24;
 export const STOCKS_NOTICE = "Stock tokens are issued by Robinhood Assets (Jersey) Limited, not by Nomad or Stoa, and are not offered in every country. I confirm I may buy and hold them where I live.";
 
 /** How much an agent remembers: its last notes and moves, given to its AI each run. */
-export const NOTES_KEPT = 100;
+export const NOTES_KEPT = 1000;
 export const NOTES_SHOWN = 6;
 export const MOVES_SHOWN = 6;
 export type AgentStatus = "active" | "paused";
@@ -78,6 +78,15 @@ export const hiresAction = (h: HireLimits | null) => (h ? `hire up to ${h.perDay
 
 /** Hours between runs a creator can choose. */
 export const RUN_EVERY_HOURS = [1, 3, 6, 12, 24] as const;
+/** An agent with its own instructions may also run every 15 minutes, as often as Nomad's schedule wakes. */
+export const RUN_EVERY_HOURS_CUSTOM = [0.25, ...RUN_EVERY_HOURS] as const;
+export const runEveryOptions = (template: string): readonly number[] => (template === "blank" ? RUN_EVERY_HOURS_CUSTOM : RUN_EVERY_HOURS);
+/** "15 minutes", "hour", "6 hours": how often it runs, in words. */
+export const everyText = (h: number) => (h < 1 ? `${Math.round(h * 60)} minutes` : h === 1 ? "hour" : `${h} hours`);
+/** How a schedule reads in a picker. */
+export const everyLabel = (h: number) => (h < 1 ? "Every 15 minutes (more AI credits)" : h === 1 ? "Every hour" : h === 24 ? "Once a day" : `Every ${h} hours`);
+/** The most of its owner's instructions an agent reads (all that can be saved). */
+export const INSTRUCTIONS_MAX = 4000;
 export const DEFAULT_RUN_EVERY_HOURS = 6;
 
 /** Hard ceilings the runner applies, whatever an agent's package says. */

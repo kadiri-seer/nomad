@@ -2,7 +2,8 @@
 import { createWalletClient, decodeEventLog, encodeFunctionData, erc20Abi, getAddress, http, isAddress, parseAbi, verifyMessage, type Address, type Hex } from "viem";
 import { toModularAccountV2 } from "@alchemy/smart-accounts";
 import { AGENTS_CONTRACT } from "../economy";
-import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, RUN_EVERY_HOURS, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type Move, type RunRecord, type Template } from "../agents/shared";
+import { INSTRUCTIONS_MAX } from "../agents/shared";
+import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, runEveryOptions, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type Move, type RunRecord, type Template } from "../agents/shared";
 import { NOMAD, PUBLIC_RPC, STOA_ROUTER, TREASURY, USDG } from "../accounts/chain";
 import { grantSigns } from "../agents/wallet";
 import { redisFromEnv, type RedisLike } from "../redis";
@@ -122,7 +123,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     // Polymarket: reads from here, orders through the Stockholm executor (app/api/polymarket/act).
     pm: process.env.AGENT_POLYMARKET === "off" ? null : { link: (a) => env.store.cacheGet<PmLink>(pmLinkKey(a.signer)), api: async (a) => remotePmApi(await pmApi(), pmActor(env.secret, a.id)) },
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
-    ai: g ? { name: g.name, ask: g.ask, spentMicros: g.spentMicros, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => g.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) } : null,
+    ai: g ? { name: g.name, ask: g.ask, spentMicros: g.spentMicros, problem: g.problem, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => g.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) } : null,
     ...(b ? { bounties: { tasks: (a: AgentRecord) => b.tasks(a), submit: (a: AgentRecord, id: string, text: string, rec: RunRecord) => b.submitHosted(a, id, text, rec) } } : {}),
     venin: (path, text) => veninCheck(path, text),
     ...(process.env.ODDSENGINE_API_KEY?.trim() ? { oddsEngine: cappedOddsEngine(env.store, oddsEngine(process.env.ODDSENGINE_API_KEY.trim())) } : {}),
@@ -222,14 +223,14 @@ export async function checkRegistration(env: NonNullable<ReturnType<typeof agent
   // Its own instructions: required for a custom agent, optional for a Researcher or a Stocks agent (which then follow DEFAULT_RESEARCH or DEFAULT_STOCKS).
   const instructions = template === "trader" ? undefined : String(b.instructions ?? "").trim() || undefined;
   if (template === "blank" && !instructions) throw new AgentApiError(400, "Instructions must be 1 to 4,000 characters.");
-  if (instructions && instructions.length > 4000) throw new AgentApiError(400, "Instructions must be 1 to 4,000 characters.");
+  if (instructions && instructions.length > INSTRUCTIONS_MAX) throw new AgentApiError(400, "Instructions must be 1 to 4,000 characters.");
   let limits;
   try {
     limits = validLimits({ perTradeUsd: String(b.perTradeUsd), tradesPerDay: Number(b.tradesPerDay) });
   } catch (e) {
     throw new AgentApiError(400, (e as Error).message);
   }
-  if (!(RUN_EVERY_HOURS as readonly number[]).includes(Number(b.runEveryHours))) throw new AgentApiError(400, "Unknown schedule.");
+  if (!runEveryOptions(String(b.template)).includes(Number(b.runEveryHours))) throw new AgentApiError(400, "Unknown schedule.");
   const entity = Number(b.sessionEntityId);
   if (!Number.isInteger(entity) || entity < 1 || entity > 1000) throw new AgentApiError(400, "The session grant is not valid.");
   const nowS = Math.floor(now / 1000);
