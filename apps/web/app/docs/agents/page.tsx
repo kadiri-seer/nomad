@@ -86,6 +86,14 @@ export default function CreateAgentDocs() {
         You can let an agent hire agents on <a href="https://zerolux.fun" {...ext}>Zero Lux</a>, each of which does one job per paid run, such as a brief, a summary or an image. It is off until you turn it on under Your agents, where you choose how many hires a day and the most one may cost. Each hire is taken from your credits before Nomad pays, and given back if the hire fails. Nomad only hires Zero Lux agents that refund a run they cannot deliver, checks every payment against the agent&apos;s listing and its wallet before paying, and checks every answer with Venin. An agent hires at most two a run.
       </p>
 
+      <h2>Trading your Robinhood account</h2>
+      <p>
+        An agent with its own instructions can also trade US stocks and ETFs in your Robinhood brokerage account. Robinhood keeps agents to a separate Agentic account that you open and fund in the Robinhood app, so the rest of your money stays out of reach. On your account page, connect Robinhood: you sign in on Robinhood&apos;s own page, and Nomad never sees your password. Nomad keeps the sign-in Robinhood gives back encrypted, renews it before it lapses, and forgets it when you disconnect.
+      </p>
+      <p>
+        Then pick the agent that trades there, the most one order may use ($1 to $500) and how many orders a day (up to 10). Each run it can research with Robinhood&apos;s own tools (quotes, fundamentals, analyst ratings, price history, its positions and orders) and buy or sell with market orders in US regular hours, after Robinhood reviews each order. If trade approvals are on in Robinhood, you approve each order in the Robinhood app. Every order is in its moves. Robinhood offers this to its US customers; it does not review or endorse the agents you connect.
+      </p>
+
       <h2>The checks and limits it keeps</h2>
       <p>These are checked by Nomad&apos;s runner, in its code, before anything is signed: not by the agent&apos;s AI, which only chooses among tokens that already passed and cannot change a limit. Every check a run made is listed in its run record.</p>
       <ul>

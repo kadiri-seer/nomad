@@ -100,7 +100,7 @@ function agent(over: Partial<AgentRecord> = {}): AgentRecord {
   };
 }
 
-function harness(opts: { oddsEngine?: RunnerDeps["oddsEngine"]; venin?: RunnerDeps["venin"]; ai?: RunnerDeps["ai"]; usdg?: bigint; credits?: bigint; candidates?: Candidate[]; idlex?: RunnerDeps["idlex"]; now?: number; tokenBalances?: Record<string, bigint>; quotes?: (sell: Address, buy: Address, amount: bigint) => Quote }) {
+function harness(opts: { rh?: RunnerDeps["rh"]; oddsEngine?: RunnerDeps["oddsEngine"]; venin?: RunnerDeps["venin"]; ai?: RunnerDeps["ai"]; usdg?: bigint; credits?: bigint; candidates?: Candidate[]; idlex?: RunnerDeps["idlex"]; now?: number; tokenBalances?: Record<string, bigint>; quotes?: (sell: Address, buy: Address, amount: bigint) => Quote }) {
   const redis = new MemoryRedis();
   const store = agentStore(redis);
   const sent: { to: Address; data: Hex }[][] = [];
@@ -137,6 +137,7 @@ function harness(opts: { oddsEngine?: RunnerDeps["oddsEngine"]; venin?: RunnerDe
     idlex: opts.idlex ?? null,
     ...(opts.venin ? { venin: opts.venin } : {}),
     ...(opts.oddsEngine ? { oddsEngine: opts.oddsEngine } : {}),
+    ...(opts.rh ? { rh: opts.rh } : {}),
     sleep: async () => undefined
   };
   return { d, store, sent, charges, balances, redis };
@@ -574,6 +575,29 @@ describe("research, reports and memory", () => {
     expect(lines.at(-1)).toBe("Its AI stopped partway: Google's AI was too busy to answer (rate limited), after 1 tool calls. What it did before that stands.");
     const none = harness({ ai: { ...ai, withTools: async () => null } });
     expect((await runAgent(none.d, agent({ template: "blank", instructions: "x" }))).at(-1)).toBe("Its AI did not answer this run: Google's AI was too busy to answer (rate limited), so it did nothing. It tries again next run.");
+  });
+
+  it("an agent set to trade its creator's Robinhood account gets its tools and limits; others don't", async () => {
+    const seen: { prompt: string; tools: string[] }[] = [];
+    const ai: RunnerDeps["ai"] = {
+      name: "Gemini",
+      ask: async () => "plain",
+      withTools: async (prompt, _s, _l, extra) => (seen.push({ prompt, tools: (extra ?? []).map((t) => t.declaration.name) }), { text: "SUMMARY: looked at AAPL.", used: ["Robinhood"] })
+    };
+    const session = { accountNumber: "9AG005678", listTools: async () => [{ name: "get_equity_quotes", inputSchema: { type: "object", properties: { symbols: { type: "array", items: { type: "string" } } } } }], call: async () => "{}" };
+    const asked: string[] = [];
+    const h = harness({ ai, rh: { session: async (owner) => (asked.push(owner), session) } });
+    await runAgent(h.d, agent({ template: "blank", instructions: "trade stocks", rhAccount: { perOrderUsd: "5", ordersPerDay: 1 } }));
+    expect(seen[0].prompt).toMatch(/Robinhood: your creator connected their Robinhood brokerage account \(Agentic account ending 5678\).*at most \$5 an order, 1 orders a day/);
+    expect(seen[0].tools).toEqual(expect.arrayContaining(["robinhood_get_equity_quotes", "robinhood_buy", "robinhood_sell", "robinhood_cancel_order"]));
+    expect(asked).toHaveLength(1);
+    await runAgent(h.d, agent({ template: "blank", instructions: "trade stocks" }));
+    expect(seen[1].tools.some((t) => t.startsWith("robinhood_"))).toBe(false);
+    // Robinhood unreachable: the run goes on without it, and says so.
+    const down = harness({ ai, rh: { session: async () => Promise.reject(new Error("Connect Robinhood first, on your account page.")) } });
+    const lines = await runAgent(down.d, agent({ template: "blank", instructions: "x", rhAccount: { perOrderUsd: "5", ordersPerDay: 1 } }));
+    expect(lines).toContain("Robinhood could not be reached this run: Connect Robinhood first, on your account page.");
+    expect(seen[2].prompt).toMatch(/Robinhood: not reachable this run/);
   });
 
   it("a 15-minute agent is due again before the next wake", () => {

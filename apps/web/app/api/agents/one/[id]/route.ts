@@ -10,6 +10,8 @@ import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from 
 import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
 import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
 import { PM_MAX_TRADE_USD, PM_MIN_TRADE_USD, pmLinkKey } from "@/lib/server/polymarket";
+import { robinhoodAccounts } from "@/lib/server/robinhood-account";
+import { RH_STOP_ACTION, rhTradeAction, validRhLimits } from "@/lib/robinhood/shared";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +46,9 @@ export async function POST(req: Request, ctx: Ctx) {
     limits?: unknown;
     sessionEntityId?: unknown;
     sessionDeadline?: unknown;
+    on?: unknown;
+    perOrderUsd?: unknown;
+    ordersPerDay?: unknown;
   };
   try {
     b = await req.json();
@@ -59,6 +64,15 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ error: (e as Error).message }, 400);
     }
   }
+  // Trading its creator's Robinhood brokerage account: the limits are part of what they sign.
+  let rh: { perOrderUsd: string; ordersPerDay: number } | null = null;
+  if (b.action === "robinhood" && b.on === true) {
+    try {
+      rh = validRhLimits(b.perOrderUsd, b.ordersPerDay);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+  }
   let limits: AgentLimits | null = null;
   if (b.action === "limits") {
     try {
@@ -68,7 +82,11 @@ export async function POST(req: Request, ctx: Ctx) {
     }
   }
   const action =
-    limits
+    rh
+      ? rhTradeAction(rh.perOrderUsd, rh.ordersPerDay)
+      : b.action === "robinhood" && b.on === false
+      ? RH_STOP_ACTION
+      : limits
       ? limitsAction(limits)
       : b.action === "pause" || b.action === "resume"
       ? b.action
@@ -127,6 +145,24 @@ export async function POST(req: Request, ctx: Ctx) {
     a.limits = limits;
     await env.store.save(a);
     await env.store.addMove(id, { at: Date.now(), text: `Its creator changed its limits: up to ${limits.perTradeUsd} USDG a trade (was ${before.perTradeUsd}), ${limits.tradesPerDay} trades a day (was ${before.tradesPerDay}).` });
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "robinhood") {
+    if (!rh) {
+      delete a.rhAccount;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator stopped it trading their Robinhood account. Anything it bought there stays in the Agentic account." });
+      return json({ agent: ownerAgent(a) });
+    }
+    if (a.template !== "blank") return json({ error: "Only an agent with its own instructions can trade your Robinhood account." }, 400);
+    const link = await robinhoodAccounts({ redis: env.redis, secret: env.secret }).status(a.owner);
+    if (!link.linked || link.broken) return json({ error: "Connect Robinhood first, on your account page." }, 409);
+    const others = (await env.store.ofOwner(a.owner)).filter((x) => x.id !== a.id && x.rhAccount);
+    if (others.length) return json({ error: `${others[0].name} already trades your Robinhood account. One agent at a time keeps its orders apart: stop it first.` }, 409);
+    a.rhAccount = rh;
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: `Its creator let it trade their Robinhood account: up to $${rh.perOrderUsd} an order, ${rh.ordersPerDay} order${rh.ordersPerDay > 1 ? "s" : ""} a day, US stocks and ETFs in regular hours.` });
+    if (a.status === "active") await env.store.schedule(id, Date.now());
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "venue") {

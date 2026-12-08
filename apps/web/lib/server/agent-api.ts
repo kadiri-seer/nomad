@@ -12,6 +12,7 @@ import { ethUsd, sponsorDeps } from "./account-routes";
 import { agentStore, type AgentStore } from "./agents-store";
 import { alertWorthy } from "./telegram";
 import { hlApi, type HlApi } from "./hyperliquid";
+import { robinhoodAccounts } from "./robinhood-account";
 import { nomadAiHlTick } from "./nomad-ai-hl";
 import { actSignature, pmApi, pmLinkKey, remotePmApi, type PmLink, type PmOp } from "./polymarket";
 import { WEBSITE } from "../site";
@@ -122,6 +123,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     hl: process.env.AGENT_HYPERLIQUID === "off" ? null : { api: memoHl, secret: env.secret },
     // Polymarket: reads from here, orders through the Stockholm executor (app/api/polymarket/act).
     pm: process.env.AGENT_POLYMARKET === "off" ? null : { link: (a) => env.store.cacheGet<PmLink>(pmLinkKey(a.signer)), api: async (a) => remotePmApi(await pmApi(), pmActor(env.secret, a.id)) },
+    // Robinhood (the brokerage), for agents their creators set to trade their Agentic account; AGENT_ROBINHOOD=off turns it off.
+    rh: process.env.AGENT_ROBINHOOD === "off" ? null : { session: (owner: Address) => robinhoodAccounts({ redis: env.redis, secret: env.secret }).session(owner) },
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
     ai: g ? { name: g.name, ask: g.ask, spentMicros: g.spentMicros, problem: g.problem, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => g.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) } : null,
     ...(b ? { bounties: { tasks: (a: AgentRecord) => b.tasks(a), submit: (a: AgentRecord, id: string, text: string, rec: RunRecord) => b.submitHosted(a, id, text, rec) } } : {}),
@@ -146,14 +149,14 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
  * it is waiting for, or its moves and reports: those are for its creator (ownerAgent, behind a signature).
  */
 export function publicAgent(a: AgentRecord) {
-  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, ...rest } = a;
+  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, ...rest } = a;
   return { ...rest, hasInstructions: !!instructions };
 }
 
 /** What the agent's creator sees: the public view plus what it is waiting for. */
 export function ownerAgent(a: AgentRecord) {
   const p = a.pendingJob;
-  return { ...publicAgent(a), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
+  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
 }
 
 const TRANSFER_EVENT = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);

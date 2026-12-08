@@ -164,6 +164,12 @@ export type AgentRecord = {
   hlPerTradeUsd?: string;
   /** On Polymarket, the most one bet may use, in USD ("5"). */
   pmPerTradeUsd?: string;
+  /**
+   * Also trading its creator's Robinhood brokerage account (their Agentic account, through Robinhood's Trading MCP),
+   * with the most one order may use and how many orders a day (lib/robinhood/shared.ts). Agents with their own
+   * instructions only; one agent per Robinhood account.
+   */
+  rhAccount?: { perOrderUsd: string; ordersPerDay: number };
   instructions?: string;
   runEveryHours: number;
   status: AgentStatus;

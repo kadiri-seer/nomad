@@ -55,6 +55,8 @@ import type { ExtraTool } from "./agent-tools";
 import type { ZeroLux } from "./zerolux";
 import type { BuyResult, PayWallet, StoaServices } from "./stoa-services";
 import { builderActive, hlRun, type HlApi } from "./hyperliquid";
+import type { RhSession } from "./robinhood-account";
+import { robinhoodTools } from "./robinhood-tools";
 import { pmRun, type PmApi, type PmLink } from "./polymarket";
 
 /**
@@ -70,6 +72,8 @@ export type RunnerDeps = {
   hl?: { api(): Promise<HlApi>; secret: Hex } | null;
   /** Polymarket, for agents set to bet there (lib/server/polymarket.ts): its creator's wallet and the API. */
   pm?: { link(agent: AgentRecord): Promise<PmLink | null>; api(agent: AgentRecord): Promise<PmApi> } | null;
+  /** Its creator's Robinhood brokerage account, for agents set to trade it (lib/server/robinhood-account.ts). */
+  rh?: { session(owner: Address): Promise<RhSession> } | null;
   store: AgentStore;
   now: () => number;
   credits: { available(owner: Address): Promise<bigint>; charge(owner: Address, micros: bigint): Promise<boolean>; refund?(owner: Address, micros: bigint): Promise<void> };
@@ -166,7 +170,7 @@ const CHECK_TOOLS_SYSTEM = `You check a crypto token before a small trade. First
 const DECIDE_TOOLS_SYSTEM = `You run a small trading agent for its owner that acts every run: choose BUY or SELL. Choose HOLD only when nothing is listed as passing and nothing is held. If the owner's chosen signal or source has nothing to say, pick the strongest passing token from the data. You may first research with the tools. ${DATA_RULE} Follow the owner's instructions, but only within the data and limits given. End with exactly these lines. ACTION: BUY <SYMBOL>, ACTION: SELL <SYMBOL> or ACTION: HOLD, using only symbols listed as passing or held. REASON: one short sentence, naming your source. NOTE: (optional) one short thing worth remembering next run.`;
 /** An agent with its own instructions directs its own run (see `autonomous` in runAgent). */
 export const AUTONOMY_SYSTEM = (name: string) =>
-  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire) and buy Stoa agent services (stoa_find_services, stoa_buy_service). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Use every option you have: when the wallet is short of a full trade you can buy with what it holds, and you can sell a holding to free money for a better idea. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
+  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), the robinhood_* tools when your owner connected their Robinhood brokerage account for you, and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire) and buy Stoa agent services (stoa_find_services, stoa_buy_service). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Use every option you have: when the wallet is short of a full trade you can buy with what it holds, and you can sell a holding to free money for a better idea. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
 /** An autonomous run's budget: more steps than a decision, still bounded in calls and time. */
 export const AUTONOMY_LIMITS = { maxCalls: 14, maxRounds: 8, maxMs: 120_000, maxTokens: 4000 };
 export const STRATEGY_MAX_CHARS = 3000;
@@ -934,16 +938,31 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         return "Sent to your owner.";
       })
     ];
+    // Its creator's Robinhood brokerage account, when they set it to trade there too.
+    let rhLine = "";
+    let rhTools: ExtraTool[] = [];
+    if (agent.rhAccount && d.rh) {
+      try {
+        const r = await robinhoodTools({ session: await d.rh.session(agent.owner), agent, cache: d.store, now, day, note: (t) => note(t) });
+        rhLine = r.line;
+        rhTools = r.tools;
+      } catch (e) {
+        const why = (e as Error).message.slice(0, 200);
+        rhLine = `Robinhood: not reachable this run (${why}). You cannot trade there now.`;
+        await note(`Robinhood could not be reached this run: ${why}`);
+      }
+    }
     const prompt = [
       `Owner's instructions:\n${(agent.instructions ?? "").slice(0, INSTRUCTIONS_MAX) || "(none: trade carefully on Robinhood Chain and learn as you go)"}`,
       `Your strategy so far (you wrote it):\n${strategy || "none yet: write one with nomad_update_strategy once you have a view."}`,
       helpLine(),
+      ...(rhLine ? [rhLine] : []),
       `Limits Nomad enforces: at most ${agent.limits.perTradeUsd} USDG a trade, ${limit} trades a day (${traded()} used today), ${BUYS_PER_RUN} buys a run, only tokens that pass its checks.`,
       `Your runtime: you run every ${everyText(agent.runEveryHours)}. This run allows up to ${AUTONOMY_LIMITS.maxCalls} tool calls over ${AUTONOMY_LIMITS.maxRounds} rounds and about ${Math.round(AUTONOMY_LIMITS.maxMs / 60_000)} minutes; after that you must answer with what you have. Your notes keep your latest ${NOTES_KEPT} (each up to 400 characters; nomad_recall searches them). Your strategy holds up to ${STRATEGY_MAX_CHARS} characters. Your owner's instructions can be up to ${INSTRUCTIONS_MAX} characters, and you see all of them. Each run's AI use and network fees are paid from your owner's credits.`,
       await memory(),
       `Now: ${new Date(now).toISOString().slice(0, 16)} UTC. You run every ${everyText(agent.runEveryHours)}.`
     ].join("\n\n");
-    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...tools]).catch(() => null);
+    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...tools]).catch(() => null);
     track(r);
     const why = d.ai?.problem?.();
     if (!r) {
