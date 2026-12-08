@@ -11,7 +11,7 @@ import { gemini } from "../../apps/web/lib/server/gemini";
 import { cappedOddsEngine, checkDollarFee } from "../../apps/web/lib/server/agent-api";
 import { verifyGithubToken } from "../../apps/web/lib/server/github-oidc";
 import { idlexPayer, runnerSecret, sessionKey, sessionSigner } from "../../apps/web/lib/server/runner-keys";
-import { buildCandidates, cleanSymbol, nextRunIn, parseDecision, passesChecks, reportOf, runAgent, splitNote, swapCalls, tick, type Candidate, type RunnerDeps } from "../../apps/web/lib/server/runner";
+import { buildCandidates, cleanSymbol, nextRunIn, searchNotes, parseDecision, passesChecks, reportOf, runAgent, splitNote, swapCalls, tick, type Candidate, type RunnerDeps } from "../../apps/web/lib/server/runner";
 import { classifyAgentMove } from "../../apps/web/lib/server/sponsor";
 import type { Quote } from "../../apps/web/lib/server/stoa";
 import { stoaSwap } from "../../apps/web/lib/accounts/stoa-swap";
@@ -598,6 +598,23 @@ describe("research, reports and memory", () => {
     const lines = await runAgent(down.d, agent({ template: "blank", instructions: "x", rhAccount: { perOrderUsd: "5", ordersPerDay: 1 } }));
     expect(lines).toContain("Robinhood could not be reached this run: Connect Robinhood first, on your account page.");
     expect(seen[2].prompt).toMatch(/Robinhood: not reachable this run/);
+  });
+
+  it("recall keeps ids like VB-001 whole and puts exact matches first", () => {
+    const notes = [
+      { text: "Order 001 filled at 2.10." },
+      { text: "VB-0012 is a different setup." },
+      { text: "VB-001: buy on volume breakout above the 20-day high." },
+      { text: "Lesson: volume breakout entries worked twice this week." },
+      { text: "Checked HOOKR again." }
+    ];
+    expect(searchNotes(notes, "VB-001").map((n) => n.text)).toEqual(["VB-001: buy on volume breakout above the 20-day high."]);
+    expect(searchNotes(notes, "vb-0012").map((n) => n.text)).toEqual(["VB-0012 is a different setup."]);
+    expect(searchNotes(notes, '"volume breakout"').map((n) => n.text)).toEqual(["VB-001: buy on volume breakout above the 20-day high.", "Lesson: volume breakout entries worked twice this week."]);
+    // The note holding every term ranks above notes holding one.
+    expect(searchNotes(notes, "volume week")[0].text).toBe("Lesson: volume breakout entries worked twice this week.");
+    expect(searchNotes(notes, "")).toHaveLength(5);
+    expect(searchNotes(notes, "nothing-like-this")).toEqual([]);
   });
 
   it("a 15-minute agent is due again before the next wake", () => {

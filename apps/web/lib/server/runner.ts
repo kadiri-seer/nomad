@@ -175,6 +175,36 @@ export const AUTONOMY_SYSTEM = (name: string) =>
 export const AUTONOMY_LIMITS = { maxCalls: 14, maxRounds: 8, maxMs: 120_000, maxTokens: 4000 };
 export const STRATEGY_MAX_CHARS = 3000;
 const BUYS_PER_RUN = 2;
+
+/**
+ * An agent's notes that match a search, best first (then newest, as stored). Terms keep their hyphens and dots, so an id
+ * like VB-001 is searched as written (and only whole); "quoted phrases" are one term. A note holding the whole query
+ * ranks first, then notes holding a term as a whole word or id, then notes holding a word inside a longer word. No query: all, newest first.
+ */
+export function searchNotes<T extends { text: string }>(notes: T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return notes;
+  const phrases = [...q.matchAll(/"([^"]+)"/g)].map((m) => m[1].trim()).filter(Boolean);
+  const rest = q.replace(/"[^"]*"/g, " ");
+  const words = rest.split(/[^\w.-]+/).map((w) => w.replace(/^[.-]+|[.-]+$/g, "")).filter((w) => w.length > 2 || /[\d-]/.test(w));
+  const terms = [...new Set([...phrases, ...words])];
+  if (!terms.length) return notes;
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const bounded = (t: string) => new RegExp(`(^|[^\\w-])${esc(t)}($|[^\\w-])`);
+  const whole = terms.map(bounded);
+  const all = bounded(q.replace(/"/g, "").trim());
+  const scored = notes.map((n, i) => {
+    const text = n.text.toLowerCase();
+    let score = all.test(text) ? 100 : 0;
+    terms.forEach((t, k) => {
+      // Ids and numbers (VB-001, 2.10) match only whole: VB-001 is not VB-0012. Words also match inside longer words.
+      if (whole[k].test(text)) score += 10;
+      else if (!/[\d-]/.test(t) && text.includes(t)) score += 1;
+    });
+    return { n, i, score };
+  });
+  return scored.filter((x) => x.score > 0).sort((a, b) => b.score - a.score || a.i - b.i).map((x) => x.n);
+}
 /**
  * When the next run is due. Nomad's schedule wakes every 15 minutes, so a 15-minute agent is due a few minutes early:
  * a run that started late in one wake is still due by the next one.
@@ -914,11 +944,9 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         await d.store.addNote(agent.id, n);
         return "Saved.";
       }),
-      tool("nomad_recall", "Searches what you saved on earlier runs (newest first). Leave the query out for the latest notes.", obj({ query: { type: "string" } }), async (a) => {
+      tool("nomad_recall", 'Searches what you saved on earlier runs, best matches first, then newest. Ids like VB-001 and "quoted phrases" match as written. Leave the query out for the latest notes.', obj({ query: { type: "string" } }), async (a) => {
         const all = await d.store.notes(agent.id, NOTES_KEPT).catch(() => []);
-        const words = String(a.query ?? "").toLowerCase().split(/\W+/).filter((w) => w.length > 2);
-        const hits = words.length ? all.filter((n) => words.some((w) => n.text.toLowerCase().includes(w))) : all;
-        return hits.slice(0, 12).map((n) => `${new Date(n.at).toISOString().slice(0, 10)}: ${n.text}`).join("\n") || "Nothing saved matches.";
+        return searchNotes(all, String(a.query ?? "")).slice(0, 12).map((n) => `${new Date(n.at).toISOString().slice(0, 10)}: ${n.text}`).join("\n") || "Nothing saved matches.";
       }),
       tool("nomad_update_strategy", `Replaces your written strategy, shown to you at the start of every run (at most ${STRATEGY_MAX_CHARS} characters). Keep what still holds.`, obj({ strategy: { type: "string" } }, ["strategy"]), async (a) => {
         const t = String(a.strategy ?? "").trim().slice(0, STRATEGY_MAX_CHARS);
