@@ -11,6 +11,8 @@ import { gemini } from "../../apps/web/lib/server/gemini";
 import { cappedOddsEngine, checkDollarFee } from "../../apps/web/lib/server/agent-api";
 import { verifyGithubToken } from "../../apps/web/lib/server/github-oidc";
 import { idlexPayer, runnerSecret, sessionKey, sessionSigner } from "../../apps/web/lib/server/runner-keys";
+import { LONGBOW_USDG_VAULT, VAULT_ABI } from "../../apps/web/lib/longbow/shared";
+import { idleCashMove } from "../../apps/web/lib/server/longbow-vault";
 import { buildCandidates, cleanSymbol, nextRunIn, searchNotes, parseDecision, passesChecks, reportOf, runAgent, splitNote, swapCalls, tick, type Candidate, type RunnerDeps } from "../../apps/web/lib/server/runner";
 import { classifyAgentMove } from "../../apps/web/lib/server/sponsor";
 import type { Quote } from "../../apps/web/lib/server/stoa";
@@ -615,6 +617,82 @@ describe("research, reports and memory", () => {
     expect(searchNotes(notes, "volume week")[0].text).toBe("Lesson: volume breakout entries worked twice this week.");
     expect(searchNotes(notes, "")).toHaveLength(5);
     expect(searchNotes(notes, "nothing-like-this")).toEqual([]);
+  });
+
+  /** Longbow's vault, 1 share per USDG, moving the harness's USDG as the agent deposits, withdraws and redeems. */
+  function withVault(h: ReturnType<typeof harness>, o: { assets?: bigint; free?: bigint; holdsUsdg?: boolean } = {}) {
+    const v = { assets: o.assets ?? 0n, free: o.free };
+    const usdgKey = USDG.toLowerCase();
+    const inner = h.d.sender;
+    h.d.sender = async (a) => {
+      const s = await inner(a);
+      return {
+        async send(calls) {
+          for (const c of calls) {
+            if (c.to.toLowerCase() !== LONGBOW_USDG_VAULT.toLowerCase()) continue;
+            const { functionName, args } = decodeFunctionData({ abi: VAULT_ABI, data: c.data });
+            const amount = args![0] as bigint;
+            if (functionName === "deposit") (v.assets += amount), (h.balances[usdgKey] -= amount);
+            else (v.assets -= amount), (h.balances[usdgKey] += amount);
+          }
+          return s.send(calls);
+        }
+      };
+    };
+    h.d.vault = {
+      checked: async () => o.holdsUsdg !== false,
+      state: async () => {
+        const free = v.free === undefined || v.free > v.assets ? v.assets : v.free;
+        return { shares: v.assets, assets: v.assets, maxWithdraw: free, maxRedeem: free, maxDeposit: 10n ** 15n };
+      }
+    };
+    return v;
+  }
+
+  it("idle cash: keeps the creator's share of unused USDG in Longbow, and always enough for two trades", async () => {
+    const h = harness({ usdg: 10_000_000n, candidates: [] });
+    const v = withVault(h);
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 } }));
+    expect(v.assets).toBe(5_000_000n);
+    const deposit = h.sent.find((c) => c.some((x) => x.to === LONGBOW_USDG_VAULT))!;
+    expect(decodeFunctionData({ abi: erc20Abi, data: deposit[0].data })).toMatchObject({ functionName: "approve", args: [LONGBOW_USDG_VAULT, 5_000_000n] });
+    expect(lines.at(-1)).toMatch(/^Put 5\.00 USDG it isn't using into Longbow's USDG vault.*up to 50% of its cash/);
+    expect((await h.store.get("7"))!.longbowVault).toBe(LONGBOW_USDG_VAULT);
+    // Small differences wait: no move for pennies.
+    h.sent.length = 0;
+    await runAgent(h.d, (await h.store.get("7"))!);
+    expect(h.sent.some((c) => c.some((x) => x.to === LONGBOW_USDG_VAULT))).toBe(false);
+  });
+
+  it("idle cash: takes back what a buy needs first, and all of it once turned off", async () => {
+    const h = harness({ usdg: 100_000n });
+    const v = withVault(h, { assets: 4_000_000n });
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 75 }, longbowVault: LONGBOW_USDG_VAULT }));
+    expect(lines).toContain("Took 0.21 USDG back from Longbow's USDG vault to trade.");
+    expect(lines.some((l) => /^Bought HOOKR with 0\.30 USDG/.test(l))).toBe(true);
+    // Turned off: its next run brings everything back, as far as the vault has it free.
+    const h2 = harness({ usdg: 1_000_000n, candidates: [] });
+    const v2 = withVault(h2, { assets: 3_000_000n, free: 1_000_000n });
+    const off = await runAgent(h2.d, agent({ longbowVault: LONGBOW_USDG_VAULT }));
+    expect(off.at(-1)).toBe("Took its USDG back from Longbow's USDG vault: its creator turned idle cash off. Part of it is still lent out; it comes back on a later run.");
+    expect(v2.assets).toBe(2_000_000n);
+    expect((await h2.store.get("7"))!.longbowVault).toBe(LONGBOW_USDG_VAULT);
+    v2.free = undefined;
+    await runAgent(h2.d, (await h2.store.get("7"))!);
+    expect(v2.assets).toBe(0n);
+    expect((await h2.store.get("7"))!.longbowVault).toBeUndefined();
+    void v;
+  });
+
+  it("idle cash: nothing goes into a vault that fails the check, and the rule keeps two trades and waits on small moves", async () => {
+    const h = harness({ usdg: 10_000_000n, candidates: [] });
+    const v = withVault(h, { holdsUsdg: false });
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 } }));
+    expect(v.assets).toBe(0n);
+    expect(lines.at(-1)).toBe("Longbow's USDG vault did not pass Nomad's check (it must hold USDG), so its idle cash stayed in its wallet.");
+    expect(idleCashMove({ wallet: 10_000_000n, vault: { shares: 0n, assets: 0n, maxWithdraw: 0n, maxRedeem: 0n, maxDeposit: 10n ** 15n }, pct: 75, perTrade: 3_000_000n })).toEqual({ kind: "deposit", amount: 4_000_000n });
+    expect(idleCashMove({ wallet: 500_000n, vault: { shares: 0n, assets: 0n, maxWithdraw: 0n, maxRedeem: 0n, maxDeposit: 10n ** 15n }, pct: 75, perTrade: 300_000n })).toBeNull();
+    expect(idleCashMove({ wallet: 0n, vault: { shares: 9_000_000n, assets: 9_000_000n, maxWithdraw: 9_000_000n, maxRedeem: 9_000_000n, maxDeposit: 0n }, pct: 25, perTrade: 300_000n })).toEqual({ kind: "withdraw", amount: 6_750_000n });
   });
 
   it("a 15-minute agent is due again before the next wake", () => {

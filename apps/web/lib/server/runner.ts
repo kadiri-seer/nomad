@@ -56,6 +56,7 @@ import type { ZeroLux } from "./zerolux";
 import type { BuyResult, PayWallet, StoaServices } from "./stoa-services";
 import { builderActive, hlRun, type HlApi } from "./hyperliquid";
 import type { RhSession } from "./robinhood-account";
+import { depositCalls, idleCashMove, LONGBOW_USDG_VAULT, redeemCalls, withdrawCalls, type LongbowVault } from "./longbow-vault";
 import { robinhoodTools } from "./robinhood-tools";
 import { pmRun, type PmApi, type PmLink } from "./polymarket";
 
@@ -74,6 +75,8 @@ export type RunnerDeps = {
   pm?: { link(agent: AgentRecord): Promise<PmLink | null>; api(agent: AgentRecord): Promise<PmApi> } | null;
   /** Its creator's Robinhood brokerage account, for agents set to trade it (lib/server/robinhood-account.ts). */
   rh?: { session(owner: Address): Promise<RhSession> } | null;
+  /** Longbow's USDG vault, for agents whose creators keep idle cash there (lib/server/longbow-vault.ts). */
+  vault?: Pick<LongbowVault, "checked" | "state"> | null;
   store: AgentStore;
   now: () => number;
   credits: { available(owner: Address): Promise<bigint>; charge(owner: Address, micros: bigint): Promise<boolean>; refund?(owner: Address, micros: bigint): Promise<void> };
@@ -275,7 +278,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "idleCash"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -502,6 +505,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
 
   const finish = async (work = true) => {
     if (work) await bountyWork().catch(() => undefined);
+    if (work) await idleCash().catch((e) => note(`Idle cash in Longbow did not move this run: ${(e as Error).message.slice(0, 160)}`));
     // The AI's answers this run are charged to the creator's credits, at Google's price.
     const aiCost = Math.ceil((d.ai?.spentMicros?.() ?? 0) - aiAtStart);
     if (aiCost > 0) {
@@ -518,6 +522,35 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     if (agent.status === "active") await d.store.schedule(agent.id, now + (agent.pendingJob ? PENDING_RECHECK_MS : nextRunIn(agent.runEveryHours)));
     return lines;
   };
+
+  /**
+   * Idle cash in Longbow, at the end of a run that worked: keeps what its creator allows in Longbow's USDG vault, and
+   * takes it all back once they turn it off. Only agents trading on Robinhood Chain hold USDG to put there.
+   */
+  async function idleCash() {
+    if (!vaultUse()) return;
+    const pct = agent.venue ? 0 : (agent.idleCash?.pct ?? 0);
+    if (pct > 0 && !(await d.vault!.checked())) return void (await note("Longbow's USDG vault did not pass Nomad's check (it must hold USDG), so its idle cash stayed in its wallet."));
+    const [wallet, st] = await Promise.all([d.balanceOf(USDG, agent.account), d.vault!.state(agent.account)]);
+    const move = idleCashMove({ wallet, vault: st, pct, perTrade: parseUnits(agent.limits.perTradeUsd, 6) });
+    if (!move) {
+      if (pct === 0 && st.shares === 0n) delete agent.longbowVault;
+      return;
+    }
+    if (move.kind === "deposit") {
+      const tx = await send(depositCalls(USDG, move.amount, agent.account));
+      agent.longbowVault = LONGBOW_USDG_VAULT;
+      await note(`Put ${usdgText(move.amount)} USDG it isn't using into Longbow's USDG vault, where it earns lending interest. It keeps up to ${pct}% of its cash there, and always enough for two trades in its wallet.`, tx);
+    } else if (move.kind === "withdraw") {
+      const tx = await send(withdrawCalls(move.amount, agent.account));
+      await note(`Took ${usdgText(move.amount)} USDG back from Longbow's USDG vault, to keep enough cash in its wallet.`, tx);
+    } else {
+      const tx = await send(redeemCalls(move.amount, agent.account, agent.account));
+      const all = move.amount >= st.shares;
+      if (all) delete agent.longbowVault;
+      await note(`Took its USDG back from Longbow's USDG vault: ${agent.venue ? "it trades elsewhere now" : "its creator turned idle cash off"}.${all ? "" : " Part of it is still lent out; it comes back on a later run."}`, tx);
+    }
+  }
 
   /**
    * Work on the first bounty the agent entered: its AI does the task the way the agent was set up, and the result is
@@ -586,6 +619,21 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
 
   let senderP: Promise<{ send(calls: Call[]): Promise<Hex> }> | null = null;
   const send = (calls: Call[]) => (senderP ??= d.sender(agent)).then((s) => s.send(calls));
+  // Idle cash in Longbow: only for agents on Robinhood Chain, while it's on or the agent may still hold vault shares.
+  // (An agent moved to another venue still takes back what it holds there.)
+  const vaultUse = () => !!d.vault && ((!agent.venue && !!agent.idleCash) || !!agent.longbowVault);
+  /** Before a buy short of cash: takes what it needs back from the vault (as much as the vault has free). */
+  const fromVault = async (need: bigint): Promise<boolean> => {
+    if (!vaultUse() || need <= 0n) return false;
+    const st = await d.vault!.state(agent.account);
+    let amount = need + 10_000n;
+    if (amount > st.assets) amount = st.assets;
+    if (amount > st.maxWithdraw) amount = st.maxWithdraw;
+    if (amount < 10_000n) return false;
+    const tx = await send(withdrawCalls(amount, agent.account));
+    await note(`Took ${usdgText(amount)} USDG back from Longbow's USDG vault to trade.`, tx);
+    return true;
+  };
   const limit = agent.limits.tradesPerDay;
   const traded = () => agent.tradesToday ?? 0;
 
@@ -747,7 +795,9 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   const buy = async (c: Candidate, why: string, size: bigint = per): Promise<"bought" | "skipped" | "stop"> => {
     const skip = async (text: string) => (await note(text), "skipped" as const);
     if (!canBuy) return (await note(`Would buy ${cleanSymbol(c.symbol)}, but today's trades are used up.`), "stop");
-    const usdg = await d.balanceOf(USDG, agent.account);
+    let usdg = await d.balanceOf(USDG, agent.account);
+    // Short of a full trade with idle cash in Longbow: it takes back what it needs first.
+    if (usdg < size && (await fromVault(size - usdg).catch(() => false))) usdg = await d.balanceOf(USDG, agent.account);
     // Less than a full trade in the wallet: it buys with what it has, down to the smallest trade worth making.
     let smaller = "";
     if (usdg < size) {

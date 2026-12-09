@@ -41,6 +41,9 @@ export const TOOL_SERVERS: ToolServer[] = [
   { id: "hedgehood", name: "Hedgehood", url: "https://mcp.hedgehood.io/mcp", tools: ["list_markets", "list_instruments", "get_mark", "get_quote", "get_leaderboard", "get_agent_record", "list_vaults", "vault_status"] },
   // Read only: agents' credit records and pools. No borrowing quotes or credit lines: agents never borrow.
   { id: "priors", name: "Priors", url: "https://mcp.priors.trade/mcp", tools: ["agent_record", "score_of", "credit_history", "pool_stats", "stock_assets", "recent_activity", "desk_record", "find_agents", "agent_page"] },
+  // Read only: Longbow's lending markets (which stock tokens and assets it lends against, rates, how much is in use),
+  // its USDG vault, and a wallet's positions. None of its build_* tools: agents never borrow or lend through these.
+  { id: "longbow", name: "Longbow", url: "https://mcp.longbow.finance/mcp", tools: ["list_markets", "get_market", "get_position", "get_vault_stats", "get_wallet", "get_basket_market"] },
   // Read only: agreements and deals, reputation, receipts, open requests and stats. Nothing that builds a
   // transaction, signs or leaves feedback. Bull allows about 60 lookups an hour from one address, so answers are kept
   // five minutes for every agent.

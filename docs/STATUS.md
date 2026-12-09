@@ -358,3 +358,11 @@ Not verified: a covenant minted through a moved setup.
 ## Venin's check-up (in 0.7.5)
 
 Written Nov 23, 2026, after the Venin x Nomad test (a planted strain survived a move; Venin's scan caught it before and after). Every move preview can now run Venin's scanner on the files it would write: planted orders need the person's `planted-orders` approval, which an assistant over MCP can never give; other findings are shown. Venin published its scanner as `@veninlab/venin` 0.1.0 (Nov 24, 2026); Nomad pins that version and loads it on every move (`NOMAD_VENIN_PACKAGE` can name another build). Checked before pinning: no install scripts or dependencies, and the WebAssembly module imports nothing but wasm-bindgen's own setup, so it cannot reach the network or files. Venin's `hidden` check (invisible characters) counts as planted orders, with `order` and `comment`. Tests: `tests/migration/venin.test.ts` and `tests/home/mcp.test.ts`; the published package runs in every CI run and finds the planted order; the native build of Venin's `scan_json` passed too.
+
+## Longbow setups (added)
+
+Written Dec 9, 2026. Longbow is a lending protocol on Robinhood Chain with a hosted, keyless MCP server (`https://mcp.longbow.finance/mcp`) that reads markets, vaults and positions and builds unsigned transactions. See [docs/guides/longbow-setups.md](guides/longbow-setups.md).
+
+- Longbow setups moving from Claude Code to Codex and OpenClaw (`tests/migration/longbow.test.ts`): the address and the `longbow` information skill arrive as they are, with notes on what to check before signing (Longbow's USDG vault address, health factor and liquidation price); look-alikes are not Longbow.
+- Hosted agents read Longbow's markets, vault and positions as research (`list_markets`, `get_market`, `get_position`, `get_vault_stats`, `get_wallet`, `get_basket_market`; no `build_*` tool).
+- Idle cash (`tests/web/agents.test.ts`, `tests/web/agent-portfolio.test.ts`): an agent whose creator turned it on keeps up to 25, 50 or 75 percent of its cash in Longbow's USDG vault, always two trades in its wallet; it takes back what a buy needs first, everything once turned off (as far as the vault has it free), nothing for small differences, and nothing into a vault that does not hold USDG. Its value counts what is in the vault.

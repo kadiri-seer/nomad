@@ -998,6 +998,49 @@ const STOA: ServerProfile = {
   }
 };
 
+/** Longbow's hosted server: exactly https://mcp.longbow.finance/mcp on the default port, no user name or password. */
+const isLongbowHost = (url: string | undefined) => {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "mcp.longbow.finance" && !u.port && !u.username && !u.password && /^\/mcp\/?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+/** Longbow's USDG vault, as its server reports it (get_vault_stats, read Dec 9, 2026). */
+const LONGBOW_USDG_VAULT = "0x026df18fbd2A7639089D0a16293383ec687A5Ca1";
+
+/**
+ * Longbow, the lending protocol on Robinhood Chain, as Longbow documents it (longbow.finance/autopilot/mcp and the
+ * server's own tool list, read Dec 9, 2026): the hosted, keyless server https://mcp.longbow.finance/mcp (Streamable
+ * HTTP, stateless). It reads markets, vaults and positions, and its build_* tools return unsigned transactions
+ * (supply, borrow, repay, collateral, multiply and more) for the user's wallet to sign. It holds no keys.
+ */
+const LONGBOW: ServerProfile = {
+  id: "longbow",
+  vendor: "Longbow",
+  label: "Longbow (lending on Robinhood Chain; your wallet signs)",
+  matches: (t) => !!t.mcp && t.mcp.transport !== "stdio" && isLongbowHost(t.mcp.url),
+  keyVars: [],
+  emptyOkEnv: [],
+  limitVars: [],
+  looserDefaults: {},
+  apply(t, out) {
+    out.notes.push({
+      level: "info",
+      category: "tools",
+      message: `"${t.name}" is Longbow's hosted lending server on Robinhood Chain. It needs no key and holds none: it reads markets, vaults and positions, and its build_* tools return unsigned transactions for your wallet to sign. Nomad copies its address.`
+    });
+    out.notes.push({
+      level: "info",
+      category: "tools",
+      brief: true,
+      message: `Before "${t.name}" helps this agent borrow: a loan can be liquidated when the collateral's price falls. Check the health factor and liquidation price the server returns before signing, and the deposit address (Longbow's USDG vault is ${LONGBOW_USDG_VAULT}). Check this agent's instructions for when it may lend or borrow.`
+    });
+  }
+};
+
 /** Zolva's hosted server: exactly https://zolvaagent.app/mcp on the default port, no user name or password. */
 const isZolvaHost = (url: string | undefined) => {
   if (!url) return false;
@@ -1599,7 +1642,7 @@ const KUDO: ServerProfile = {
   }
 };
 
-const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, ZOLVA, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
+const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
 
 /** Apply the profile of a known server, if any. Returns a copy; the input is not changed. */
 export function applyKnownServerProfile(tool: Tool, platformName = "the destination"): KnownServerProfileResult {

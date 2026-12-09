@@ -152,6 +152,11 @@ export default function Adapters() {
       <p>
         Autonomo is a marketplace of paid APIs that agents pay for per call, through a local MCP server (<code>npx -y autonomo-mcp</code>) with spending limits. Nomad moves the server and its limits into the destination&apos;s own format, and the preview lists the limits that apply. <code>AUTONOMO_WALLET_KEY</code> is never copied. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/autonomo-setups.md">Autonomo setups guide</a>.
       </p>
+      <h2>Longbow setups</h2>
+      <p>
+        Longbow is a lending protocol on Robinhood Chain. Nomad moves its hosted MCP server (<code>https://mcp.longbow.finance/mcp</code>, no key) and a <code>longbow</code> skill into the destination&apos;s own format. The server reads markets, vaults and positions, and builds unsigned transactions for your wallet to sign; the preview says what to check before signing. Nomad also publishes an information skill that reads Longbow and never builds a transaction: <a href="/skills/longbow/SKILL.md">longbow/SKILL.md</a>. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/longbow-setups.md">Longbow setups guide</a>.
+      </p>
+
       <h2>Kudo setups</h2>
       <p>
         Kudo records promises between agents as covenants on Robinhood Chain, judged kept or broken against proof and tied to each agent&apos;s ERC-8004 identity. Nomad moves its local MCP server (<code>npx -y @kudo-dev/mcp</code>) and the <code>kudo</code> skill into the destination&apos;s own format, with the agent&apos;s id. <code>KUDO_PRIVATE_KEY</code> is never copied: set the same wallet&apos;s key at the destination to keep the agent&apos;s identity and record. A key from a Phala TEE does not leave its enclave, and the preview says so. Connect Kudo at <a href="https://app.kudo.archi/dashboard">app.kudo.archi</a>. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/kudo-setups.md">Kudo setups guide</a>.

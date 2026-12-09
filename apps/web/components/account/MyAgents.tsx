@@ -8,7 +8,8 @@ import { useCallback, useEffect, useState } from "react";
 import { encodeFunctionData, erc20Abi, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
 import { USDG } from "@/lib/accounts/chain";
 import { accountClient, fmtUsdg, publicClient, rememberTokens, type Call } from "@/lib/accounts/client";
-import { DEFAULT_RESEARCH, DEFAULT_STOCKS, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
+import { VAULT_ABI } from "@/lib/longbow/shared";
+import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
 import { grantSession } from "@/lib/agents/wallet";
 import { hostedEnterMessage } from "@/lib/bounties/shared";
 import { OutsideEnter } from "./BountyOutside";
@@ -31,6 +32,12 @@ type AgentView = {
   sessionSigns?: boolean;
   waitingFor: string | null;
   lastMove?: Move | null;
+  /** Trading on Hyperliquid or Polymarket instead of Robinhood Chain. */
+  venue?: string;
+  /** Idle cash in Longbow: the most of its cash it may keep in Longbow's USDG vault. */
+  idleCash?: { pct: number };
+  /** Set while it may hold shares of Longbow's USDG vault. */
+  longbowVault?: Address;
 };
 
 /** The hire limits a creator can pick: hires a day, and the most per hire in USDG. */
@@ -242,7 +249,22 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       const via = await accountClient(client.owner, BigInt(agent.salt), client.getToken);
       if (via.account.address.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours to withdraw from.");
       const tokens: { token: Address; symbol: string; amount: bigint }[] = [];
-      const u = await erc20Balance(USDG, agent.account);
+      // Idle cash in Longbow comes back to the agent's wallet first, then out with the rest (as much as the vault has free).
+      const vaultCalls: Call[] = [];
+      let fromVault = 0n;
+      let stillLent = false;
+      if (agent.longbowVault) {
+        const vault = agent.longbowVault;
+        const read = (functionName: "balanceOf" | "maxRedeem", arg: Address) => publicClient.readContract({ address: vault, abi: VAULT_ABI, functionName, args: [arg] }) as Promise<bigint>;
+        const [shares, free] = await Promise.all([read("balanceOf", agent.account), read("maxRedeem", agent.account)]);
+        const redeem = free < shares ? free : shares;
+        if (redeem > 0n) {
+          fromVault = (await publicClient.readContract({ address: vault, abi: VAULT_ABI, functionName: "previewRedeem", args: [redeem] })) as bigint;
+          vaultCalls.push({ to: vault, data: encodeFunctionData({ abi: VAULT_ABI, functionName: "redeem", args: [redeem, agent.account, agent.account] }) });
+        }
+        stillLent = redeem < shares;
+      }
+      const u = (await erc20Balance(USDG, agent.account)) + fromVault;
       if (u > 0n) tokens.push({ token: USDG, symbol: "USDG", amount: u });
       for (const p of positions) {
         const b = await erc20Balance(p.token, agent.account).catch(() => 0n);
@@ -255,11 +277,16 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
         amount: u > 0n ? `+${fmtUsdg(u)} USDG` : `+${tokens.length} token${tokens.length > 1 ? "s" : ""}`,
         amountNote: "back to your account",
         rows: [...tokens.filter((t) => t.token !== USDG).map((t) => ["Also", t.symbol] as [string, string]), ["To", "Your account"], ["Network fee", "Included"]],
-        note: agent.status === "active" ? "Pause the agent too if you do not want it to trade when it is funded again." : undefined,
+        note: [
+          stillLent ? "Part of its idle cash is lent out in Longbow right now and stays there; withdraw again later to take it." : "",
+          agent.status === "active" ? "Pause the agent too if you do not want it to trade when it is funded again." : ""
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined,
         build: async () => {
           // The tokens show in the account's Other tokens, where they can be sold for USDG or sent.
           rememberTokens(main, tokens.filter((t) => t.token !== USDG).map((t) => t.token));
-          return tokens.map((t) => transfer(t.token, main, t.amount));
+          return [...vaultCalls, ...tokens.map((t) => transfer(t.token, main, t.amount))];
         },
         done: { title: "Withdrawn", body: "Everything in the agent's wallet is back in your account. Tokens other than USDG are under Other tokens, where you can sell or send them." }
       });
@@ -313,6 +340,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
         </select>
       </label>
       {agent.template !== "researcher" && <LimitsEditor client={client} agent={agent} onChanged={onChanged} />}
+      {!agent.venue && <IdleCashEditor client={client} agent={agent} onChanged={onChanged} />}
       <label className="acct-field">
         <span>Paid help</span>
         <select
@@ -421,6 +449,12 @@ function PortfolioView({ client, agentId, hasPositions }: { client: Client; agen
           </span>
         </div>
       )}
+      {!!p.longbowUsd && (
+        <div className="acct-between">
+          <span className="acct-small">In Longbow (idle cash)</span>
+          <span className="acct-small">{usd(p.longbowUsd)}</span>
+        </div>
+      )}
       {p.holdings.map((h) => (
         <div className="acct-between" key={h.token}>
           <span className="acct-small">{h.symbol}</span>
@@ -495,6 +529,51 @@ function LimitsEditor({ client, agent, onChanged }: { client: Client; agent: Age
       {(dirty || saved) && (
         <button type="button" className="acct-secondary" onClick={save} disabled={busy || !valid || saved}>
           {saved ? "Saved" : busy ? "Saving..." : "Save limits"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Idle cash in Longbow: on at 25, 50 or 75 percent of its cash, or off. Signed by its creator. */
+function IdleCashEditor({ client, agent, onChanged }: { client: Client; agent: AgentView; onChanged: (a: AgentView) => void }) {
+  const [pct, setPct] = useState<number>(agent.idleCash?.pct ?? 0);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const dirty = pct !== (agent.idleCash?.pct ?? 0);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const on = pct > 0;
+      const at = Date.now();
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, on ? idleCashAction(pct) : IDLE_CASH_OFF, at) });
+      const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "idlecash", on, pct, at, signature }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+      onChanged({ ...agent, ...j.agent, ...(on ? {} : { idleCash: undefined }) });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="acct-field">
+      <span>Idle cash</span>
+      <select aria-label="Idle cash in Longbow" value={pct} disabled={busy} onChange={(e) => setPct(Number(e.target.value))}>
+        <option value={0}>Keep it all in the wallet</option>
+        {IDLE_CASH_PCTS.map((n) => (
+          <option key={n} value={n}>
+            Up to {n}% in Longbow
+          </option>
+        ))}
+      </select>
+      <p className="acct-small">USDG it isn&apos;t using can earn lending interest in Longbow&apos;s USDG vault on Robinhood Chain. It always keeps enough for two trades in its wallet and takes money back before it buys. Lending carries risk: a contract can fail, and taking money out can wait while the vault&apos;s USDG is lent out.</p>
+      {(dirty || saved) && (
+        <button type="button" className="acct-secondary" onClick={save} disabled={busy || saved}>
+          {saved ? "Saved" : busy ? "Saving..." : pct > 0 ? "Save" : "Turn off"}
         </button>
       )}
     </div>

@@ -7,6 +7,7 @@ import { erc20Abi, parseAbiItem, type Address, type PublicClient } from "viem";
 import { USDG } from "../accounts/chain";
 import type { AgentRecord, Position } from "../agents/shared";
 import type { HlState } from "./hyperliquid";
+import { VAULT_ABI } from "../longbow/shared";
 
 export type Holding = { symbol: string; token: Address; amount: number; valueUsd: number | null; costUsd: number; changePct: number | null; boughtAt: number };
 export type Portfolio = {
@@ -22,6 +23,8 @@ export type Portfolio = {
   pnlUsd: number | null;
   pnlPct: number | null;
   hyperliquid?: { accountValueUsd: number; positions: { coin: string; side: "long" | "short"; unrealizedPnlUsd: number }[] } | null;
+  /** USDG it keeps in Longbow's USDG vault (idle cash), counted in valueUsd. */
+  longbowUsd?: number;
 };
 
 const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
@@ -80,8 +83,16 @@ export async function portfolio(d: PortfolioDeps, a: AgentRecord): Promise<Portf
     putIn(d.client, d.cache, a, d.now).catch(() => null),
     a.venue === "hyperliquid" && d.hl ? d.hl(a.signer).catch(() => null) : Promise.resolve(undefined)
   ]);
-  const usdg = Number(usdgRaw) / 1e6;
+  // Idle cash in Longbow's USDG vault, in USDG (its shares at the vault's rate).
   let partial = false;
+  const inVault = a.longbowVault
+    ? await (async () => {
+        const shares = (await d.client.readContract({ address: a.longbowVault!, abi: VAULT_ABI, functionName: "balanceOf", args: [a.account] })) as bigint;
+        return shares > 0n ? Number((await d.client.readContract({ address: a.longbowVault!, abi: VAULT_ABI, functionName: "convertToAssets", args: [shares] })) as bigint) / 1e6 : 0;
+      })().catch(() => null)
+    : 0;
+  if (inVault === null) partial = true;
+  const usdg = Number(usdgRaw) / 1e6;
   const holdings: Holding[] = held
     .map((p, i) => {
       const amount = Number(amounts[i]) / 10 ** p.decimals;
@@ -92,7 +103,7 @@ export async function portfolio(d: PortfolioDeps, a: AgentRecord): Promise<Portf
       return { symbol: p.symbol, token: p.token, amount: round(amount, 6), valueUsd: valueUsd === null ? null : round(valueUsd), costUsd: round(costUsd), changePct: valueUsd === null || costUsd <= 0 ? null : round(((valueUsd - costUsd) / costUsd) * 100, 1), boughtAt: p.boughtAt };
     })
     .filter((h) => h.amount > 0);
-  const valueUsd = round(usdg + holdings.reduce((s, h) => s + (h.valueUsd ?? 0), 0));
+  const valueUsd = round(usdg + (inVault ?? 0) + holdings.reduce((s, h) => s + (h.valueUsd ?? 0), 0));
   const pnlUsd = put !== null && put > 0 && !partial ? round(valueUsd - put) : null;
   const out: Portfolio = {
     id: a.id,
@@ -103,6 +114,7 @@ export async function portfolio(d: PortfolioDeps, a: AgentRecord): Promise<Portf
     putInUsd: put === null ? null : round(put),
     pnlUsd,
     pnlPct: pnlUsd !== null && put ? round((pnlUsd / put) * 100, 1) : null,
+    ...(inVault ? { longbowUsd: round(inVault) } : {}),
     ...(hl !== undefined
       ? { hyperliquid: hl ? { accountValueUsd: round(hl.accountValue), positions: hl.positions.filter((p) => p.size !== 0).map((p) => ({ coin: p.coin, side: p.size > 0 ? ("long" as const) : ("short" as const), unrealizedPnlUsd: round(p.unrealizedPnl) })) } : null }
       : {})

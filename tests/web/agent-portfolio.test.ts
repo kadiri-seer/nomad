@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
 import { MemoryRedis } from "../../apps/web/lib/redis";
 import { agentStore } from "../../apps/web/lib/server/agents-store";
+import { LONGBOW_USDG_VAULT } from "../../apps/web/lib/longbow/shared";
 import { portfolio, putIn } from "../../apps/web/lib/server/agent-portfolio";
 import { USDG } from "../../apps/web/lib/accounts/chain";
 import type { AgentRecord, Position } from "../../apps/web/lib/agents/shared";
@@ -74,6 +75,15 @@ describe("an agent's portfolio", () => {
     expect(p).toMatchObject({ partial: true, valueUsd: 9, pnlUsd: null, pnlPct: null });
     expect(p.holdings[0].valueUsd).toBeNull();
   });
+  it("counts idle cash in Longbow's vault in the agent's value", async () => {
+    const c = chain();
+    const read = c.client.readContract as unknown as (a: { address: Address; functionName?: string }) => Promise<bigint>;
+    c.client.readContract = (async (a: { address: Address; functionName: string }) =>
+      a.address === LONGBOW_USDG_VAULT ? (a.functionName === "balanceOf" ? 7_900_000n : 8_000_000n) : read(a)) as never;
+    const p = await portfolio({ client: c.client, cache: agentStore(new MemoryRedis()), positions: async () => [], prices: async () => new Map(), now: NOW }, agent({ longbowVault: LONGBOW_USDG_VAULT }));
+    expect(p).toMatchObject({ usdg: 9, longbowUsd: 8, valueUsd: 17, putInUsd: 12, pnlUsd: 5, partial: false });
+  });
+
   it("adds the Hyperliquid account for an agent that trades there", async () => {
     const c = chain();
     const p = await portfolio(

@@ -13,6 +13,7 @@ import { agentStore, type AgentStore } from "./agents-store";
 import { alertWorthy } from "./telegram";
 import { hlApi, type HlApi } from "./hyperliquid";
 import { robinhoodAccounts } from "./robinhood-account";
+import { longbowVault } from "./longbow-vault";
 import { nomadAiHlTick } from "./nomad-ai-hl";
 import { actSignature, pmApi, pmLinkKey, remotePmApi, type PmLink, type PmOp } from "./polymarket";
 import { WEBSITE } from "../site";
@@ -123,6 +124,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     hl: process.env.AGENT_HYPERLIQUID === "off" ? null : { api: memoHl, secret: env.secret },
     // Polymarket: reads from here, orders through the Stockholm executor (app/api/polymarket/act).
     pm: process.env.AGENT_POLYMARKET === "off" ? null : { link: (a) => env.store.cacheGet<PmLink>(pmLinkKey(a.signer)), api: async (a) => remotePmApi(await pmApi(), pmActor(env.secret, a.id)) },
+    // Longbow's USDG vault, for agents whose creators keep idle cash there; AGENT_LONGBOW_VAULT=off turns it off.
+    vault: process.env.AGENT_LONGBOW_VAULT === "off" ? null : longbowVault(client as unknown as Parameters<typeof longbowVault>[0], USDG),
     // Robinhood (the brokerage), for agents their creators set to trade their Agentic account; AGENT_ROBINHOOD=off turns it off.
     rh: process.env.AGENT_ROBINHOOD === "off" ? null : { session: (owner: Address) => robinhoodAccounts({ redis: env.redis, secret: env.secret }).session(owner) },
     // Each research question gets its own tool kit, so its sources are only the services that answered it.

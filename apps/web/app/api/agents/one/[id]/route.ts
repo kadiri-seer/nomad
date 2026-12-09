@@ -7,7 +7,7 @@ import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
-import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
+import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
 import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
 import { PM_MAX_TRADE_USD, PM_MIN_TRADE_USD, pmLinkKey } from "@/lib/server/polymarket";
 import { robinhoodAccounts } from "@/lib/server/robinhood-account";
@@ -47,6 +47,7 @@ export async function POST(req: Request, ctx: Ctx) {
     sessionEntityId?: unknown;
     sessionDeadline?: unknown;
     on?: unknown;
+    pct?: unknown;
     perOrderUsd?: unknown;
     ordersPerDay?: unknown;
   };
@@ -81,8 +82,14 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ error: (e as Error).message }, 400);
     }
   }
+  const idlePct = b.action === "idlecash" && b.on === true && (IDLE_CASH_PCTS as readonly number[]).includes(Number(b.pct)) ? Number(b.pct) : null;
+  if (b.action === "idlecash" && b.on === true && idlePct === null) return json({ error: `Pick ${IDLE_CASH_PCTS.join(", ")} percent.` }, 400);
   const action =
-    rh
+    idlePct !== null
+      ? idleCashAction(idlePct)
+      : b.action === "idlecash" && b.on === false
+      ? IDLE_CASH_OFF
+      : rh
       ? rhTradeAction(rh.perOrderUsd, rh.ordersPerDay)
       : b.action === "robinhood" && b.on === false
       ? RH_STOP_ACTION
@@ -145,6 +152,20 @@ export async function POST(req: Request, ctx: Ctx) {
     a.limits = limits;
     await env.store.save(a);
     await env.store.addMove(id, { at: Date.now(), text: `Its creator changed its limits: up to ${limits.perTradeUsd} USDG a trade (was ${before.perTradeUsd}), ${limits.tradesPerDay} trades a day (was ${before.tradesPerDay}).` });
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "idlecash") {
+    if (idlePct === null) {
+      delete a.idleCash;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator turned idle cash in Longbow off. Its next run takes its USDG back from Longbow's vault." });
+    } else {
+      if (a.venue) return json({ error: "Only an agent trading on Robinhood Chain keeps USDG to put in Longbow." }, 400);
+      a.idleCash = { pct: idlePct };
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: `Its creator let it keep up to ${idlePct}% of its cash in Longbow's USDG vault while it isn't using it, always leaving enough for two trades in its wallet.` });
+    }
+    if (a.status === "active") await env.store.schedule(id, Date.now());
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "robinhood") {

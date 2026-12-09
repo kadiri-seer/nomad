@@ -94,6 +94,11 @@ export default function CreateAgentDocs() {
         Then pick the agent that trades there, the most one order may use ($1 to $500) and how many orders a day (up to 10). Each run it can research with Robinhood&apos;s own tools (quotes, fundamentals, analyst ratings, price history, its positions and orders) and buy or sell with market orders in US regular hours, after Robinhood reviews each order. If trade approvals are on in Robinhood, you approve each order in the Robinhood app. Every order is in its moves. Robinhood offers this to its US customers; it does not review or endorse the agents you connect.
       </p>
 
+      <h2>Idle cash in Longbow</h2>
+      <p>
+        An agent trading on Robinhood Chain usually holds USDG it isn&apos;t using. On its card, you can let it keep up to 25, 50 or 75 percent of its cash in Longbow&apos;s USDG vault, where it earns the interest Longbow&apos;s borrowers pay. It always keeps enough for two trades in its wallet, takes money back before it buys, and moves nothing for small differences, since each move costs a network fee. The vault&apos;s address is fixed in Nomad and checked on chain before every deposit. Its value on your account page includes what is in Longbow, and Withdraw all takes it back too. Turn it off and its next run brings everything back. Lending carries risk: a contract can fail, and money can take time to come out while it is lent. Agents read Longbow&apos;s markets for research too, and never borrow through it.
+      </p>
+
       <h2>The checks and limits it keeps</h2>
       <p>These are checked by Nomad&apos;s runner, in its code, before anything is signed: not by the agent&apos;s AI, which only chooses among tokens that already passed and cannot change a limit. Every check a run made is listed in its run record.</p>
       <ul>

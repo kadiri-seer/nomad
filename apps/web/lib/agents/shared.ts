@@ -85,6 +85,11 @@ export const runEveryOptions = (template: string): readonly number[] => (templat
 export const everyText = (h: number) => (h < 1 ? `${Math.round(h * 60)} minutes` : h === 1 ? "hour" : `${h} hours`);
 /** How a schedule reads in a picker. */
 export const everyLabel = (h: number) => (h < 1 ? "Every 15 minutes (more AI credits)" : h === 1 ? "Every hour" : h === 24 ? "Once a day" : `Every ${h} hours`);
+/** The shares of an agent's cash its creator may let it keep in Longbow's USDG vault. */
+export const IDLE_CASH_PCTS = [25, 50, 75] as const;
+/** What a creator signs (as an owner action on the agent) to turn idle cash in Longbow on, change it, or off. */
+export const idleCashAction = (pct: number) => `keep idle cash in longbow up to ${pct} percent`;
+export const IDLE_CASH_OFF = "stop keeping idle cash in longbow";
 /** The most of its owner's instructions an agent reads (all that can be saved). */
 export const INSTRUCTIONS_MAX = 4000;
 export const DEFAULT_RUN_EVERY_HOURS = 6;
@@ -170,6 +175,13 @@ export type AgentRecord = {
    * instructions only; one agent per Robinhood account.
    */
   rhAccount?: { perOrderUsd: string; ordersPerDay: number };
+  /**
+   * Keeping part of the USDG it isn't using in Longbow's USDG vault (lib/server/longbow-vault.ts): at most this share
+   * of its cash, set by its creator. Turned off, the next run takes it all back.
+   */
+  idleCash?: { pct: number };
+  /** Set by its runs while it may hold shares of Longbow's USDG vault (the vault's address), so Withdraw finds them. */
+  longbowVault?: Address;
   instructions?: string;
   runEveryHours: number;
   status: AgentStatus;
