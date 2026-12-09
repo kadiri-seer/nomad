@@ -5,7 +5,7 @@
  */
 type FetchLike = typeof fetch;
 
-export type McpTool = { name: string; description?: string; inputSchema?: unknown };
+export type McpTool = { name: string; description?: string; inputSchema?: unknown; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } };
 
 const MAX_ANSWER_BYTES = 400_000;
 
