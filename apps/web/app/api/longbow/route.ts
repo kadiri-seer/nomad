@@ -6,7 +6,7 @@ import { json, rateLimited } from "@/lib/server/account-routes";
 import { agentEnv } from "@/lib/server/agent-api";
 import { longbowClient, readsOnly } from "@/lib/server/longbow";
 import { longbowVault } from "@/lib/server/longbow-vault";
-import { LONGBOW_USDG_VAULT } from "@/lib/longbow/shared";
+import { LONGBOW_USDG_VAULT, MORPHO, MORPHO_ABI } from "@/lib/longbow/shared";
 import { USDG } from "@/lib/accounts/chain";
 import { serverClient } from "@/lib/server/agent-exec";
 import { longbowLoans } from "@/lib/server/longbow-loans";
@@ -31,7 +31,17 @@ export async function GET(req: Request) {
       const r = await loans.market(verify, m.collateralAddress as `0x${string}`);
       const out = r.ok
         ? { symbol: verify, ok: true, marketId: r.rec.marketId, lltv: Number(r.rec.params.lltv) / 1e18, oracle: r.rec.params.oracle, collateral: r.rec.collateral, collateralDecimals: r.rec.collateralDecimals, availableUsdg: Number(r.available) / 1e6, oraclePriceUsdg: Number(((await loans.oraclePrice(r.rec.params.oracle)) * 10n ** BigInt(r.rec.collateralDecimals)) / 10n ** 30n) / 1e12 }
-        : { symbol: verify, ok: false, why: r.why };
+        : {
+            symbol: verify,
+            ok: false,
+            why: r.why,
+            // What Longbow reports and what Morpho Blue holds for that market id, side by side (public data).
+            longbow: { marketId: m.marketId, oracle: m.oracle, loanAddress: m.loanAddress, collateralAddress: m.collateralAddress },
+            morpho: await serverClient()
+              .readContract({ address: MORPHO, abi: MORPHO_ABI, functionName: "idToMarketParams", args: [m.marketId as `0x${string}`] })
+              .then((p) => (p as readonly unknown[]).map(String), (e) => `error: ${(e as Error).message.slice(0, 200)}`),
+            morphoCode: await serverClient().getCode({ address: MORPHO }).then((c) => (c ? c.length : 0), () => -1)
+          };
       if (env) await env.store.cacheSet(key, out, 600).catch(() => undefined);
       return json(out);
     } catch (e) {
