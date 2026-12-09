@@ -7,7 +7,8 @@ import { erc20Abi, parseAbiItem, type Address, type PublicClient } from "viem";
 import { USDG } from "../accounts/chain";
 import type { AgentRecord, Position } from "../agents/shared";
 import type { HlState } from "./hyperliquid";
-import { VAULT_ABI } from "../longbow/shared";
+import { MORPHO, MORPHO_ABI, ORACLE_ABI, VAULT_ABI } from "../longbow/shared";
+import { loanState } from "./longbow-loans";
 
 export type Holding = { symbol: string; token: Address; amount: number; valueUsd: number | null; costUsd: number; changePct: number | null; boughtAt: number };
 export type Portfolio = {
@@ -25,6 +26,8 @@ export type Portfolio = {
   hyperliquid?: { accountValueUsd: number; positions: { coin: string; side: "long" | "short"; unrealizedPnlUsd: number }[] } | null;
   /** USDG it keeps in Longbow's USDG vault (idle cash), counted in valueUsd. */
   longbowUsd?: number;
+  /** Its open Longbow loan: the collateral posted and what it owes, counted in valueUsd as the difference. */
+  loan?: { symbol: string; collateral: number; collateralUsd: number; debtUsd: number; health: number | null; liquidationPrice: number | null } | null;
 };
 
 const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
@@ -92,6 +95,20 @@ export async function portfolio(d: PortfolioDeps, a: AgentRecord): Promise<Portf
       })().catch(() => null)
     : 0;
   if (inVault === null) partial = true;
+  // An open Longbow loan, read from Morpho Blue and the market's oracle.
+  const loan = a.loan
+    ? await (async () => {
+        const l = a.loan!;
+        const [pos, mkt, price] = await Promise.all([
+          d.client.readContract({ address: MORPHO, abi: MORPHO_ABI, functionName: "position", args: [l.marketId, a.account] }) as Promise<readonly [bigint, bigint, bigint]>,
+          d.client.readContract({ address: MORPHO, abi: MORPHO_ABI, functionName: "market", args: [l.marketId] }) as Promise<readonly [bigint, bigint, bigint, bigint, bigint, bigint]>,
+          d.client.readContract({ address: l.params.oracle, abi: ORACLE_ABI, functionName: "price" }) as Promise<bigint>
+        ]);
+        const st = loanState({ collateral: pos[2], borrowShares: pos[1], totalBorrowAssets: mkt[2], totalBorrowShares: mkt[3], oraclePrice: price, lltv: BigInt(l.params.lltv), collateralDecimals: l.collateralDecimals });
+        return { symbol: l.symbol, collateral: round(Number(st.collateral) / 10 ** l.collateralDecimals, 6), collateralUsd: round(st.collateralUsd), debtUsd: round(st.debtUsd), health: Number.isFinite(st.health) ? round(st.health, 2) : null, liquidationPrice: st.liquidationPrice === null ? null : round(st.liquidationPrice, 2) };
+      })().catch(() => null)
+    : undefined;
+  if (loan === null) partial = true;
   const usdg = Number(usdgRaw) / 1e6;
   const holdings: Holding[] = held
     .map((p, i) => {
@@ -103,7 +120,7 @@ export async function portfolio(d: PortfolioDeps, a: AgentRecord): Promise<Portf
       return { symbol: p.symbol, token: p.token, amount: round(amount, 6), valueUsd: valueUsd === null ? null : round(valueUsd), costUsd: round(costUsd), changePct: valueUsd === null || costUsd <= 0 ? null : round(((valueUsd - costUsd) / costUsd) * 100, 1), boughtAt: p.boughtAt };
     })
     .filter((h) => h.amount > 0);
-  const valueUsd = round(usdg + (inVault ?? 0) + holdings.reduce((s, h) => s + (h.valueUsd ?? 0), 0));
+  const valueUsd = round(usdg + (inVault ?? 0) + (loan ? loan.collateralUsd - loan.debtUsd : 0) + holdings.reduce((s, h) => s + (h.valueUsd ?? 0), 0));
   const pnlUsd = put !== null && put > 0 && !partial ? round(valueUsd - put) : null;
   const out: Portfolio = {
     id: a.id,
@@ -115,6 +132,7 @@ export async function portfolio(d: PortfolioDeps, a: AgentRecord): Promise<Portf
     pnlUsd,
     pnlPct: pnlUsd !== null && put ? round((pnlUsd / put) * 100, 1) : null,
     ...(inVault ? { longbowUsd: round(inVault) } : {}),
+    ...(loan !== undefined ? { loan } : {}),
     ...(hl !== undefined
       ? { hyperliquid: hl ? { accountValueUsd: round(hl.accountValue), positions: hl.positions.filter((p) => p.size !== 0).map((p) => ({ coin: p.coin, side: p.size > 0 ? ("long" as const) : ("short" as const), unrealizedPnlUsd: round(p.unrealizedPnl) })) } : null }
       : {})

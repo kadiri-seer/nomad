@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
 import { MemoryRedis } from "../../apps/web/lib/redis";
 import { agentStore } from "../../apps/web/lib/server/agents-store";
-import { LONGBOW_USDG_VAULT } from "../../apps/web/lib/longbow/shared";
+import { LONGBOW_USDG_VAULT, MORPHO } from "../../apps/web/lib/longbow/shared";
 import { portfolio, putIn } from "../../apps/web/lib/server/agent-portfolio";
 import { USDG } from "../../apps/web/lib/accounts/chain";
 import type { AgentRecord, Position } from "../../apps/web/lib/agents/shared";
@@ -82,6 +82,22 @@ describe("an agent's portfolio", () => {
       a.address === LONGBOW_USDG_VAULT ? (a.functionName === "balanceOf" ? 7_900_000n : 8_000_000n) : read(a)) as never;
     const p = await portfolio({ client: c.client, cache: agentStore(new MemoryRedis()), positions: async () => [], prices: async () => new Map(), now: NOW }, agent({ longbowVault: LONGBOW_USDG_VAULT }));
     expect(p).toMatchObject({ usdg: 9, longbowUsd: 8, valueUsd: 17, putInUsd: 12, pnlUsd: 5, partial: false });
+  });
+
+  it("counts an open Longbow loan as its collateral less what it owes, with its health", async () => {
+    const c = chain();
+    const ORACLE = "0x5555555555555555555555555555555555555555" as Address;
+    const read = c.client.readContract as unknown as (a: { address: Address; functionName?: string }) => Promise<unknown>;
+    c.client.readContract = (async (a: { address: Address; functionName: string }) => {
+      if (a.address === MORPHO && a.functionName === "position") return [0n, 3_000_000n, 10n ** 19n];
+      if (a.address === MORPHO && a.functionName === "market") return [0n, 0n, 6_000_000n, 6_000_000n, 0n, 0n];
+      if (a.address === ORACLE) return 10n ** 24n;
+      return read(a);
+    }) as never;
+    const loan = { marketId: `0x${"66".repeat(32)}`, symbol: "NVDA", collateral: TOKEN, collateralDecimals: 18, params: { loanToken: USDG, collateralToken: TOKEN, oracle: ORACLE, irm: ORACLE, lltv: "625000000000000000" }, openedAt: 1 } as AgentRecord["loan"];
+    const p = await portfolio({ client: c.client, cache: agentStore(new MemoryRedis()), positions: async () => [], prices: async () => new Map(), now: NOW }, agent({ loan }));
+    // 9 USDG in its wallet, 10 NVDA at 1 posted, 3 owed: worth 16.
+    expect(p).toMatchObject({ usdg: 9, valueUsd: 16, partial: false, loan: { symbol: "NVDA", collateral: 10, collateralUsd: 10, debtUsd: 3, health: 2.08, liquidationPrice: 0.48 } });
   });
 
   it("adds the Hyperliquid account for an agent that trades there", async () => {

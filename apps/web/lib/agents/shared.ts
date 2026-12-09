@@ -125,6 +125,18 @@ export const ODDSENGINE_CHECK_CHARGE_MICROS = 5_000n;
 /** A run is skipped (and the creator told) when credits are below this, in micro-USD ($0.05). */
 export const MIN_RUN_CREDITS_MICROS = 50_000n;
 
+/** An open Longbow loan: one Morpho Blue market, its parameters as Morpho returned them, and the collateral token. */
+export type LoanRecord = {
+  marketId: Hex;
+  symbol: string;
+  collateral: Address;
+  collateralDecimals: number;
+  params: { loanToken: Address; collateralToken: Address; oracle: Address; irm: Address; lltv: string };
+  openedAt: number;
+  /** The holding it posted, so it comes back as a holding (with what it cost) when the loan closes. */
+  held?: { costMicros: string; boughtAt: number };
+};
+
 export type Position = { token: Address; symbol: string; decimals: number; amount: string; costMicros: string; boughtAt: number };
 
 /** One thing an agent did. `trade` marks a trade made off Robinhood Chain (Hyperliquid), `link` where to see it. */
@@ -182,6 +194,10 @@ export type AgentRecord = {
   idleCash?: { pct: number };
   /** Set by its runs while it may hold shares of Longbow's USDG vault (the vault's address), so Withdraw finds them. */
   longbowVault?: Address;
+  /** Borrowing USDG on Longbow against a stock token it holds, up to this much owed at once, set by its creator. */
+  borrow?: { maxUsd: number };
+  /** Its open loan on Longbow (set by its runs): the market, read back from Morpho Blue when it was opened. */
+  loan?: LoanRecord;
   instructions?: string;
   runEveryHours: number;
   status: AgentStatus;
@@ -197,12 +213,14 @@ export type AgentRecord = {
   sessionDeadline: number;
   /** The session key can also sign for the wallet (lib/agents/wallet.ts), so Stoa services are paid from the wallet. */
   sessionSigns?: boolean;
+  /** Its runner key's grant includes Longbow (its USDG vault and Morpho Blue), for idle cash and borrowing. */
+  sessionLongbow?: boolean;
   /**
    * The grant it had before its creator re-granted with signing (the new one is installed by the runner's next
    * operation). Kept until signing is seen to work, to go back to if it does not; `fails` counts the days setting it
    * up failed.
    */
-  prevSession?: { deferredAction: Hex; entityId: number; deadline: number; fails?: number };
+  prevSession?: { deferredAction: Hex; entityId: number; deadline: number; fails?: number; signs?: boolean; longbow?: boolean };
   packageHash: Hex;
   mintTx: Hex;
   createdAt: number;
@@ -245,6 +263,8 @@ export const limitsAction = (l: AgentLimits) => `set limits ${l.perTradeUsd} usd
 
 /** The message an agent's creator signs to pause, resume or change it. */
 /** What the creator signs to let an agent pay Stoa services from its own wallet: the new grant's fingerprint. */
+/** A new grant for its runner key that adds Longbow (idle cash and borrowing), signed by its creator. */
+export const longbowGrantAction = (deferredAction: string) => `let it use longbow from its own wallet, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
 export const payGrantAction = (deferredAction: string) => `let it pay from its own wallet, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
 
 export function ownerActionMessage(id: string, action: string, at: number) {

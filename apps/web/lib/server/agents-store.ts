@@ -108,6 +108,13 @@ export function agentStore(redis: RedisLike) {
     },
     async cacheSet(key: string, value: unknown, seconds: number) {
       await redis.cmd(["SET", `nomad:cache:${key}`, JSON.stringify(value), "EX", seconds]);
+    },
+    /** Agents with an open Longbow loan, which the 15-minute check looks after. */
+    async watchLoan(id: string, on: boolean) {
+      await redis.cmd([on ? "SADD" : "SREM", "nomad:agents:loans", id]);
+    },
+    async loanWatch(): Promise<string[]> {
+      return ((await redis.cmd(["SMEMBERS", "nomad:agents:loans"])) as string[] | null) ?? [];
     }
   };
 }

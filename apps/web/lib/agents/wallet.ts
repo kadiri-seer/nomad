@@ -3,12 +3,13 @@
  * creator's main Nomad account is salt 0). Used in the browser (to create and withdraw) and on the server (to check a
  * registration and to send the runner's trades with its session key).
  */
-import { createClient, http, toFunctionSelector, type Address, type Chain, type Client, type Hex, type Transport } from "viem";
+import { createClient, getAbiItem, http, toFunctionSelector, type Address, type Chain, type Client, type Hex, type Transport } from "viem";
 import { toAccount } from "viem/accounts";
 import { PermissionBuilder, PermissionType, deferralActions, encodeDeferredActionWithSignature } from "@alchemy/smart-accounts";
 import type { SmartAccount } from "viem/account-abstraction";
 import { SESSION_DAYS } from "./shared";
 import { PUBLIC_RPC, STOA_ROUTER } from "../accounts/chain";
+import { LONGBOW_USDG_VAULT, MORPHO, MORPHO_ABI, VAULT_ABI } from "../longbow/shared";
 import { robinhood } from "../accounts/client";
 
 /** A stand-in owner that knows only its address: enough to work out an account's address and how to deploy it. */
@@ -22,7 +23,33 @@ export function addressOnlyOwner(address: Address) {
 /** A fresh salt for a new agent wallet (never 0, which is the main account). */
 export const newSalt = () => BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000)) + 1n;
 
-/** What the runner's key may do on an agent wallet: approve a token, and swap on Stoa's router. Nothing else. */
+/**
+ * Longbow, for agents whose creators turn on idle cash or borrowing: deposit, withdraw and redeem on Longbow's USDG
+ * vault, and post collateral, borrow, repay and take collateral back on Morpho Blue (where Longbow's markets live).
+ * Like Stoa's swap, where these pay out is checked by the runner's code (lib/server/longbow-vault.ts,
+ * lib/server/longbow-loans.ts): always the agent's own wallet.
+ */
+const selector = (abi: readonly unknown[], name: string): Hex => toFunctionSelector(getAbiItem({ abi, name } as never) as never) as Hex;
+export const LONGBOW_FUNCTIONS = {
+  vault: ["deposit", "withdraw", "redeem"].map((n) => selector(VAULT_ABI, n)),
+  morpho: ["supplyCollateral", "borrow", "repay", "withdrawCollateral"].map((n) => selector(MORPHO_ABI, n))
+};
+
+/** Whether a grant includes Longbow (its vault and Morpho Blue appear in it as the contracts it may call). */
+export const grantUsesLongbow = (deferredAction: string) => {
+  const da = deferredAction.toLowerCase();
+  return da.includes(LONGBOW_USDG_VAULT.slice(2).toLowerCase()) && da.includes(MORPHO.slice(2).toLowerCase());
+};
+
+/** The runner key's permissions: approve any token, Stoa's swap on its router, and Longbow's vault and Morpho Blue. */
+export const sessionPermissions = () => [
+  { type: PermissionType.FUNCTIONS_ON_ALL_CONTRACTS, data: { functions: [SESSION_FUNCTIONS.approve] } },
+  { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: STOA_ROUTER, functions: [SESSION_FUNCTIONS.stoaSwap] } },
+  { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: LONGBOW_USDG_VAULT, functions: LONGBOW_FUNCTIONS.vault } },
+  { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: MORPHO, functions: LONGBOW_FUNCTIONS.morpho } }
+];
+
+/** What the runner's key may do on an agent wallet: approve a token, swap on Stoa's router, and use Longbow. Nothing else. */
 export const SESSION_FUNCTIONS = {
   approve: toFunctionSelector("approve(address,uint256)"),
   stoaSwap: toFunctionSelector("swap((address,address,address,(address,bool),(address,bool),uint256,uint256,address,uint256,address))")
@@ -49,12 +76,7 @@ export async function grantSession(account: SmartAccount, sessionAddress: Addres
   const client = createClient({ account, chain: robinhood, transport: http(PUBLIC_RPC) }) as unknown as Client<Transport, Chain, SmartAccount>;
   const { entityId, nonce } = await deferralActions(client).getEntityIdAndNonce({ isGlobalValidation: false });
   const deadline = nowSeconds + SESSION_DAYS * 86_400;
-  const builder = new PermissionBuilder({ client, key: { publicKey: sessionAddress, type: "secp256k1" }, entityId, nonce, deadline }).addPermissions({
-    permissions: [
-      { type: PermissionType.FUNCTIONS_ON_ALL_CONTRACTS, data: { functions: [SESSION_FUNCTIONS.approve] } },
-      { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: STOA_ROUTER, functions: [SESSION_FUNCTIONS.stoaSwap] } }
-    ]
-  });
+  const builder = new PermissionBuilder({ client, key: { publicKey: sessionAddress, type: "secp256k1" }, entityId, nonce, deadline }).addPermissions({ permissions: sessionPermissions() });
   // The builder always leaves signing off; the grant turns it on so the key can sign Stoa payments for the wallet.
   (builder as unknown as { validationConfig: { isSignatureValidation: boolean } }).validationConfig.isSignatureValidation = true;
   const { typedData, fullPreSignatureDeferredActionPayload } = await builder.compileDeferred();

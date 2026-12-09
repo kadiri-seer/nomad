@@ -9,12 +9,35 @@ import { longbowVault } from "@/lib/server/longbow-vault";
 import { LONGBOW_USDG_VAULT } from "@/lib/longbow/shared";
 import { USDG } from "@/lib/accounts/chain";
 import { serverClient } from "@/lib/server/agent-exec";
+import { longbowLoans } from "@/lib/server/longbow-loans";
+import { longbowMarket } from "@/lib/server/agent-api";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   if (await rateLimited(req, "longbow", 30)) return json({ error: "Too many requests. Wait a minute." }, 429);
   const env = agentEnv();
+  // Whether agents may borrow in one market: Longbow's description checked against Morpho Blue on chain (public data).
+  const verify = new URL(req.url).searchParams.get("verify");
+  if (verify !== null) {
+    if (!/^[A-Za-z0-9.]{1,12}$/.test(verify)) return json({ error: "verify is a symbol, like NVDA." }, 400);
+    const key = `longbow:verify:${verify.toUpperCase()}`;
+    const kept = env ? await env.store.cacheGet<unknown>(key).catch(() => null) : null;
+    if (kept) return json(kept);
+    try {
+      const m = await longbowMarket(verify);
+      if (!m?.collateralAddress) return json({ symbol: verify, ok: false, why: "Longbow has no such market." });
+      const loans = longbowLoans({ client: serverClient() as never, usdg: USDG, market: async () => m });
+      const r = await loans.market(verify, m.collateralAddress as `0x${string}`);
+      const out = r.ok
+        ? { symbol: verify, ok: true, marketId: r.rec.marketId, lltv: Number(r.rec.params.lltv) / 1e18, oracle: r.rec.params.oracle, collateral: r.rec.collateral, collateralDecimals: r.rec.collateralDecimals, availableUsdg: Number(r.available) / 1e6, oraclePriceUsdg: Number(((await loans.oraclePrice(r.rec.params.oracle)) * 10n ** BigInt(r.rec.collateralDecimals)) / 10n ** 30n) / 1e12 }
+        : { symbol: verify, ok: false, why: r.why };
+      if (env) await env.store.cacheSet(key, out, 600).catch(() => undefined);
+      return json(out);
+    } catch (e) {
+      return json({ symbol: verify, ok: false, error: (e as Error).message.slice(0, 200) }, 502);
+    }
+  }
   // One market, as Longbow's server describes it (public data), kept ten minutes.
   const symbol = new URL(req.url).searchParams.get("market");
   if (symbol !== null) {

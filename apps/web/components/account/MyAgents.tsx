@@ -8,8 +8,8 @@ import { useCallback, useEffect, useState } from "react";
 import { encodeFunctionData, erc20Abi, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
 import { USDG } from "@/lib/accounts/chain";
 import { accountClient, fmtUsdg, publicClient, rememberTokens, type Call } from "@/lib/accounts/client";
-import { VAULT_ABI } from "@/lib/longbow/shared";
-import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
+import { BORROW_CAPS, BORROW_OFF, borrowAction, VAULT_ABI } from "@/lib/longbow/shared";
+import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, longbowGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
 import { grantSession } from "@/lib/agents/wallet";
 import { hostedEnterMessage } from "@/lib/bounties/shared";
 import { OutsideEnter } from "./BountyOutside";
@@ -38,6 +38,12 @@ type AgentView = {
   idleCash?: { pct: number };
   /** Set while it may hold shares of Longbow's USDG vault. */
   longbowVault?: Address;
+  /** Borrowing on Longbow: the most it may owe, in USDG. */
+  borrow?: { maxUsd: number };
+  /** Its runner key may use Longbow (its grant includes the vault and Morpho Blue). */
+  sessionLongbow?: boolean;
+  /** Its open Longbow loan, if any. */
+  loan?: { symbol: string };
 };
 
 /** The hire limits a creator can pick: hires a day, and the most per hire in USDG. */
@@ -122,7 +128,7 @@ export function MyAgents({ client, onConfirm, version, onAgents }: { client: Cli
         <button key={a.id} type="button" className="acct-option" onClick={() => setOpen(a)}>
           <span>
             <strong>
-              {a.name} <span className="acct-small">· {a.status === "active" ? "Running" : "Paused"}{values[a.id] ? ` · ${worth(values[a.id])}` : ""}</span>
+              {a.name} <span className="acct-small">· {a.status === "active" ? "Running" : "Paused"}{values[a.id] ? ` · ${worth(values[a.id])}` : ""}{values[a.id]?.loan ? ` · owes ${usd(values[a.id].loan!.debtUsd)} on Longbow${values[a.id].loan!.health !== null ? `, health ${values[a.id].loan!.health!.toFixed(2)}` : ""}` : a.loan ? " · has a Longbow loan" : ""}</span>
             </strong>
             <span className="acct-small">{bountyStatus[a.id] ?? (a.waitingFor ? `Waiting for ${a.waitingFor}` : a.lastMove ? `${a.lastMove.text.slice(0, 90)} (${ago(a.lastMove.at)})` : "No runs yet")}</span>
           </span>
@@ -194,23 +200,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
   const letPay = async () => {
     setBusy(true);
     try {
-      const sr = await fetch(`/api/agents/session?signer=${client.signer}&salt=${agent.salt}`, { cache: "no-store" });
-      const sj = (await sr.json()) as { account?: Address; sessionAddress?: Address; error?: string };
-      if (!sr.ok || !sj.account || !sj.sessionAddress) throw new Error(sj.error ?? "Agents are not switched on yet.");
-      if (sj.account.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
-      const via = await accountClient(client.owner, BigInt(agent.salt), client.getToken);
-      if (via.account.address.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
-      const grant = await grantSession(via.account, sj.sessionAddress);
-      const at = Date.now();
-      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, payGrantAction(grant.deferredAction), at) });
-      const r = await fetch(`/api/agents/one/${agent.id}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "pay-grant", at, signature, deferredAction: grant.deferredAction, sessionEntityId: grant.entityId, sessionDeadline: grant.deadline })
-      });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
-      onChanged({ ...agent, ...j.agent });
+      onChanged({ ...agent, ...(await newGrant(client, agent, "pay-grant")) });
     } catch (e) {
       fail(e);
     } finally {
@@ -279,6 +269,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
         rows: [...tokens.filter((t) => t.token !== USDG).map((t) => ["Also", t.symbol] as [string, string]), ["To", "Your account"], ["Network fee", "Included"]],
         note: [
           stillLent ? "Part of its idle cash is lent out in Longbow right now and stays there; withdraw again later to take it." : "",
+          agent.loan ? `Its ${agent.loan.symbol} stays posted for its Longbow loan, and without USDG in its wallet Nomad cannot pay the loan down if the price falls. Turn borrowing off first: Nomad repays the loan within 15 minutes and its ${agent.loan.symbol} comes back.` : "",
           agent.status === "active" ? "Pause the agent too if you do not want it to trade when it is funded again." : ""
         ]
           .filter(Boolean)
@@ -341,6 +332,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       </label>
       {agent.template !== "researcher" && <LimitsEditor client={client} agent={agent} onChanged={onChanged} />}
       {!agent.venue && <IdleCashEditor client={client} agent={agent} onChanged={onChanged} />}
+      {!agent.venue && agent.template === "blank" && <BorrowEditor client={client} agent={agent} onChanged={onChanged} />}
       <label className="acct-field">
         <span>Paid help</span>
         <select
@@ -455,6 +447,24 @@ function PortfolioView({ client, agentId, hasPositions }: { client: Client; agen
           <span className="acct-small">{usd(p.longbowUsd)}</span>
         </div>
       )}
+      {p.loan && (
+        <>
+          <div className="acct-between">
+            <span className="acct-small">Posted on Longbow ({p.loan.symbol})</span>
+            <span className="acct-small">{usd(p.loan.collateralUsd)}</span>
+          </div>
+          <div className="acct-between">
+            <span className="acct-small">Borrowed on Longbow</span>
+            <span className="acct-small">-{usd(p.loan.debtUsd)}</span>
+          </div>
+          {p.loan.health !== null && (
+            <p className="acct-small">
+              Loan health {p.loan.health.toFixed(2)}
+              {p.loan.liquidationPrice !== null ? `, liquidated if ${p.loan.symbol} falls below ${usd(p.loan.liquidationPrice)}` : ""}.
+            </p>
+          )}
+        </>
+      )}
       {p.holdings.map((h) => (
         <div className="acct-between" key={h.token}>
           <span className="acct-small">{h.symbol}</span>
@@ -540,17 +550,20 @@ function IdleCashEditor({ client, agent, onChanged }: { client: Client; agent: A
   const [pct, setPct] = useState<number>(agent.idleCash?.pct ?? 0);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
-  const dirty = pct !== (agent.idleCash?.pct ?? 0);
+  // Turned on before its wallet key could use Longbow: saving again asks for that permission.
+  const dirty = pct !== (agent.idleCash?.pct ?? 0) || (pct > 0 && !agent.sessionLongbow);
   const save = async () => {
     setBusy(true);
     try {
       const on = pct > 0;
+      // The first time: its wallet key gets permission to use Longbow (one more signature).
+      const granted = on && !agent.sessionLongbow ? await newGrant(client, agent, "longbow-grant") : {};
       const at = Date.now();
       const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, on ? idleCashAction(pct) : IDLE_CASH_OFF, at) });
       const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "idlecash", on, pct, at, signature }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "That did not go through.");
-      onChanged({ ...agent, ...j.agent, ...(on ? {} : { idleCash: undefined }) });
+      onChanged({ ...agent, ...granted, ...j.agent, ...(on ? {} : { idleCash: undefined }) });
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } catch (e) {
@@ -570,10 +583,81 @@ function IdleCashEditor({ client, agent, onChanged }: { client: Client; agent: A
           </option>
         ))}
       </select>
-      <p className="acct-small">USDG it isn&apos;t using can earn lending interest in Longbow&apos;s USDG vault on Robinhood Chain. It always keeps enough for two trades in its wallet and takes money back before it buys. Lending carries risk: a contract can fail, and taking money out can wait while the vault&apos;s USDG is lent out.</p>
+      <p className="acct-small">USDG it isn&apos;t using can earn lending interest in Longbow&apos;s USDG vault on Robinhood Chain. It always keeps enough for two trades in its wallet and takes money back before it buys. Lending carries risk: a contract can fail, and taking money out can wait while the vault&apos;s USDG is lent out.{!agent.sessionLongbow && " The first time, you also sign to let its wallet key use Longbow."}</p>
       {(dirty || saved) && (
         <button type="button" className="acct-secondary" onClick={save} disabled={busy || saved}>
           {saved ? "Saved" : busy ? "Saving..." : pct > 0 ? "Save" : "Turn off"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A new grant for the agent's runner key (signing for Stoa payments, and Longbow for idle cash and borrowing), signed
+ * by its creator. It replaces the old one at the runner's next operation.
+ */
+async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | "longbow-grant"): Promise<Partial<AgentView>> {
+  const sr = await fetch(`/api/agents/session?signer=${client.signer}&salt=${agent.salt}`, { cache: "no-store" });
+  const sj = (await sr.json()) as { account?: Address; sessionAddress?: Address; error?: string };
+  if (!sr.ok || !sj.account || !sj.sessionAddress) throw new Error(sj.error ?? "Agents are not switched on yet.");
+  if (sj.account.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
+  const via = await accountClient(client.owner, BigInt(agent.salt), client.getToken);
+  if (via.account.address.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
+  const grant = await grantSession(via.account, sj.sessionAddress);
+  const at = Date.now();
+  const label = action === "longbow-grant" ? longbowGrantAction(grant.deferredAction) : payGrantAction(grant.deferredAction);
+  const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, label, at) });
+  const r = await fetch(`/api/agents/one/${agent.id}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action, at, signature, deferredAction: grant.deferredAction, sessionEntityId: grant.entityId, sessionDeadline: grant.deadline })
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+  return j.agent as Partial<AgentView>;
+}
+
+/** Borrowing on Longbow, signed by its creator: off, or the most it may owe. */
+function BorrowEditor({ client, agent, onChanged }: { client: Client; agent: AgentView; onChanged: (a: AgentView) => void }) {
+  const [cap, setCap] = useState<number>(agent.borrow?.maxUsd ?? 0);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const dirty = cap !== (agent.borrow?.maxUsd ?? 0);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const on = cap > 0;
+      const granted = on && !agent.sessionLongbow ? await newGrant(client, agent, "longbow-grant") : {};
+      const at = Date.now();
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, on ? borrowAction(cap) : BORROW_OFF, at) });
+      const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "borrow", on, maxUsd: cap, at, signature }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+      onChanged({ ...agent, ...granted, ...j.agent, ...(on ? {} : { borrow: undefined }) });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="acct-field">
+      <span>Borrowing</span>
+      <select aria-label="Borrowing on Longbow" value={cap} disabled={busy} onChange={(e) => setCap(Number(e.target.value))}>
+        <option value={0}>Never borrow</option>
+        {BORROW_CAPS.map((n) => (
+          <option key={n} value={n}>
+            Up to {n} USDG on Longbow
+          </option>
+        ))}
+      </select>
+      <p className="acct-small">It may borrow USDG against a stock token it holds, priced by Chainlink, only to a health factor of 2 (the stock could fall by about half before liquidation). Nomad checks the loan every 15 minutes and pays it down below 1.5. A sharp fall can still be liquidated, and the loan costs interest.{!agent.sessionLongbow && " The first time, you also sign to let its wallet key use Longbow."}</p>
+      {(dirty || saved) && (
+        <button type="button" className="acct-secondary" onClick={save} disabled={busy || saved}>
+          {saved ? "Saved" : busy ? "Saving..." : cap > 0 ? "Save" : agent.loan ? "Turn off and repay" : "Turn off"}
         </button>
       )}
     </div>

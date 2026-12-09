@@ -19,3 +19,29 @@ export const VAULT_ABI = parseAbi([
   "function redeem(uint256 shares, address receiver, address owner) returns (uint256)"
 ]);
 
+
+/**
+ * Morpho Blue, where Longbow's markets settle (Morpho's address on its chains, Robinhood Chain among them). Nomad
+ * reads every market back from it before a loan: a wrong address would fail those checks, and nothing would move.
+ */
+export const MORPHO: Address = "0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb";
+const PARAMS = "(address loanToken, address collateralToken, address oracle, address irm, uint256 lltv)";
+export const MORPHO_ABI = parseAbi([
+  `function idToMarketParams(bytes32 id) view returns ${PARAMS}`,
+  "function position(bytes32 id, address user) view returns (uint256 supplyShares, uint128 borrowShares, uint128 collateral)",
+  "function market(bytes32 id) view returns (uint128 totalSupplyAssets, uint128 totalSupplyShares, uint128 totalBorrowAssets, uint128 totalBorrowShares, uint128 lastUpdate, uint128 fee)",
+  `function supplyCollateral(${PARAMS} marketParams, uint256 assets, address onBehalf, bytes data)`,
+  `function withdrawCollateral(${PARAMS} marketParams, uint256 assets, address onBehalf, address receiver)`,
+  `function borrow(${PARAMS} marketParams, uint256 assets, uint256 shares, address onBehalf, address receiver) returns (uint256, uint256)`,
+  `function repay(${PARAMS} marketParams, uint256 assets, uint256 shares, address onBehalf, bytes data) returns (uint256, uint256)`
+]);
+export const ORACLE_ABI = parseAbi(["function price() view returns (uint256)"]);
+
+/** The most an agent may owe on Longbow at once, as its creator picks it, in USDG. */
+export const BORROW_CAPS = [5, 10, 25, 50, 100] as const;
+/** What a creator signs (as an owner action on the agent) to let it borrow on Longbow, or to stop it. */
+export const borrowAction = (maxUsd: number) => `let it borrow on longbow up to ${maxUsd} usdg`;
+export const BORROW_OFF = "stop it borrowing on longbow";
+/** A loan is opened only this far from liquidation (collateral can fall by half), and repaid when it gets this close. */
+export const HEALTH_AT_BORROW = 2;
+export const HEALTH_TO_ACT = 1.5;

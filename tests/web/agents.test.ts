@@ -8,12 +8,13 @@ import { agentPackage, limitsAction, ownerActionMessage, validLimits, type Agent
 import { SESSION_FUNCTIONS } from "../../apps/web/lib/agents/wallet";
 import { agentStore } from "../../apps/web/lib/server/agents-store";
 import { gemini } from "../../apps/web/lib/server/gemini";
-import { cappedOddsEngine, checkDollarFee } from "../../apps/web/lib/server/agent-api";
+import { cappedOddsEngine, checkDollarFee, longbowMarket } from "../../apps/web/lib/server/agent-api";
 import { verifyGithubToken } from "../../apps/web/lib/server/github-oidc";
 import { idlexPayer, runnerSecret, sessionKey, sessionSigner } from "../../apps/web/lib/server/runner-keys";
-import { LONGBOW_USDG_VAULT, VAULT_ABI } from "../../apps/web/lib/longbow/shared";
+import { borrowAction, LONGBOW_USDG_VAULT, MORPHO, MORPHO_ABI, VAULT_ABI } from "../../apps/web/lib/longbow/shared";
+import { borrowRoom, loanState, longbowLoans, openCalls, repayCalls, repayToHealthy } from "../../apps/web/lib/server/longbow-loans";
 import { idleCashMove } from "../../apps/web/lib/server/longbow-vault";
-import { buildCandidates, cleanSymbol, nextRunIn, searchNotes, parseDecision, passesChecks, reportOf, runAgent, splitNote, swapCalls, tick, type Candidate, type RunnerDeps } from "../../apps/web/lib/server/runner";
+import { buildCandidates, cleanSymbol, guardLoans, nextRunIn, searchNotes, parseDecision, passesChecks, reportOf, runAgent, splitNote, swapCalls, tick, type Candidate, type RunnerDeps } from "../../apps/web/lib/server/runner";
 import { classifyAgentMove } from "../../apps/web/lib/server/sponsor";
 import type { Quote } from "../../apps/web/lib/server/stoa";
 import { stoaSwap } from "../../apps/web/lib/accounts/stoa-swap";
@@ -652,7 +653,7 @@ describe("research, reports and memory", () => {
   it("idle cash: keeps the creator's share of unused USDG in Longbow, and always enough for two trades", async () => {
     const h = harness({ usdg: 10_000_000n, candidates: [] });
     const v = withVault(h);
-    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 } }));
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 }, sessionLongbow: true }));
     expect(v.assets).toBe(5_000_000n);
     const deposit = h.sent.find((c) => c.some((x) => x.to === LONGBOW_USDG_VAULT))!;
     expect(decodeFunctionData({ abi: erc20Abi, data: deposit[0].data })).toMatchObject({ functionName: "approve", args: [LONGBOW_USDG_VAULT, 5_000_000n] });
@@ -667,13 +668,13 @@ describe("research, reports and memory", () => {
   it("idle cash: takes back what a buy needs first, and all of it once turned off", async () => {
     const h = harness({ usdg: 100_000n });
     const v = withVault(h, { assets: 4_000_000n });
-    const lines = await runAgent(h.d, agent({ idleCash: { pct: 75 }, longbowVault: LONGBOW_USDG_VAULT }));
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 75 }, longbowVault: LONGBOW_USDG_VAULT, sessionLongbow: true }));
     expect(lines).toContain("Took 0.21 USDG back from Longbow's USDG vault to trade.");
     expect(lines.some((l) => /^Bought HOOKR with 0\.30 USDG/.test(l))).toBe(true);
     // Turned off: its next run brings everything back, as far as the vault has it free.
     const h2 = harness({ usdg: 1_000_000n, candidates: [] });
     const v2 = withVault(h2, { assets: 3_000_000n, free: 1_000_000n });
-    const off = await runAgent(h2.d, agent({ longbowVault: LONGBOW_USDG_VAULT }));
+    const off = await runAgent(h2.d, agent({ longbowVault: LONGBOW_USDG_VAULT, sessionLongbow: true }));
     expect(off.at(-1)).toBe("Took its USDG back from Longbow's USDG vault: its creator turned idle cash off. Part of it is still lent out; it comes back on a later run.");
     expect(v2.assets).toBe(2_000_000n);
     expect((await h2.store.get("7"))!.longbowVault).toBe(LONGBOW_USDG_VAULT);
@@ -687,12 +688,22 @@ describe("research, reports and memory", () => {
   it("idle cash: nothing goes into a vault that fails the check, and the rule keeps two trades and waits on small moves", async () => {
     const h = harness({ usdg: 10_000_000n, candidates: [] });
     const v = withVault(h, { holdsUsdg: false });
-    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 } }));
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 }, sessionLongbow: true }));
     expect(v.assets).toBe(0n);
     expect(lines.at(-1)).toBe("Longbow's USDG vault did not pass Nomad's check (it must hold USDG), so its idle cash stayed in its wallet.");
     expect(idleCashMove({ wallet: 10_000_000n, vault: { shares: 0n, assets: 0n, maxWithdraw: 0n, maxRedeem: 0n, maxDeposit: 10n ** 15n }, pct: 75, perTrade: 3_000_000n })).toEqual({ kind: "deposit", amount: 4_000_000n });
     expect(idleCashMove({ wallet: 500_000n, vault: { shares: 0n, assets: 0n, maxWithdraw: 0n, maxRedeem: 0n, maxDeposit: 10n ** 15n }, pct: 75, perTrade: 300_000n })).toBeNull();
     expect(idleCashMove({ wallet: 0n, vault: { shares: 9_000_000n, assets: 9_000_000n, maxWithdraw: 9_000_000n, maxRedeem: 9_000_000n, maxDeposit: 0n }, pct: 25, perTrade: 300_000n })).toEqual({ kind: "withdraw", amount: 6_750_000n });
+  });
+
+  it("idle cash waits for its wallet key's permission to use Longbow, and says so once a day", async () => {
+    const h = harness({ usdg: 10_000_000n, candidates: [] });
+    const v = withVault(h);
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 } }));
+    expect(v.assets).toBe(0n);
+    expect(lines.at(-1)).toBe("Idle cash in Longbow waits for its wallet key's permission: open it on your account page and save Idle cash again.");
+    const again = await runAgent(h.d, (await h.store.get("7"))!);
+    expect(again.some((l) => /waits for its wallet key/.test(l))).toBe(false);
   });
 
   it("a 15-minute agent is due again before the next wake", () => {
@@ -951,5 +962,306 @@ describe("paying for the AI", () => {
     await runAgent(h.d, agent());
     expect(h.charges).toContain(1235n);
     expect((await h.store.runs("7", 1))[0].aiCostMicros).toBe(1235);
+  });
+});
+
+describe("borrowing on Longbow", () => {
+  const ORACLE = "0x0000000000000000000000000000000000000c1c" as Address;
+  const IRM = "0x0000000000000000000000000000000000000172" as Address;
+  const MARKET_ID = `0x${"66".repeat(32)}` as Hex;
+  const LLTV = 625_000_000_000_000_000n;
+  /** 1 USDG a token (the harness sells an 18-decimal token for amount / 1e12 micros), in Morpho's oracle scale. */
+  const ONE_DOLLAR = 10n ** 24n;
+  const rec = { marketId: MARKET_ID, symbol: "NVDA", collateral: TOKEN2, collateralDecimals: 18, params: { loanToken: USDG, collateralToken: TOKEN2, oracle: ORACLE, irm: IRM, lltv: LLTV.toString() } };
+  const scripted = (steps: [string, Record<string, unknown>][], answer = "SUMMARY: done.") => {
+    const results: string[] = [];
+    const asked: string[] = [];
+    const ai: RunnerDeps["ai"] = {
+      name: "Gemini",
+      ask: async () => "plain",
+      withTools: async (prompt, _system, _limits, extra) => {
+        asked.push(prompt);
+        for (const [name, args] of steps) {
+          const t = (extra ?? []).find((x) => x.declaration.name === name);
+          results.push(t ? await t.run(args) : `no tool ${name}`);
+        }
+        return { text: answer, used: ["Nomad"] };
+      }
+    };
+    return { ai, results, asked };
+  };
+  /** A Morpho market (shares 1:1 with USDG), moving the harness's balances as the agent posts, borrows and repays. */
+  function withLongbow(h: ReturnType<typeof harness>, o: { price?: bigint; marketOk?: boolean } = {}) {
+    const m = { collateral: 0n, shares: 0n, price: o.price ?? ONE_DOLLAR };
+    const usdgKey = USDG.toLowerCase();
+    const tokenKey = TOKEN2.toLowerCase();
+    const inner = h.d.sender;
+    h.d.sender = async (a) => {
+      const s = await inner(a);
+      return {
+        async send(calls) {
+          for (const c of calls) {
+            // A sale on Stoa pays the harness's price in USDG.
+            const sale = c.to.toLowerCase() === STOA_ROUTER.toLowerCase() ? stoaSwap(c.data) : null;
+            if (sale && sale.tokenIn.toLowerCase() !== usdgKey) h.balances[usdgKey] += sale.amountIn / 10n ** 12n;
+            if (c.to.toLowerCase() !== MORPHO.toLowerCase()) continue;
+            const { functionName, args } = decodeFunctionData({ abi: MORPHO_ABI, data: c.data });
+            const x = args as readonly unknown[];
+            if (functionName === "supplyCollateral") (m.collateral += x[1] as bigint), (h.balances[tokenKey] -= x[1] as bigint);
+            else if (functionName === "borrow") (m.shares += x[1] as bigint), (h.balances[usdgKey] += x[1] as bigint);
+            else if (functionName === "repay") {
+              const amount = (x[2] as bigint) > 0n ? (x[2] as bigint) : (x[1] as bigint);
+              if (amount > m.shares || amount > h.balances[usdgKey]) throw new Error("repay reverted");
+              m.shares -= amount;
+              h.balances[usdgKey] -= amount;
+            } else if (functionName === "withdrawCollateral") (m.collateral -= x[1] as bigint), (h.balances[tokenKey] = (h.balances[tokenKey] ?? 0n) + (x[1] as bigint));
+          }
+          return s.send(calls);
+        }
+      };
+    };
+    const state = () => loanState({ collateral: m.collateral, borrowShares: m.shares, totalBorrowAssets: m.shares, totalBorrowShares: m.shares, oraclePrice: m.price, lltv: LLTV, collateralDecimals: 18 });
+    h.d.loans = {
+      market: async (symbol, token) => (o.marketOk === false ? { ok: false, why: `Longbow's ${symbol} market is not priced by Chainlink, so Nomad does not borrow there.` } : token.toLowerCase() === tokenKey ? { ok: true, rec, available: 875_000_000n } : { ok: false, why: "no market" }),
+      state: async () => ({ price: m.price, state: state() }),
+      oraclePrice: async () => m.price
+    };
+    return { m, state };
+  }
+  const holdNvda = async (h: ReturnType<typeof harness>, tokens: bigint) => {
+    h.balances[TOKEN2.toLowerCase()] = tokens;
+    await h.store.setPosition("7", { token: TOKEN2, symbol: "NVDA", decimals: 18, amount: tokens.toString(), costMicros: (tokens / 10n ** 12n).toString(), boughtAt: 1_800_000_000_000 });
+  };
+  const borrower = (over: Partial<AgentRecord> = {}) => agent({ template: "blank", instructions: "x", borrow: { maxUsd: 5 }, sessionLongbow: true, ...over });
+
+  it("loan math: Morpho's oracle scale, health and the liquidation price", () => {
+    // NVDA at 180 USDG, 18 decimals: 1 token posted, 50 USDG owed, 62.5% LLTV.
+    const s = loanState({ collateral: 10n ** 18n, borrowShares: 50_000_000n, totalBorrowAssets: 100_000_000n, totalBorrowShares: 100_000_000n, oraclePrice: 180n * 10n ** 24n, lltv: LLTV, collateralDecimals: 18 });
+    expect(s.price).toBe(180);
+    expect(s.collateralUsd).toBe(180);
+    expect(s.debtUsd).toBe(50);
+    expect(s.health).toBeCloseTo(2.25, 6);
+    expect(s.liquidationPrice).toBeCloseTo(80, 6);
+    // A 6-decimal token at 2.5 USDG.
+    expect(loanState({ collateral: 4_000_000n, borrowShares: 0n, totalBorrowAssets: 0n, totalBorrowShares: 0n, oraclePrice: 25n * 10n ** 35n, lltv: LLTV, collateralDecimals: 6 })).toMatchObject({ price: 2.5, collateralUsd: 10, health: Infinity, liquidationPrice: null });
+    // Room to a health of 2, and what brings it back there.
+    expect(borrowRoom({ collateral: 10n ** 19n, debt: 0n }, ONE_DOLLAR, LLTV)).toBe(3_125_000n);
+    expect(repayToHealthy({ collateral: 10n ** 19n, debt: 3_125_000n }, (ONE_DOLLAR * 6n) / 10n, LLTV)).toBe(1_250_000n);
+  });
+
+  it("borrows against a stock it holds, only to a health of 2, and posts the whole holding", async () => {
+    const s = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 4, reason: "cash for a setup without selling NVDA" }]]);
+    const h = harness({ ai: s.ai, candidates: [] });
+    await holdNvda(h, 10n ** 19n);
+    const lb = withLongbow(h);
+    await runAgent(h.d, borrower());
+    expect(s.results[0]).toMatch(/^Borrowed 3\.13 USDG on Longbow, posting its 10 NVDA as collateral \(less than the 4\.00 USDG it asked for: held back by a health factor of 2\)\. It now owes 3\.13 USDG against 10 NVDA, health 2\.00, liquidated only if NVDA falls below \$0\.50\./);
+    expect(lb.m.collateral).toBe(10n ** 19n);
+    expect(lb.m.shares).toBe(3_125_000n);
+    const saved = (await h.store.get("7"))!;
+    expect(saved.loan).toMatchObject({ marketId: MARKET_ID, symbol: "NVDA", held: { costMicros: "10000000" } });
+    expect(await h.store.loanWatch()).toEqual(["7"]);
+    expect(await h.store.positions("7")).toEqual([]);
+    expect(s.asked[0]).toMatch(/Borrowing: your owner lets you borrow USDG on Longbow .* up to 5 USDG/);
+  });
+
+  it("stops at its creator's cap and what Longbow has to lend", async () => {
+    const s = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 20, reason: "r" }], ["longbow_borrow", { symbol: "NVDA", usdg: 1, reason: "again" }]]);
+    const h = harness({ ai: s.ai, candidates: [] });
+    await holdNvda(h, 10n ** 20n);
+    const lb = withLongbow(h);
+    await runAgent(h.d, borrower());
+    expect(s.results[0]).toMatch(/^Borrowed 5\.00 USDG .*held back by your owner's cap of 5 USDG/);
+    expect(s.results[1]).toBe("You borrowed already this run.");
+    expect(lb.m.shares).toBe(5_000_000n);
+  });
+
+  it("refuses when Chainlink's price and the market price differ by more than 3%, or the market fails a check", async () => {
+    const s = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 1, reason: "r" }]]);
+    const h = harness({ ai: s.ai, candidates: [] });
+    await holdNvda(h, 10n ** 19n);
+    const lb = withLongbow(h, { price: (ONE_DOLLAR * 104n) / 100n });
+    await runAgent(h.d, borrower());
+    expect(s.results[0]).toMatch(/^Not borrowed: its price from Chainlink \(10\.40 USDG for the holding\) and what it sells for now \(10\.00 USDG\) differ by more than 3%\./);
+    expect(lb.m.shares).toBe(0n);
+    expect((await h.store.get("7"))!.loan).toBeUndefined();
+
+    const s2 = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 1, reason: "r" }]]);
+    const h2 = harness({ ai: s2.ai, candidates: [] });
+    await holdNvda(h2, 10n ** 19n);
+    withLongbow(h2, { marketOk: false });
+    await runAgent(h2.d, borrower());
+    expect(s2.results[0]).toBe("Longbow's NVDA market is not priced by Chainlink, so Nomad does not borrow there.");
+    expect(h2.sent).toHaveLength(0);
+  });
+
+  it("no tools without its creator's permission, and no looping: it never buys or sells its collateral while the loan is open", async () => {
+    const none = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 1, reason: "r" }]]);
+    const h0 = harness({ ai: none.ai, candidates: [] });
+    await holdNvda(h0, 10n ** 19n);
+    withLongbow(h0);
+    await runAgent(h0.d, agent({ template: "blank", instructions: "x" }));
+    expect(none.results[0]).toBe("no tool longbow_borrow");
+    // Nor when its wallet key's grant does not include Longbow.
+    const nokey = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 1, reason: "r" }]]);
+    const hk = harness({ ai: nokey.ai, candidates: [] });
+    withLongbow(hk);
+    await runAgent(hk.d, borrower({ sessionLongbow: undefined }));
+    expect(nokey.results[0]).toBe("no tool longbow_borrow");
+
+    const s = scripted([["nomad_buy", { symbol: "NVDA", reason: "more" }]]);
+    const h = harness({ ai: s.ai, candidates: [candidate(TOKEN2, "NVDA")] });
+    const lb = withLongbow(h);
+    lb.m.collateral = 10n ** 19n;
+    lb.m.shares = 1_000_000n;
+    await runAgent(h.d, borrower({ loan: { ...rec, openedAt: 1 } }));
+    expect(s.results[0]).toMatch(/Did not buy NVDA: it is posted as collateral for its Longbow loan/);
+    expect(s.asked[0]).toMatch(/Your Longbow loan: you owe 1\.00 USDG against 10 NVDA/);
+    // Any of the token still in its wallet stays put too.
+    const s2 = scripted([["nomad_sell", { symbol: "NVDA", reason: "out" }]]);
+    const h2 = harness({ ai: s2.ai, candidates: [] });
+    withLongbow(h2);
+    await h2.store.setPosition("7", { token: TOKEN2, symbol: "NVDA", decimals: 18, amount: "1", costMicros: "1", boughtAt: 1_800_000_000_000 });
+    h2.balances[TOKEN2.toLowerCase()] = 1n;
+    await runAgent(h2.d, borrower({ loan: { ...rec, openedAt: 1 } }));
+    expect(s2.results[0]).toMatch(/posted as collateral for your Longbow loan\. Repay the loan first/);
+    expect([...h.sent, ...h2.sent].some((c) => c.some((x) => x.to === STOA_ROUTER))).toBe(false);
+  });
+
+  it("the 15-minute check pays a loan below 1.5 back to 2, and tells its creator when it cannot", async () => {
+    const s = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 4, reason: "r" }]]);
+    const h = harness({ ai: s.ai, candidates: [], usdg: 0n });
+    await holdNvda(h, 10n ** 19n);
+    const lb = withLongbow(h);
+    await runAgent(h.d, borrower());
+    expect(lb.m.shares).toBe(3_125_000n);
+    // Healthy: nothing happens.
+    expect(await guardLoans(h.d)).toEqual([]);
+    // NVDA falls 40%: health 1.2.
+    lb.m.price = (ONE_DOLLAR * 6n) / 10n;
+    h.sent.length = 0;
+    const [r] = await guardLoans(h.d);
+    expect(r.text).toMatch(/^repaid to health 2\.0/);
+    expect(lb.state().health).toBeGreaterThanOrEqual(2);
+    expect(lb.state().health).toBeLessThan(2.1);
+    const [m] = await h.store.moves("7", 1);
+    expect(m.report).toBe(true);
+    expect(m.text).toMatch(/^Its Longbow loan's health fell to 1\.20, so Nomad repaid 1\.27 USDG of it\. Health is now 2\.0/);
+    // It falls again with nothing left to pay: its creator is told, once every 2 hours.
+    h.balances[USDG.toLowerCase()] = 0n;
+    lb.m.price = (ONE_DOLLAR * 3n) / 10n;
+    const [r2] = await guardLoans(h.d);
+    expect(r2.text).toMatch(/^Its Longbow loan needs attention: health 1\.0.*It has no more USDG or tokens to pay it down\./);
+    await guardLoans(h.d);
+    expect((await h.store.moves("7", 5)).filter((x) => /needs attention/.test(x.text))).toHaveLength(1);
+  });
+
+  it("the check sells its other tokens to pay down the loan, never the collateral", async () => {
+    const h = harness({ usdg: 0n, candidates: [] });
+    const lb = withLongbow(h);
+    lb.m.collateral = 10n ** 19n;
+    lb.m.shares = 3_000_000n;
+    lb.m.price = (ONE_DOLLAR * 6n) / 10n;
+    h.balances[TOKEN.toLowerCase()] = 5n * 10n ** 18n;
+    await h.store.setPosition("7", { token: TOKEN, symbol: "HOOKR", decimals: 18, amount: (5n * 10n ** 18n).toString(), costMicros: "4000000", boughtAt: 1 });
+    await h.store.save(borrower({ loan: { ...rec, openedAt: 1 } }));
+    await h.store.watchLoan("7", true);
+    const [r] = await guardLoans(h.d);
+    expect(r.text).toMatch(/^repaid to health 2\.0/);
+    expect(await h.store.positions("7")).toEqual([]);
+    expect((await h.store.moves("7", 5)).some((x) => /^Sold all its HOOKR for 5\.00 USDG to pay down its Longbow loan\./.test(x.text))).toBe(true);
+  });
+
+  it("turned off, its next run repays all of it and the stock comes back as a holding", async () => {
+    const s = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 2, reason: "r" }]]);
+    const h = harness({ ai: s.ai, candidates: [] });
+    await holdNvda(h, 10n ** 19n);
+    const lb = withLongbow(h);
+    await runAgent(h.d, borrower());
+    expect(lb.m.shares).toBe(2_000_000n);
+    const off = { ...(await h.store.get("7"))! };
+    delete off.borrow;
+    await h.store.save(off);
+    const lines = await runAgent(h.d, off);
+    expect(lines).toContain("Repaid its Longbow loan (2.00 USDG) and took back its 10 NVDA.");
+    expect(lb.m.shares).toBe(0n);
+    expect(lb.m.collateral).toBe(0n);
+    expect(h.balances[TOKEN2.toLowerCase()]).toBe(10n ** 19n);
+    const saved = (await h.store.get("7"))!;
+    expect(saved.loan).toBeUndefined();
+    expect(await h.store.loanWatch()).toEqual([]);
+    expect(await h.store.positions("7")).toMatchObject([{ token: TOKEN2, symbol: "NVDA", costMicros: "10000000" }]);
+  });
+
+  it("once its creator turns borrowing off, the 15-minute check closes the loan, even while it is paused", async () => {
+    const h = harness({ usdg: 500_000n, candidates: [] });
+    const lb = withLongbow(h);
+    lb.m.collateral = 10n ** 19n;
+    lb.m.shares = 2_000_000n;
+    await h.store.save(borrower({ status: "paused", borrow: undefined, loan: { ...rec, openedAt: 1, held: { costMicros: "9000000", boughtAt: 5 } } }));
+    await h.store.watchLoan("7", true);
+    // Not enough USDG to close it: its creator is told, and nothing is sold while the loan is healthy.
+    const [short] = await guardLoans(h.d);
+    expect(short.text).toMatch(/^Its creator turned borrowing off, but repaying its Longbow loan takes about 2\.03 USDG and its wallet has 0\.50\./);
+    expect(lb.m.shares).toBe(2_000_000n);
+    h.balances[USDG.toLowerCase()] = 3_000_000n;
+    const [r] = await guardLoans(h.d);
+    expect(r.text).toBe("Its creator turned borrowing off, so Nomad repaid all of it (2.00 USDG) and took back its NVDA.");
+    expect(lb.m.shares).toBe(0n);
+    expect(h.balances[TOKEN2.toLowerCase()]).toBe(10n ** 19n);
+    expect((await h.store.get("7"))!.loan).toBeUndefined();
+    expect(await h.store.loanWatch()).toEqual([]);
+    expect(await h.store.positions("7")).toMatchObject([{ token: TOKEN2, costMicros: "9000000", boughtAt: 5 }]);
+  });
+
+  it("a loan is on its record the moment it is opened, even if the run stops after", async () => {
+    const s = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 1, reason: "r" }], ["nomad_portfolio", {}]]);
+    const h = harness({ ai: s.ai, candidates: [] });
+    await holdNvda(h, 10n ** 19n);
+    withLongbow(h);
+    await h.store.save(borrower());
+    const save = h.store.save.bind(h.store);
+    let saves = 0;
+    h.store.save = async (a) => {
+      saves++;
+      // The run's own save at the end fails: the loan was kept already.
+      if (saves > 1) throw new Error("store down");
+      return save(a);
+    };
+    await expect(runAgent(h.d, borrower())).rejects.toThrow(/store down/);
+    expect((await h.store.get("7"))!.loan).toMatchObject({ symbol: "NVDA" });
+    expect(await h.store.loanWatch()).toEqual(["7"]);
+  });
+
+  it("the calls it signs: approve exactly what is posted, then Morpho, and a full repay resets the approval", () => {
+    const open = openCalls(rec, 10n ** 19n, 3_000_000n, WALLET);
+    expect(open.map((c) => c.to)).toEqual([TOKEN2, MORPHO, MORPHO]);
+    expect(decodeFunctionData({ abi: erc20Abi, data: open[0].data }).args).toEqual([MORPHO, 10n ** 19n]);
+    const b = decodeFunctionData({ abi: MORPHO_ABI, data: open[2].data });
+    expect(b.functionName).toBe("borrow");
+    expect((b.args as readonly unknown[]).slice(1).map((x) => (typeof x === "string" ? x.toLowerCase() : x))).toEqual([3_000_000n, 0n, WALLET, WALLET]);
+    const all = repayCalls(rec, WALLET, { allShares: 7n, debt: 3_000_000n, collateral: 10n ** 19n });
+    expect(all.map((c) => decodeFunctionData({ abi: c.to === USDG ? erc20Abi : MORPHO_ABI, data: c.data }).functionName)).toEqual(["approve", "repay", "approve", "withdrawCollateral"]);
+    expect(decodeFunctionData({ abi: erc20Abi, data: all[0].data }).args).toEqual([MORPHO, 3_040_000n]);
+    expect(decodeFunctionData({ abi: erc20Abi, data: all[2].data }).args).toEqual([MORPHO, 0n]);
+    expect(ownerActionMessage("7", borrowAction(25), 1)).toBe("Nomad agent 7: let it borrow on longbow up to 25 usdg at 1");
+  });
+
+  it("reads Longbow's market and checks it against Morpho Blue on chain", async () => {
+    const market = { symbol: "NVDA", status: "live", closed: false, oracle: { type: "chainlink", address: ORACLE }, loanAddress: USDG, collateralAddress: TOKEN2, marketId: MARKET_ID, availableToBorrowUSDG: 874.88 };
+    expect(await longbowMarket("NVDA", async () => JSON.stringify(market))).toMatchObject({ marketId: MARKET_ID });
+    expect(await longbowMarket("NVDA", async () => "not json")).toBeNull();
+    expect(await longbowMarket("../x", async () => JSON.stringify(market))).toBeNull();
+    let onChain: unknown[] = [USDG, TOKEN2, ORACLE, IRM, LLTV];
+    const client = { readContract: async (a: { functionName: string }) => (a.functionName === "decimals" ? 18 : onChain) };
+    const loans = (m: object) => longbowLoans({ client: client as never, usdg: USDG, market: async () => ({ ...market, ...m }) as never });
+    const ok = await loans({}).market("NVDA", TOKEN2);
+    expect(ok).toMatchObject({ ok: true, available: 874_880_000n, rec: { params: { oracle: ORACLE, lltv: LLTV.toString() } } });
+    expect(await loans({ oracle: { type: "redstone", address: ORACLE } }).market("NVDA", TOKEN2)).toMatchObject({ ok: false, why: expect.stringMatching(/not priced by Chainlink/) });
+    expect(await loans({ status: "paused" }).market("NVDA", TOKEN2)).toMatchObject({ ok: false });
+    expect(await loans({ loanAddress: TOKEN }).market("NVDA", TOKEN2)).toMatchObject({ ok: false, why: expect.stringMatching(/does not lend USDG/) });
+    expect(await loans({}).market("NVDA", TOKEN)).toMatchObject({ ok: false, why: expect.stringMatching(/different token/) });
+    onChain = [USDG, TOKEN2, TOKEN, IRM, LLTV];
+    expect(await loans({}).market("NVDA", TOKEN2)).toMatchObject({ ok: false, why: expect.stringMatching(/did not match on chain/) });
   });
 });

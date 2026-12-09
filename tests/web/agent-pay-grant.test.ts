@@ -4,7 +4,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { encodeDeferredActionWithSignature, PermissionBuilder, PermissionType, toModularAccountV2 } from "@alchemy/smart-accounts";
 import { robinhood } from "../../apps/web/lib/accounts/client";
 import { STOA_ROUTER } from "../../apps/web/lib/accounts/chain";
-import { grantSigns, SESSION_FUNCTIONS } from "../../apps/web/lib/agents/wallet";
+import { grantSigns, grantUsesLongbow, LONGBOW_FUNCTIONS, SESSION_FUNCTIONS, sessionPermissions } from "../../apps/web/lib/agents/wallet";
 import { agentPayWallet, applyPayGrant, setUpPaying, signingAllowed } from "../../apps/web/lib/server/agent-api";
 import { mergeAfterRun } from "../../apps/web/lib/server/runner";
 import { agentStore } from "../../apps/web/lib/server/agents-store";
@@ -17,16 +17,18 @@ const NOW = 1_800_000_000_000;
 const DEADLINE = NOW / 1000 + 300 * 86_400;
 
 /** A grant built the way the account page builds one (no chain needed for this part), with signing on or off. */
-async function grant(signs: boolean, entityId = 2) {
+async function grant(signs: boolean, entityId = 2, longbow = false) {
   const transport = custom({ async request({ method }) { if (method === "eth_chainId") return "0x1237"; if (method === "eth_getCode") return "0x"; throw new Error(`no ${method} here`); } });
   const owner = privateKeyToAccount(`0x${"11".repeat(32)}`);
   const account = await toModularAccountV2({ client: createClient({ chain: robinhood, transport }), owner, accountAddress: WALLET });
   const client = createClient({ account, chain: robinhood, transport }) as never;
   const b = new PermissionBuilder({ client, key: { publicKey: SESSION, type: "secp256k1" }, entityId, nonce: 1n, deadline: Math.floor(Date.now() / 1000) + 86_400 * 300 }).addPermissions({
-    permissions: [
-      { type: PermissionType.FUNCTIONS_ON_ALL_CONTRACTS, data: { functions: [SESSION_FUNCTIONS.approve] } },
-      { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: STOA_ROUTER, functions: [SESSION_FUNCTIONS.stoaSwap] } }
-    ]
+    permissions: longbow
+      ? sessionPermissions()
+      : [
+          { type: PermissionType.FUNCTIONS_ON_ALL_CONTRACTS, data: { functions: [SESSION_FUNCTIONS.approve] } },
+          { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: STOA_ROUTER, functions: [SESSION_FUNCTIONS.stoaSwap] } }
+        ]
   });
   (b as unknown as { validationConfig: { isSignatureValidation: boolean } }).validationConfig.isSignatureValidation = signs;
   const { typedData, fullPreSignatureDeferredActionPayload } = await b.compileDeferred();
@@ -171,5 +173,37 @@ describe("agent wallets: signing stops at the grant's deadline", () => {
     expect(signingAllowed(a, 1_900_000_000_000)).toBe(false);
     expect(signingAllowed(agent(), NOW)).toBe(false);
     expect(await agentPayWallet(a, `0x${"77".repeat(32)}`, 1_900_000_001_000)).toBeNull();
+  });
+});
+
+describe("agent wallets: a grant that includes Longbow", () => {
+  it("lets the key call only the vault's and Morpho's money functions there, and fits the size the server takes", async () => {
+    expect(LONGBOW_FUNCTIONS.vault).toEqual(["0x6e553f65", "0xb460af94", "0xba087652"]);
+    expect(LONGBOW_FUNCTIONS.morpho).toHaveLength(4);
+    const g = await grant(true, 2, true);
+    expect(grantUsesLongbow(g)).toBe(true);
+    expect(grantSigns(g, 2)).toBe(true);
+    expect(grantUsesLongbow(await grant(true))).toBe(false);
+    expect(g.length).toBeLessThan(12_000);
+  });
+
+  it("can be given to an agent that already signs, and a rollback restores what the earlier grant could do", async () => {
+    const g = await grant(true, 2, true);
+    const plain = await grant(true);
+    expect(() => applyPayGrant(agent({ sessionSigns: true }), { deferredAction: plain, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/already pays/);
+    const next = applyPayGrant(agent({ sessionSigns: true }), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW);
+    expect(next).toMatchObject({ sessionSigns: true, sessionLongbow: true, prevSession: { deferredAction: "0xdead", entityId: 1, signs: true } });
+    expect(next.prevSession!.longbow).toBeUndefined();
+    expect(() => applyPayGrant(agent({ sessionSigns: true, sessionLongbow: true }), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/already pays/);
+    // The new grant fails on chain twice: back to the earlier key, which signed but had no Longbow.
+    const redis = new MemoryRedis();
+    const store = agentStore(redis);
+    await store.save(next);
+    const env = { store, secret: "0x00" as Hex, sponsor: {} as never, bundlerUrl: "" };
+    await setUpPaying(env, next, { canSign: async () => false, send: async () => undefined, today: "a" });
+    const back = (await store.get("4"))!;
+    expect(back).toMatchObject({ deferredAction: "0xdead", sessionEntityId: 1, sessionSigns: true });
+    expect(back.sessionLongbow).toBeUndefined();
+    expect(back.prevSession).toBeUndefined();
   });
 });

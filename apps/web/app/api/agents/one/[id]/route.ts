@@ -7,11 +7,12 @@ import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
-import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
+import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, longbowGrantAction, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
 import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
 import { PM_MAX_TRADE_USD, PM_MIN_TRADE_USD, pmLinkKey } from "@/lib/server/polymarket";
 import { robinhoodAccounts } from "@/lib/server/robinhood-account";
 import { RH_STOP_ACTION, rhTradeAction, validRhLimits } from "@/lib/robinhood/shared";
+import { BORROW_CAPS, BORROW_OFF, borrowAction } from "@/lib/longbow/shared";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,7 @@ export async function POST(req: Request, ctx: Ctx) {
     pct?: unknown;
     perOrderUsd?: unknown;
     ordersPerDay?: unknown;
+    maxUsd?: unknown;
   };
   try {
     b = await req.json();
@@ -84,8 +86,14 @@ export async function POST(req: Request, ctx: Ctx) {
   }
   const idlePct = b.action === "idlecash" && b.on === true && (IDLE_CASH_PCTS as readonly number[]).includes(Number(b.pct)) ? Number(b.pct) : null;
   if (b.action === "idlecash" && b.on === true && idlePct === null) return json({ error: `Pick ${IDLE_CASH_PCTS.join(", ")} percent.` }, 400);
+  const borrowCap = b.action === "borrow" && b.on === true && (BORROW_CAPS as readonly number[]).includes(Number(b.maxUsd)) ? Number(b.maxUsd) : null;
+  if (b.action === "borrow" && b.on === true && borrowCap === null) return json({ error: `Pick ${BORROW_CAPS.join(", ")} USDG.` }, 400);
   const action =
-    idlePct !== null
+    borrowCap !== null
+      ? borrowAction(borrowCap)
+      : b.action === "borrow" && b.on === false
+      ? BORROW_OFF
+      : idlePct !== null
       ? idleCashAction(idlePct)
       : b.action === "idlecash" && b.on === false
       ? IDLE_CASH_OFF
@@ -109,6 +117,8 @@ export async function POST(req: Request, ctx: Ctx) {
               ? hiresAction(hires)
               : b.action === "pay-grant" && typeof b.deferredAction === "string"
                 ? payGrantAction(b.deferredAction)
+                : b.action === "longbow-grant" && typeof b.deferredAction === "string"
+                ? longbowGrantAction(b.deferredAction)
                 : b.action === "venue" && b.venue === "robinhood"
                   ? venueAction("robinhood")
                   : b.action === "venue" && (b.venue === "hyperliquid" || b.venue === "polymarket") && typeof b.amount === "string" && /^\d{1,3}(\.\d{1,2})?$/.test(b.amount)
@@ -124,11 +134,12 @@ export async function POST(req: Request, ctx: Ctx) {
   // Its instructions are private: only its creator reads or changes them. A Trader follows Nomad's rules instead.
   if (b.action === "read") return json({ instructions: a.instructions ?? "", strategy: (await env.store.cacheGet<string>(`strategy:${id}`).catch(() => null)) ?? "" });
   if (b.action === "view") return json({ agent: ownerAgent(a), moves: await env.store.moves(id, 30), positions: await env.store.positions(id) });
-  if (b.action === "pay-grant") {
+  if (b.action === "pay-grant" || b.action === "longbow-grant") {
     try {
       const next = applyPayGrant(a, b);
+      if (b.action === "longbow-grant" && !next.sessionLongbow) return json({ error: "That grant does not include Longbow." }, 400);
       await env.store.save(next);
-      await env.store.addMove(id, { at: Date.now(), text: "Its creator let it pay Stoa services from its own wallet. Its next operation sets that up on chain." });
+      await env.store.addMove(id, { at: Date.now(), text: b.action === "longbow-grant" ? "Its creator let its wallet key use Longbow (its USDG vault and Morpho Blue), for idle cash and borrowing. Its next operation sets that up on chain." : "Its creator let it pay Stoa services from its own wallet. Its next operation sets that up on chain." });
       return json({ agent: ownerAgent(next) });
     } catch (e) {
       if (e instanceof AgentApiError) return json({ error: e.message }, e.status);
@@ -166,6 +177,21 @@ export async function POST(req: Request, ctx: Ctx) {
       await env.store.addMove(id, { at: Date.now(), text: `Its creator let it keep up to ${idlePct}% of its cash in Longbow's USDG vault while it isn't using it, always leaving enough for two trades in its wallet.` });
     }
     if (a.status === "active") await env.store.schedule(id, Date.now());
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "borrow") {
+    if (borrowCap === null) {
+      delete a.borrow;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: a.loan ? `Its creator turned borrowing on Longbow off. Nomad repays its loan within 15 minutes from its USDG and idle cash, and its ${a.loan.symbol} comes back to its wallet.` : "Its creator turned borrowing on Longbow off." });
+    } else {
+      if (a.template !== "blank") return json({ error: "Only an agent with its own instructions can borrow on Longbow." }, 400);
+      if (a.venue) return json({ error: "Only an agent trading on Robinhood Chain can borrow on Longbow." }, 400);
+      if (!a.sessionLongbow) return json({ error: "Its wallet key cannot use Longbow yet. Try again: your page asks for that permission first." }, 400);
+      a.borrow = { maxUsd: borrowCap };
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: `Its creator let it borrow USDG on Longbow against a stock token it holds, up to ${borrowCap} USDG owed in all, only to a health factor of 2 or more. Nomad checks any loan every 15 minutes and pays it down below 1.5.` });
+    }
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "robinhood") {

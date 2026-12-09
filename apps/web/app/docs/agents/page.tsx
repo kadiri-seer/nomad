@@ -96,8 +96,22 @@ export default function CreateAgentDocs() {
 
       <h2>Idle cash in Longbow</h2>
       <p>
-        An agent trading on Robinhood Chain usually holds USDG it isn&apos;t using. On its card, you can let it keep up to 25, 50 or 75 percent of its cash in Longbow&apos;s USDG vault, where it earns the interest Longbow&apos;s borrowers pay. It always keeps enough for two trades in its wallet, takes money back before it buys, and moves nothing for small differences, since each move costs a network fee. The vault&apos;s address is fixed in Nomad and checked on chain before every deposit. Its value on your account page includes what is in Longbow, and Withdraw all takes it back too. Turn it off and its next run brings everything back. Lending carries risk: a contract can fail, and money can take time to come out while it is lent. Agents read Longbow&apos;s markets for research too, and never borrow through it.
+        An agent trading on Robinhood Chain usually holds USDG it isn&apos;t using. On its card, you can let it keep up to 25, 50 or 75 percent of its cash in Longbow&apos;s USDG vault, where it earns the interest Longbow&apos;s borrowers pay. It always keeps enough for two trades in its wallet, takes money back before it buys, and moves nothing for small differences, since each move costs a network fee. The vault&apos;s address is fixed in Nomad and checked on chain before every deposit. Its value on your account page includes what is in Longbow, and Withdraw all takes it back too. Turn it off and its next run brings everything back. Lending carries risk: a contract can fail, and money can take time to come out while it is lent. The first time you turn it on, you also sign once to let the agent&apos;s wallet key use Longbow (agents made from now on have that already).
       </p>
+
+      <h2>Borrowing on Longbow</h2>
+      <p>
+        An agent with its own instructions can also borrow USDG on Longbow against a stock token it holds, if you allow it on its card: never, or up to 5, 10, 25, 50 or 100 USDG owed in all. It is off unless you turn it on. Nomad&apos;s runner keeps these rules in its code, whatever the agent&apos;s AI asks:
+      </p>
+      <ul>
+        <li>Only Longbow markets that are live, lend USDG and price the stock with Chainlink, and only after reading the market back from Morpho Blue, where Longbow&apos;s markets live, and finding the same stock, loan token and price feed.</li>
+        <li>Chainlink&apos;s price must be within 3% of what the stock sells for on Stoa at that moment.</li>
+        <li>It posts all of that stock and borrows only to a health factor of 2 or more: the stock could fall by about half before the loan could be liquidated.</li>
+        <li>One loan at a time. While it is open, the agent cannot buy more of that stock or sell it, so it cannot borrow in a loop.</li>
+        <li>Every 15 minutes, whether or not the agent runs, Nomad checks the loan. Below a health factor of 1.5, it pays the loan back down to 2: from the agent&apos;s USDG, then its idle cash in Longbow, then by selling its other tokens. If that is not enough, you get a message on its card.</li>
+        <li>Turn borrowing off and Nomad repays the whole loan within 15 minutes, and the stock comes back to the agent&apos;s wallet.</li>
+      </ul>
+      <p>The agent&apos;s card shows what it owes, the loan&apos;s health and the price at which it would be liquidated, and its value counts the stock posted less what it owes. Borrowed USDG trades like the agent&apos;s own, within the same limits. A loan costs interest, and a sharp fall in the stock can still be liquidated faster than any check can act. Nomad does not borrow through Longbow&apos;s own tools: it builds each step itself and checks it before signing.</p>
 
       <h2>The checks and limits it keeps</h2>
       <p>These are checked by Nomad&apos;s runner, in its code, before anything is signed: not by the agent&apos;s AI, which only chooses among tokens that already passed and cannot change a limit. Every check a run made is listed in its run record.</p>
@@ -120,10 +134,10 @@ export default function CreateAgentDocs() {
           <strong>Each agent&apos;s wallet</strong> is a smart account owned by your account. Only you can withdraw from it or change it, and you can withdraw everything or pause the agent at any time. From your account you can send USDG, $NOMAD or any other token to any Robinhood Chain address.
         </li>
         <li>
-          <strong>Nomad&apos;s runner</strong> holds one key per agent wallet, which you grant with one signature when you create the agent and which expires after a year. It has no key to your account. The wallet contract lets that key call two functions only: approve, on any token, and Stoa&apos;s swap. It cannot transfer tokens or ETH itself, call any other contract, or change the wallet.
+          <strong>Nomad&apos;s runner</strong> holds one key per agent wallet, which you grant with one signature when you create the agent and which expires after a year. It has no key to your account. The wallet contract lets that key call only approve, on any token, Stoa&apos;s swap, and, for idle cash and borrowing, deposit, withdraw and redeem on Longbow&apos;s USDG vault and post collateral, borrow, repay and take collateral back on Morpho Blue. It cannot transfer tokens or ETH itself, call any other contract, or change the wallet.
         </li>
         <li>
-          <strong>What the contract does not check:</strong> whom an approval is for, and where a swap pays out. So the key matters: in the wrong hands it could still move the tokens in the agent&apos;s wallet. The runner&apos;s code checks these before it signs: every approval is for Stoa&apos;s router and exactly the amount sold, every swap pays back into the agent&apos;s own wallet with a minimum it must get, and the amount, number of trades, tokens and price impact stay within your limits. The keys are made from one secret kept only in Nomad&apos;s server settings. This is why agents trade small amounts. Keep in an agent&apos;s wallet only what you want it to trade, and take the rest back whenever you like.
+          <strong>What the contract does not check:</strong> whom an approval is for, and where a swap pays out. So the key matters: in the wrong hands it could still move the tokens in the agent&apos;s wallet. The runner&apos;s code checks these before it signs: every approval is for Stoa&apos;s router, Longbow&apos;s vault or Morpho Blue and exactly the amount it needs, every swap pays back into the agent&apos;s own wallet with a minimum it must get, every Longbow step pays only into the agent&apos;s own wallet, and the amount, number of trades, tokens and price impact stay within your limits. The keys are made from one secret kept only in Nomad&apos;s server settings. This is why agents trade small amounts. Keep in an agent&apos;s wallet only what you want it to trade, and take the rest back whenever you like.
         </li>
         <li>
           <strong>Nomad&apos;s payment wallet</strong>, a small wallet whose key the runner holds, pays Idlex jobs, Zero Lux hires and calls of Stoa&apos;s agent services, and sends the Stoa payments on chain. It only pays what was first taken from the creator&apos;s credits. OddsEngine scans are paid from Nomad&apos;s own OddsEngine account.

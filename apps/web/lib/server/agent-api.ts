@@ -5,7 +5,7 @@ import { AGENTS_CONTRACT } from "../economy";
 import { INSTRUCTIONS_MAX } from "../agents/shared";
 import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, runEveryOptions, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type Move, type RunRecord, type Template } from "../agents/shared";
 import { NOMAD, PUBLIC_RPC, STOA_ROUTER, TREASURY, USDG } from "../accounts/chain";
-import { grantSigns } from "../agents/wallet";
+import { grantSigns, grantUsesLongbow } from "../agents/wallet";
 import { redisFromEnv, type RedisLike } from "../redis";
 import { balanceOf as creditBalance, chargeRun, gasCharge, refundRun } from "./credits";
 import { ethUsd, sponsorDeps } from "./account-routes";
@@ -14,6 +14,8 @@ import { alertWorthy } from "./telegram";
 import { hlApi, type HlApi } from "./hyperliquid";
 import { robinhoodAccounts } from "./robinhood-account";
 import { longbowVault } from "./longbow-vault";
+import { longbowLoans, type LongbowMarket } from "./longbow-loans";
+import { longbowClient } from "./longbow";
 import { nomadAiHlTick } from "./nomad-ai-hl";
 import { actSignature, pmApi, pmLinkKey, remotePmApi, type PmLink, type PmOp } from "./polymarket";
 import { WEBSITE } from "../site";
@@ -126,6 +128,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     pm: process.env.AGENT_POLYMARKET === "off" ? null : { link: (a) => env.store.cacheGet<PmLink>(pmLinkKey(a.signer)), api: async (a) => remotePmApi(await pmApi(), pmActor(env.secret, a.id)) },
     // Longbow's USDG vault, for agents whose creators keep idle cash there; AGENT_LONGBOW_VAULT=off turns it off.
     vault: process.env.AGENT_LONGBOW_VAULT === "off" ? null : longbowVault(client as unknown as Parameters<typeof longbowVault>[0], USDG),
+    // Longbow's markets, for agents whose creators let them borrow; AGENT_LONGBOW_BORROW=off turns it off.
+    loans: process.env.AGENT_LONGBOW_BORROW === "off" ? null : longbowLoans({ client: client as unknown as Parameters<typeof longbowLoans>[0]["client"], usdg: USDG, market: (symbol) => longbowMarket(symbol) }),
     // Robinhood (the brokerage), for agents their creators set to trade their Agentic account; AGENT_ROBINHOOD=off turns it off.
     rh: process.env.AGENT_ROBINHOOD === "off" ? null : { session: (owner: Address) => robinhoodAccounts({ redis: env.redis, secret: env.secret }).session(owner) },
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
@@ -219,7 +223,7 @@ export async function checkRegistration(env: NonNullable<ReturnType<typeof agent
   if (!isAddress(b.signer)) throw new AgentApiError(400, "signer is not an address.");
   if (!/^\d{1,30}$/.test(String(b.salt)) || BigInt(b.salt) === 0n) throw new AgentApiError(400, "salt is not valid.");
   if (!/^0x[0-9a-fA-F]{64}$/.test(b.mintTx)) throw new AgentApiError(400, "mintTx is not a transaction hash.");
-  if (!/^0x[0-9a-fA-F]{200,4000}$/.test(b.deferredAction)) throw new AgentApiError(400, "The session grant is not valid.");
+  if (!/^0x[0-9a-fA-F]{200,12000}$/.test(b.deferredAction)) throw new AgentApiError(400, "The session grant is not valid.");
   const name = String(b.name ?? "").trim();
   if (!name || name.length > 64) throw new AgentApiError(400, "The name must be 1 to 64 characters.");
   const template = b.template as Template;
@@ -289,6 +293,7 @@ export async function checkRegistration(env: NonNullable<ReturnType<typeof agent
     sessionEntityId: entity,
     sessionDeadline: b.sessionDeadline,
     ...(grantSigns(b.deferredAction, entity) ? { sessionSigns: true } : {}),
+    ...(grantUsesLongbow(b.deferredAction) ? { sessionLongbow: true } : {}),
     packageHash: pkg.hash,
     mintTx: b.mintTx as Hex,
     createdAt: now,
@@ -381,8 +386,11 @@ const rollBack = (a: AgentRecord) => {
   a.deferredAction = a.prevSession.deferredAction;
   a.sessionEntityId = a.prevSession.entityId;
   a.sessionDeadline = a.prevSession.deadline;
+  if (a.prevSession.longbow) a.sessionLongbow = true;
+  else delete a.sessionLongbow;
+  if (a.prevSession.signs) a.sessionSigns = true;
+  else delete a.sessionSigns;
   delete a.prevSession;
-  delete a.sessionSigns;
 };
 
 /**
@@ -441,7 +449,7 @@ export async function setUpPaying(
  * old one is kept to go back to if that operation fails.
  */
 export function applyPayGrant(a: AgentRecord, b: { deferredAction?: unknown; sessionEntityId?: unknown; sessionDeadline?: unknown }, now = Date.now()): AgentRecord {
-  const da = typeof b.deferredAction === "string" && /^0x[0-9a-fA-F]{200,4000}$/.test(b.deferredAction) ? (b.deferredAction as Hex) : null;
+  const da = typeof b.deferredAction === "string" && /^0x[0-9a-fA-F]{200,12000}$/.test(b.deferredAction) ? (b.deferredAction as Hex) : null;
   const entity = Number(b.sessionEntityId);
   const deadline = Number(b.sessionDeadline);
   const nowS = Math.floor(now / 1000);
@@ -449,13 +457,29 @@ export function applyPayGrant(a: AgentRecord, b: { deferredAction?: unknown; ses
   if (!(deadline > nowS && deadline <= nowS + (SESSION_DAYS + 1) * 86_400)) throw new AgentApiError(400, "The new grant has the wrong deadline.");
   if (!grantSigns(da, entity)) throw new AgentApiError(400, "That grant does not let the key sign for the wallet.");
   if (!da.toLowerCase().includes(a.sessionAddress.slice(2).toLowerCase())) throw new AgentApiError(400, "That grant is not for Nomad's runner key.");
-  if (a.sessionSigns && !a.prevSession) throw new AgentApiError(409, "This agent already pays from its own wallet.");
+  const longbow = grantUsesLongbow(da);
+  // A new grant must add something its current one lacks: signing, or Longbow.
+  if (a.sessionSigns && !a.prevSession && (a.sessionLongbow || !longbow)) throw new AgentApiError(409, "This agent already pays from its own wallet.");
   return {
     ...a,
-    prevSession: a.prevSession ?? { deferredAction: a.deferredAction, entityId: a.sessionEntityId, deadline: a.sessionDeadline },
+    prevSession: a.prevSession ?? { deferredAction: a.deferredAction, entityId: a.sessionEntityId, deadline: a.sessionDeadline, ...(a.sessionSigns ? { signs: true } : {}), ...(a.sessionLongbow ? { longbow: true } : {}) },
     deferredAction: da,
     sessionEntityId: entity,
     sessionDeadline: deadline,
-    sessionSigns: true
+    sessionSigns: true,
+    ...(longbow ? { sessionLongbow: true } : {})
   };
+}
+
+/** One Longbow market as its MCP server describes it (get_market), or null. Every field is checked on chain before use. */
+export async function longbowMarket(symbol: string, call: (name: string, args: Record<string, unknown>) => Promise<string> = (n, a) => longbowClient().call(n, a)): Promise<LongbowMarket | null> {
+  if (!/^[A-Za-z0-9.]{1,12}$/.test(symbol)) return null;
+  const text = await call("get_market", { symbol });
+  try {
+    const v = JSON.parse(text) as LongbowMarket | { market?: LongbowMarket };
+    const m = v && typeof v === "object" && "market" in v && v.market && typeof v.market === "object" ? v.market : (v as LongbowMarket);
+    return m && typeof m === "object" && typeof m.marketId === "string" ? m : null;
+  } catch {
+    return null;
+  }
 }

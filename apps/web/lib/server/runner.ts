@@ -57,6 +57,8 @@ import type { BuyResult, PayWallet, StoaServices } from "./stoa-services";
 import { builderActive, hlRun, type HlApi } from "./hyperliquid";
 import type { RhSession } from "./robinhood-account";
 import { depositCalls, idleCashMove, LONGBOW_USDG_VAULT, redeemCalls, withdrawCalls, type LongbowVault } from "./longbow-vault";
+import { borrowRoom, openCalls, repayAllCover, repayCalls, repayToHealthy, type LongbowLoans, type LoanState } from "./longbow-loans";
+import { HEALTH_AT_BORROW, HEALTH_TO_ACT } from "../longbow/shared";
 import { robinhoodTools } from "./robinhood-tools";
 import { pmRun, type PmApi, type PmLink } from "./polymarket";
 
@@ -77,6 +79,8 @@ export type RunnerDeps = {
   rh?: { session(owner: Address): Promise<RhSession> } | null;
   /** Longbow's USDG vault, for agents whose creators keep idle cash there (lib/server/longbow-vault.ts). */
   vault?: Pick<LongbowVault, "checked" | "state"> | null;
+  /** Longbow's markets on Morpho Blue, for agents whose creators let them borrow (lib/server/longbow-loans.ts). */
+  loans?: Pick<LongbowLoans, "market" | "state" | "oraclePrice"> | null;
   store: AgentStore;
   now: () => number;
   credits: { available(owner: Address): Promise<bigint>; charge(owner: Address, micros: bigint): Promise<boolean>; refund?(owner: Address, micros: bigint): Promise<void> };
@@ -133,6 +137,8 @@ const HOUR = 3_600_000;
 const PENDING_RECHECK_MS = 15 * 60_000;
 const PENDING_GIVE_UP_MS = 3 * HOUR;
 const lc = (a: string) => a.toLowerCase();
+/** A token amount for people: at most six decimals, no trailing zeros. */
+const fmtAmount = (v: bigint, decimals: number) => Number(formatUnits(v, decimals)).toLocaleString("en-US", { maximumFractionDigits: 6 });
 const usdgText = (micros: bigint) => Number(formatUnits(micros, 6)).toFixed(2);
 const money = (n: number | null) => (n === null ? "?" : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(0)}k` : `$${n.toFixed(0)}`);
 /** Token symbols are written by token creators: keep only a short, plain form of them. */
@@ -278,9 +284,9 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "idleCash"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "idleCash", "borrow"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
-const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
+const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "sessionLongbow", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
 
 /**
@@ -505,6 +511,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
 
   const finish = async (work = true) => {
     if (work) await bountyWork().catch(() => undefined);
+    if (work && agent.loan && (!agent.borrow || agent.venue)) await repayLoan(true).catch((e) => note(`Its Longbow loan was not repaid this run: ${(e as Error).message.slice(0, 160)}`));
     if (work) await idleCash().catch((e) => note(`Idle cash in Longbow did not move this run: ${(e as Error).message.slice(0, 160)}`));
     // The AI's answers this run are charged to the creator's credits, at Google's price.
     const aiCost = Math.ceil((d.ai?.spentMicros?.() ?? 0) - aiAtStart);
@@ -528,6 +535,10 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
    * takes it all back once they turn it off. Only agents trading on Robinhood Chain hold USDG to put there.
    */
   async function idleCash() {
+    if (agent.idleCash && !agent.venue && d.vault && !agent.sessionLongbow) {
+      if (await d.store.lock(`longbow-key:${agent.id}:${day}`, 86_400)) await note("Idle cash in Longbow waits for its wallet key's permission: open it on your account page and save Idle cash again.");
+      return;
+    }
     if (!vaultUse()) return;
     const pct = agent.venue ? 0 : (agent.idleCash?.pct ?? 0);
     if (pct > 0 && !(await d.vault!.checked())) return void (await note("Longbow's USDG vault did not pass Nomad's check (it must hold USDG), so its idle cash stayed in its wallet."));
@@ -537,6 +548,8 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       if (pct === 0 && st.shares === 0n) delete agent.longbowVault;
       return;
     }
+    // Borrowed cash is not parked in the vault (it would earn less than the loan costs).
+    if (move.kind === "deposit" && agent.loan) return;
     if (move.kind === "deposit") {
       const tx = await send(depositCalls(USDG, move.amount, agent.account));
       agent.longbowVault = LONGBOW_USDG_VAULT;
@@ -621,7 +634,8 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   const send = (calls: Call[]) => (senderP ??= d.sender(agent)).then((s) => s.send(calls));
   // Idle cash in Longbow: only for agents on Robinhood Chain, while it's on or the agent may still hold vault shares.
   // (An agent moved to another venue still takes back what it holds there.)
-  const vaultUse = () => !!d.vault && ((!agent.venue && !!agent.idleCash) || !!agent.longbowVault);
+  // Its wallet key needs a grant that includes Longbow (agents made before it get one when their creator turns it on).
+  const vaultUse = () => !!d.vault && !!agent.sessionLongbow && ((!agent.venue && !!agent.idleCash) || !!agent.longbowVault);
   /** Before a buy short of cash: takes what it needs back from the vault (as much as the vault has free). */
   const fromVault = async (need: bigint): Promise<boolean> => {
     if (!vaultUse() || need <= 0n) return false;
@@ -634,6 +648,61 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     await note(`Took ${usdgText(amount)} USDG back from Longbow's USDG vault to trade.`, tx);
     return true;
   };
+
+  // Borrowing on Longbow (see longbow-loans.ts for the guardrails).
+  const loanText = (st: LoanState, symbol: string) =>
+    `owes ${usdgText(st.debt)} USDG against ${st.collateral > 0n ? fmtAmount(st.collateral, agent.loan?.collateralDecimals ?? 18) : "no"} ${symbol}, health ${Number.isFinite(st.health) ? st.health.toFixed(2) : "no debt"}${st.liquidationPrice !== null ? `, liquidated only if ${symbol} falls below $${st.liquidationPrice.toFixed(2)}` : ""}`;
+  /** Writes its loan to its record at once (and to the 15-minute check's list), so a run that stops later cannot lose it. */
+  const keepLoan = async () => {
+    await d.store.watchLoan(agent.id, !!agent.loan);
+    const fresh = await d.store.get(agent.id).catch(() => null);
+    if (!fresh) return;
+    if (agent.loan) fresh.loan = agent.loan;
+    else delete fresh.loan;
+    await d.store.save(fresh);
+  };
+  /** Repays its loan: all of it (and the collateral back), or `amount` USDG. Takes from idle cash in Longbow if short. */
+  async function repayLoan(all: boolean, amount?: bigint, why = ""): Promise<string> {
+    const rec = agent.loan;
+    if (!rec || !d.loans) return "It has no loan on Longbow.";
+    const { state } = await d.loans.state(rec, agent.account);
+    if (state.debt === 0n && state.collateral === 0n) {
+      delete agent.loan;
+      await keepLoan();
+      return "Its Longbow loan was already closed.";
+    }
+    // Paying all it owes, or more, closes the loan (by shares, so no dust of debt is left behind).
+    if (!all && amount !== undefined && amount >= state.debt) all = true;
+    const need = all ? repayAllCover(state.debt) : (amount ?? 0n) < state.debt ? (amount ?? 0n) : state.debt;
+    let wallet = await d.balanceOf(USDG, agent.account);
+    if (wallet < need && (await fromVault(need - wallet).catch(() => false))) wallet = await d.balanceOf(USDG, agent.account);
+    if (all) {
+      if (wallet < need) {
+        const text = `Its Longbow loan stays open: repaying it takes about ${usdgText(need)} USDG and its wallet has ${usdgText(wallet)}. It ${loanText(state, rec.symbol)}.`;
+        await note(text);
+        return text;
+      }
+      const tx = await send(repayCalls(rec, agent.account, { allShares: state.borrowShares, debt: state.debt, collateral: state.collateral }));
+      delete agent.loan;
+      await keepLoan();
+      // Its token is back in its wallet: a holding again, with what it cost, so its exits apply to it as before.
+      if (state.collateral > 0n) {
+        const back: Position = { token: rec.collateral, symbol: rec.symbol, decimals: rec.collateralDecimals, amount: state.collateral.toString(), costMicros: rec.held?.costMicros ?? "0", boughtAt: rec.held?.boughtAt ?? now };
+        await d.store.setPosition(agent.id, back);
+        held.push(back);
+      }
+      const text = `Repaid its Longbow loan (${usdgText(state.debt)} USDG) and took back its ${fmtAmount(state.collateral, rec.collateralDecimals)} ${rec.symbol}.${why}`;
+      await note(text, tx);
+      return text;
+    }
+    const pay = need < wallet ? need : wallet;
+    if (pay < 10_000n) return `Its wallet has ${usdgText(wallet)} USDG, too little to repay.`;
+    const tx = await send(repayCalls(rec, agent.account, { amount: pay }));
+    const after = (await d.loans.state(rec, agent.account)).state;
+    const text = `Repaid ${usdgText(pay)} USDG of its Longbow loan. It now ${loanText(after, rec.symbol)}.${why}`;
+    await note(text, tx);
+    return text;
+  }
   const limit = agent.limits.tradesPerDay;
   const traded = () => agent.tradesToday ?? 0;
 
@@ -795,6 +864,8 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   const buy = async (c: Candidate, why: string, size: bigint = per): Promise<"bought" | "skipped" | "stop"> => {
     const skip = async (text: string) => (await note(text), "skipped" as const);
     if (!canBuy) return (await note(`Would buy ${cleanSymbol(c.symbol)}, but today's trades are used up.`), "stop");
+    // No looping: it never buys the token it has posted as collateral on Longbow while that loan is open.
+    if (agent.loan && lc(c.address) === lc(agent.loan.collateral)) return skip(`Did not buy ${cleanSymbol(c.symbol)}: it is posted as collateral for its Longbow loan, and Nomad does not buy more of it while the loan is open.`);
     let usdg = await d.balanceOf(USDG, agent.account);
     // Short of a full trade with idle cash in Longbow: it takes back what it needs first.
     if (usdg < size && (await fromVault(size - usdg).catch(() => false))) usdg = await d.balanceOf(USDG, agent.account);
@@ -956,9 +1027,10 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, ...(required.length ? { required } : {}) });
     const tool = (name: string, description: string, parameters: Record<string, unknown>, run: (a: Record<string, unknown>) => Promise<string>): ExtraTool => ({ service: "Nomad", declaration: { name, description, parameters }, run });
     const tools: ExtraTool[] = [
-      tool("nomad_portfolio", "Your wallet now: USDG, what you hold, trades left today and the most one trade may use.", obj({}), async () => {
+      tool("nomad_portfolio", "Your wallet now: USDG, what you hold, trades left today and the most one trade may use, and any Longbow loan.", obj({}), async () => {
         const usdg = await d.balanceOf(USDG, agent.account);
-        return [`USDG: ${usdgText(usdg)}`, `Holding: ${held.length ? held.map((p) => `${p.symbol} (bought ${new Date(p.boughtAt).toISOString().slice(0, 10)} for ${usdgText(BigInt(p.costMicros))} USDG)`).join(", ") : "nothing"}`, `Trades left today: ${Math.max(0, limit - traded())} of ${limit}${held.length ? " (one is kept for selling)" : ""}`, `Most per trade: ${agent.limits.perTradeUsd} USDG (when the wallet holds less, a buy uses what it has, down to ${usdgText(MIN_TRADE_MICROS)} USDG; selling a holding frees USDG)`].join("\n");
+        const loan = agent.loan && d.loans ? await d.loans.state(agent.loan, agent.account).then((r) => `Longbow loan: it ${loanText(r.state, agent.loan!.symbol)}.`, () => "Longbow loan: open (its state could not be read now).") : "";
+        return [`USDG: ${usdgText(usdg)}`, ...(loan ? [loan] : []), `Holding: ${held.length ? held.map((p) => `${p.symbol} (bought ${new Date(p.boughtAt).toISOString().slice(0, 10)} for ${usdgText(BigInt(p.costMicros))} USDG)`).join(", ") : "nothing"}`, `Trades left today: ${Math.max(0, limit - traded())} of ${limit}${held.length ? " (one is kept for selling)" : ""}`, `Most per trade: ${agent.limits.perTradeUsd} USDG (when the wallet holds less, a buy uses what it has, down to ${usdgText(MIN_TRADE_MICROS)} USDG; selling a holding frees USDG)`].join("\n");
       }),
       tool("nomad_tradable_tokens", "Tokens on Robinhood Chain that passed every one of Nomad's safety checks right now, with their facts (liquidity, volume, taxes, risk). Only these can be bought.", obj({}), async () =>
         passing.slice(0, 15).map((c) => facts(c).replace(/\n/g, "; ")).join("\n") || "No token passed every check right now."
@@ -976,6 +1048,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       tool("nomad_sell", "Sells all of one token you hold for USDG.", obj({ symbol: { type: "string" }, reason: { type: "string" } }, ["symbol", "reason"]), async (a) => {
         const p = held.find((x) => x.symbol.toUpperCase() === String(a.symbol ?? "").replace(/^\$/, "").toUpperCase());
         if (!p) return `You don't hold ${String(a.symbol ?? "that")}. Call nomad_portfolio.`;
+        if (agent.loan && lc(p.token) === lc(agent.loan.collateral)) return `Your ${p.symbol} is posted as collateral for your Longbow loan. Repay the loan first (longbow_repay), and it comes back to your wallet.`;
         if (traded() >= limit) return "Today's trades are used up.";
         const amount = BigInt(p.amount);
         const q = await d.quote(p.token, USDG, amount, agent.account);
@@ -1016,6 +1089,91 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         return "Sent to your owner.";
       })
     ];
+    // Borrowing on Longbow, when its creator allows it (and repaying, whenever a loan is open).
+    let loanLine = "";
+    const loanTools: ExtraTool[] = [];
+    const canBorrow = !!agent.borrow && !agent.venue && !!d.loans && !!agent.sessionLongbow;
+    if (d.loans && (canBorrow || agent.loan)) {
+      const loans = d.loans;
+      const cap = parseUnits(String(agent.borrow?.maxUsd ?? 0), 6);
+      let borrowedThisRun = false;
+      if (agent.loan) {
+        const st = await loans.state(agent.loan, agent.account).then((r) => r.state, () => null);
+        loanLine = `Your Longbow loan: ${st ? `you ${loanText(st, agent.loan.symbol).replace(/^owes/, "owe")}` : "open (its state could not be read now)"}. Your ${agent.loan.symbol} is posted as collateral: you cannot sell it or buy more of it until the loan is repaid. Nomad checks the loan every 15 minutes and pays it down if its health falls below ${HEALTH_TO_ACT}.`;
+      }
+      if (canBorrow) {
+        loanLine = [
+          `Borrowing: your owner lets you borrow USDG on Longbow against a stock token you hold, up to ${agent.borrow!.maxUsd} USDG owed in all. Nomad posts all of that token as collateral and lends only to a health factor of ${HEALTH_AT_BORROW} or more (the token could fall by about half before liquidation). One loan at a time; while it is open you cannot sell or buy more of that token. Borrowed USDG trades like your own, within the same limits, and costs interest. Borrow only with a clear reason; you never have to.`,
+          loanLine
+        ].filter(Boolean).join(" ");
+        loanTools.push(
+          tool("longbow_borrow", "Borrows USDG on Longbow against a stock token you hold (all of it is posted as collateral). Nomad lends only to a health factor of 2 or more and within your owner's cap; it may lend less than you ask.", obj({ symbol: { type: "string", description: "The stock token you hold, e.g. NVDA." }, usdg: { type: "number", description: "USDG to borrow." }, reason: { type: "string" } }, ["symbol", "usdg", "reason"]), async (a) => {
+            if (borrowedThisRun) return "You borrowed already this run.";
+            const want = parseUnits(String(Math.max(0, Number(a.usdg) || 0).toFixed(6)), 6);
+            if (want < MIN_TRADE_MICROS) return `Too little: borrow at least ${usdgText(MIN_TRADE_MICROS)} USDG.`;
+            const symbol = String(a.symbol ?? "").replace(/^\$/, "").toUpperCase();
+            if (agent.loan && agent.loan.symbol.toUpperCase() !== symbol) return `You already have a loan against ${agent.loan.symbol}. One loan at a time: borrow more against it, or repay it first.`;
+            const p = held.find((x) => x.symbol.toUpperCase() === symbol);
+            if (!agent.loan && !p) return `You don't hold ${symbol}. Call nomad_portfolio.`;
+            const token = agent.loan?.collateral ?? p!.token;
+            const m = await loans.market(symbol, token).catch((e) => ({ ok: false as const, why: `Longbow could not be checked: ${(e as Error).message.slice(0, 120)}` }));
+            if (!m.ok) return (await note(`Did not borrow against ${symbol}: ${m.why}`), m.why);
+            if (agent.loan && agent.loan.marketId.toLowerCase() !== m.rec.marketId.toLowerCase()) return "Longbow now reports a different market for that token than your loan's. Nomad does not borrow more there.";
+            const posting = agent.loan ? 0n : await d.balanceOf(token, agent.account);
+            if (!agent.loan && posting === 0n) return `Your wallet holds no ${symbol}.`;
+            const [{ state }, oraclePrice] = await Promise.all([
+              agent.loan ? loans.state(agent.loan, agent.account) : Promise.resolve({ state: { collateral: 0n, debt: 0n } as Pick<LoanState, "collateral" | "debt"> }),
+              loans.oraclePrice(m.rec.params.oracle)
+            ]);
+            // The oracle must agree with what the token sells for now (within 3%), or Nomad does not lend on it.
+            const probe = posting > 0n ? posting : state.collateral;
+            const q = await d.quote(token, USDG, probe, agent.account).catch(() => null);
+            const oracleUsd = Number((oraclePrice * probe) / 10n ** 36n) / 1e6;
+            const marketUsd = q ? Number(q.amountOut) / 1e6 : 0;
+            if (!q || marketUsd <= 0 || Math.abs(oracleUsd - marketUsd) / marketUsd > 0.03) {
+              const why = `its price from Chainlink (${oracleUsd.toFixed(2)} USDG for the holding) and what it sells for now (${marketUsd.toFixed(2)} USDG) differ by more than 3%.`;
+              await note(`Did not borrow against ${symbol}: ${why}`);
+              return `Not borrowed: ${why}`;
+            }
+            const after = { collateral: state.collateral + posting, debt: state.debt };
+            const room = borrowRoom(after, oraclePrice, BigInt(m.rec.params.lltv));
+            const capLeft = cap > state.debt ? cap - state.debt : 0n;
+            let amount = want;
+            const limits: string[] = [];
+            if (amount > room) (amount = room), limits.push(`a health factor of ${HEALTH_AT_BORROW}`);
+            if (amount > capLeft) (amount = capLeft), limits.push(`your owner's cap of ${agent.borrow!.maxUsd} USDG`);
+            if (amount > m.available) (amount = m.available), limits.push("what Longbow has to lend");
+            if (amount < MIN_TRADE_MICROS) {
+              const why = `at most ${usdgText(amount)} USDG could be borrowed (held back by ${limits.join(" and ") || "the limits"}).`;
+              await note(`Did not borrow against ${symbol}: ${why}`);
+              return `Not borrowed: ${why}`;
+            }
+            const tx = await send(openCalls(m.rec, posting, amount, agent.account));
+            borrowedThisRun = true;
+            if (!agent.loan) {
+              agent.loan = { ...m.rec, openedAt: now, ...(p ? { held: { costMicros: p.costMicros, boughtAt: p.boughtAt } } : {}) };
+              await keepLoan();
+              await d.store.removePosition(agent.id, token);
+              if (p) held.splice(held.indexOf(p), 1);
+            }
+            const now2 = (await loans.state(agent.loan, agent.account).catch(() => null))?.state;
+            const text = `Borrowed ${usdgText(amount)} USDG on Longbow${posting > 0n ? `, posting its ${fmtAmount(posting, m.rec.collateralDecimals)} ${symbol} as collateral` : ` against its ${symbol}`}${limits.length ? ` (less than the ${usdgText(want)} USDG it asked for: held back by ${limits.join(" and ")})` : ""}. ${now2 ? `It now ${loanText(now2, symbol)}.` : ""} Why: ${String(a.reason ?? "").slice(0, 200)}`.replace(/\s+/g, " ").trim();
+            await note(text, tx);
+            return text;
+          })
+        );
+      }
+      if (agent.loan || canBorrow)
+        loanTools.push(
+          tool("longbow_repay", "Repays your Longbow loan: part of it (usdg) or all of it (all: true), which also gives your collateral back. Uses your USDG, then any idle cash in Longbow.", obj({ usdg: { type: "number" }, all: { type: "boolean" } }), async (a) => {
+            if (!agent.loan) return "You have no loan on Longbow.";
+            if (a.all === true) return repayLoan(true);
+            const amount = parseUnits(String(Math.max(0, Number(a.usdg) || 0).toFixed(6)), 6);
+            if (amount <= 0n) return "Say how much (usdg) or all: true.";
+            return repayLoan(false, amount);
+          })
+        );
+    }
     // Its creator's Robinhood brokerage account, when they set it to trade there too.
     let rhLine = "";
     let rhTools: ExtraTool[] = [];
@@ -1035,12 +1193,13 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       `Your strategy so far (you wrote it):\n${strategy || "none yet: write one with nomad_update_strategy once you have a view."}`,
       helpLine(),
       ...(rhLine ? [rhLine] : []),
+      ...(loanLine ? [loanLine] : []),
       `Limits Nomad enforces: at most ${agent.limits.perTradeUsd} USDG a trade, ${limit} trades a day (${traded()} used today), ${BUYS_PER_RUN} buys a run, only tokens that pass its checks.`,
       `Your runtime: you run every ${everyText(agent.runEveryHours)}. This run allows up to ${AUTONOMY_LIMITS.maxCalls} tool calls over ${AUTONOMY_LIMITS.maxRounds} rounds and about ${Math.round(AUTONOMY_LIMITS.maxMs / 60_000)} minutes; after that you must answer with what you have. Your notes keep your latest ${NOTES_KEPT} (each up to 400 characters; nomad_recall searches them). Your strategy holds up to ${STRATEGY_MAX_CHARS} characters. Your owner's instructions can be up to ${INSTRUCTIONS_MAX} characters, and you see all of them. Each run's AI use and network fees are paid from your owner's credits.`,
       await memory(),
       `Now: ${new Date(now).toISOString().slice(0, 16)} UTC. You run every ${everyText(agent.runEveryHours)}.`
     ].join("\n\n");
-    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...tools]).catch(() => null);
+    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...loanTools, ...tools]).catch(() => null);
     track(r);
     const why = d.ai?.problem?.();
     if (!r) {
@@ -1187,9 +1346,141 @@ export function runError(e: unknown) {
 }
 
 /** Runs the agents that are due, until the time budget runs out. */
+/**
+ * The loan check, on every wake (every 15 minutes), whether or not the agents run: an open Longbow loan whose health
+ * fell below 1.5 is paid down back to 2, from the agent's USDG, then its idle cash in Longbow, then by selling its other
+ * tokens. When that is not enough, its creator is told (at most every 2 hours).
+ */
+export async function guardLoans(d: RunnerDeps): Promise<{ id: string; text: string }[]> {
+  if (!d.loans) return [];
+  const out: { id: string; text: string }[] = [];
+  for (const id of await d.store.loanWatch()) {
+    const agent = await d.store.get(id).catch(() => null);
+    if (!agent?.loan) {
+      await d.store.watchLoan(id, false);
+      continue;
+    }
+    try {
+      const text = await guardLoan(d, agent);
+      if (text) out.push({ id, text });
+    } catch (e) {
+      const msg = runError(e);
+      out.push({ id, text: `error: ${msg}` });
+      if (await d.store.lock(`loan-alert:${id}`, 2 * 3600)) await d.store.addMove(id, { at: d.now(), text: `Nomad could not check its Longbow loan just now: ${msg}. It tries again in 15 minutes.`, report: true });
+    }
+  }
+  return out;
+}
+
+async function guardLoan(d: RunnerDeps, agent: AgentRecord): Promise<string | null> {
+  const loans = d.loans!;
+  const rec = agent.loan!;
+  const now = d.now();
+  const { price, state } = await loans.state(rec, agent.account);
+  const lltv = BigInt(rec.params.lltv);
+  /** Saves only what the check changed, on the record as it is now (its creator may have changed other things). */
+  const save = async (change: (a: AgentRecord) => void) => {
+    const fresh = await d.store.get(agent.id);
+    if (!fresh) return;
+    change(fresh);
+    await d.store.save(fresh);
+  };
+  if (state.debt === 0n && state.collateral === 0n) {
+    await save((a) => void delete a.loan);
+    await d.store.watchLoan(agent.id, false);
+    return "closed already";
+  }
+  // Its creator turned borrowing off (or moved it to another venue): the loan is closed from its USDG and idle cash.
+  const off = !agent.borrow || !!agent.venue;
+  const unhealthy = state.health < HEALTH_TO_ACT;
+  if (!off && !unhealthy) return null;
+
+  let sender: { send(calls: Call[]): Promise<Hex> } | null = null;
+  const send = async (calls: Call[]) => (sender ??= await d.sender(agent)).send(calls);
+  const move = (text: string, tx?: Hex, report = false) => d.store.addMove(agent.id, { at: now, text, ...(tx ? { tx } : {}), ...(report ? { report: true } : {}) });
+  // To health 2, plus 1% for interest and the price moving while it acts; all of it when borrowing is off.
+  const cover = repayAllCover(state.debt);
+  const target = repayToHealthy(state, price, lltv);
+  const need = off ? cover : target + target / 100n + 10_000n;
+  const raised: string[] = [];
+  let wallet = await d.balanceOf(USDG, agent.account);
+  // 1. Idle cash in Longbow's vault.
+  if (wallet < need && d.vault && agent.longbowVault) {
+    const st = await d.vault.state(agent.account).catch(() => null);
+    let amount = need - wallet;
+    if (st && amount > st.assets) amount = st.assets;
+    if (st && amount > st.maxWithdraw) amount = st.maxWithdraw;
+    if (st && amount >= 10_000n) {
+      const tx = await send(withdrawCalls(amount, agent.account));
+      await move(`Took ${usdgText(amount)} USDG back from Longbow's USDG vault to pay down its loan.`, tx);
+      raised.push("its idle cash");
+      wallet = await d.balanceOf(USDG, agent.account);
+    }
+  }
+  // 2. Its other tokens, one at a time, most valuable first (never the collateral, which is posted anyway). Only to
+  // keep the loan from liquidation, not to close it early.
+  if (wallet < need && unhealthy) {
+    const others = (await d.store.positions(agent.id)).filter((p) => lc(p.token) !== lc(rec.collateral));
+    const priced: { p: Position; amount: bigint; q: Quote }[] = [];
+    for (const p of others) {
+      const amount = await d.balanceOf(p.token, agent.account).catch(() => 0n);
+      if (amount === 0n) continue;
+      const q = await d.quote(p.token, USDG, amount, agent.account).catch(() => null);
+      if (q && q.priceImpactPct <= MAX_PRICE_IMPACT_PCT) priced.push({ p, amount, q });
+    }
+    priced.sort((a, b) => (b.q.amountOut > a.q.amountOut ? 1 : -1));
+    for (const { p, amount, q } of priced) {
+      if (wallet >= need) break;
+      let calls: Call[];
+      try {
+        calls = swapCalls(q, p.token, USDG, amount, agent.account);
+      } catch {
+        continue;
+      }
+      const tx = await send(calls);
+      await d.store.removePosition(agent.id, p.token);
+      await move(`Sold all its ${p.symbol} for ${usdgText(q.amountOut)} USDG to pay down its Longbow loan.`, tx);
+      if (!raised.includes("its other tokens")) raised.push("its other tokens");
+      wallet = await d.balanceOf(USDG, agent.account);
+    }
+  }
+  if (off && !unhealthy && wallet < cover) {
+    const text = `Its creator turned borrowing off, but repaying its Longbow loan takes about ${usdgText(cover)} USDG and its wallet has ${usdgText(wallet)}. Add USDG to its wallet and Nomad repays it on its next check.`;
+    if (await d.store.lock(`loan-alert:${agent.id}`, 2 * 3600)) await move(text, undefined, true);
+    return text;
+  }
+  const avail = wallet < need ? wallet : need;
+  const pay = avail > state.debt ? state.debt : avail;
+  let after = state;
+  if (pay >= 10_000n) {
+    const closes = off || pay >= state.debt;
+    if (closes && wallet >= cover) {
+      const tx = await send(repayCalls(rec, agent.account, { allShares: state.borrowShares, debt: state.debt, collateral: state.collateral }));
+      if (state.collateral > 0n) await d.store.setPosition(agent.id, { token: rec.collateral, symbol: rec.symbol, decimals: rec.collateralDecimals, amount: state.collateral.toString(), costMicros: rec.held?.costMicros ?? "0", boughtAt: rec.held?.boughtAt ?? now });
+      await save((a) => void delete a.loan);
+      await d.store.watchLoan(agent.id, false);
+      const text = `${off && !unhealthy ? "Its creator turned borrowing off" : `Its Longbow loan's health fell to ${state.health.toFixed(2)}`}, so Nomad repaid all of it (${usdgText(state.debt)} USDG) and took back its ${rec.symbol}.`;
+      await move(text, tx, true);
+      return text;
+    }
+    const amount = pay >= state.debt ? state.debt - 1n : pay;
+    const tx = await send(repayCalls(rec, agent.account, { amount }));
+    after = (await loans.state(rec, agent.account)).state;
+    await move(`Its Longbow loan's health fell to ${state.health.toFixed(2)}, so Nomad repaid ${usdgText(amount)} USDG of it${raised.length ? `, raised from ${raised.join(" and ")}` : ""}. Health is now ${after.health.toFixed(2)}.`, tx, true);
+  }
+  if (after.health < HEALTH_TO_ACT) {
+    const text = `Its Longbow loan needs attention: health ${after.health.toFixed(2)} (1 is liquidation). It owes ${usdgText(after.debt)} USDG against its ${rec.symbol}${after.liquidationPrice !== null ? `, which is liquidated below $${after.liquidationPrice.toFixed(2)}` : ""}. It has no more USDG or tokens to pay it down. Add USDG to its wallet and Nomad repays on its next check.`;
+    if (await d.store.lock(`loan-alert:${agent.id}`, 2 * 3600)) await move(text, undefined, true);
+    return text;
+  }
+  return `repaid to health ${after.health.toFixed(2)}`;
+}
+
 export async function tick(d: RunnerDeps, budgetMs: number, maxAgents = 25) {
   const started = Date.now();
   const ran: { id: string; lines: string[] }[] = [];
+  // Open loans first: their check never waits behind the agents' runs.
+  await guardLoans(d).catch(() => []);
   for (const id of await d.store.due(d.now(), maxAgents)) {
     if (Date.now() - started > budgetMs) break;
     const agent = await d.store.get(id);
