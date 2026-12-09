@@ -15,6 +15,23 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   if (await rateLimited(req, "longbow", 30)) return json({ error: "Too many requests. Wait a minute." }, 429);
   const env = agentEnv();
+  // One market, as Longbow's server describes it (public data), kept ten minutes.
+  const symbol = new URL(req.url).searchParams.get("market");
+  if (symbol !== null) {
+    if (!/^[A-Za-z0-9.]{1,12}$/.test(symbol)) return json({ error: "market is a symbol, like NVDA." }, 400);
+    const key = `longbow:market:${symbol.toUpperCase()}`;
+    const keptMarket = env ? await env.store.cacheGet<unknown>(key).catch(() => null) : null;
+    if (keptMarket) return json(keptMarket);
+    try {
+      const c = longbowClient();
+      const [market, list] = await Promise.all([c.call("get_market", { symbol }), c.call("list_markets", {}).catch(() => "")]);
+      const out = { market: market.slice(0, 6000), listSample: list.slice(0, 3000) };
+      if (env) await env.store.cacheSet(key, out, 600).catch(() => undefined);
+      return json(out);
+    } catch (e) {
+      return json({ error: (e as Error).message.slice(0, 200) }, 502);
+    }
+  }
   const kept = env ? await env.store.cacheGet<unknown>("longbow:status2").catch(() => null) : null;
   if (kept) return json(kept);
   try {
