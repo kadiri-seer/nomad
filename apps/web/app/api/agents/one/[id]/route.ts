@@ -13,6 +13,7 @@ import { PM_MAX_TRADE_USD, PM_MIN_TRADE_USD, pmLinkKey } from "@/lib/server/poly
 import { robinhoodAccounts } from "@/lib/server/robinhood-account";
 import { RH_STOP_ACTION, rhTradeAction, validRhLimits } from "@/lib/robinhood/shared";
 import { BORROW_CAPS, BORROW_OFF, borrowAction } from "@/lib/longbow/shared";
+import { grantUsesLongbow } from "@/lib/agents/wallet";
 
 export const dynamic = "force-dynamic";
 
@@ -137,7 +138,7 @@ export async function POST(req: Request, ctx: Ctx) {
   if (b.action === "pay-grant" || b.action === "longbow-grant") {
     try {
       const next = applyPayGrant(a, b);
-      if (b.action === "longbow-grant" && !next.sessionLongbow) return json({ error: "That grant does not include Longbow." }, 400);
+      if (b.action === "longbow-grant" && !grantUsesLongbow(next.deferredAction)) return json({ error: "That grant does not include Longbow." }, 400);
       await env.store.save(next);
       await env.store.addMove(id, { at: Date.now(), text: b.action === "longbow-grant" ? "Its creator let its wallet key use Longbow (its USDG vault and Morpho Blue), for idle cash and borrowing. Its next operation sets that up on chain." : "Its creator let it pay Stoa services from its own wallet. Its next operation sets that up on chain." });
       return json({ agent: ownerAgent(next) });
@@ -187,7 +188,7 @@ export async function POST(req: Request, ctx: Ctx) {
     } else {
       if (a.template !== "blank") return json({ error: "Only an agent with its own instructions can borrow on Longbow." }, 400);
       if (a.venue) return json({ error: "Only an agent trading on Robinhood Chain can borrow on Longbow." }, 400);
-      if (!a.sessionLongbow) return json({ error: "Its wallet key cannot use Longbow yet. Try again: your page asks for that permission first." }, 400);
+      if (!grantUsesLongbow(a.deferredAction)) return json({ error: "Its wallet key cannot use Longbow yet. Try again: your page asks for that permission first." }, 400);
       a.borrow = { maxUsd: borrowCap };
       await env.store.save(a);
       await env.store.addMove(id, { at: Date.now(), text: `Its creator let it borrow USDG on Longbow against a stock token it holds, up to ${borrowCap} USDG owed in all, only to a health factor of 2 or more. Nomad checks any loan every 15 minutes and pays it down below 1.5.` });

@@ -26,6 +26,8 @@ const SIGNER = "0xcccccccccccccccccccccccccccccccccccccccc" as Address;
 const TOKEN = "0x18E674231A58c239Dc7DaeDcffE15Ec3A24cff5c" as Address;
 const TOKEN2 = "0x39dbed3a2bd333467115de45665cc57f813c4571" as Address;
 const HOUR = 3_600_000;
+/** A runner-key grant that includes Longbow (its vault and Morpho Blue appear in it). */
+const LONGBOW_GRANT = `0x00${LONGBOW_USDG_VAULT.slice(2)}${MORPHO.slice(2)}` as Hex;
 
 const SWAP_ABI = [
   {
@@ -653,7 +655,7 @@ describe("research, reports and memory", () => {
   it("idle cash: keeps the creator's share of unused USDG in Longbow, and always enough for two trades", async () => {
     const h = harness({ usdg: 10_000_000n, candidates: [] });
     const v = withVault(h);
-    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 }, sessionLongbow: true }));
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 }, deferredAction: LONGBOW_GRANT }));
     expect(v.assets).toBe(5_000_000n);
     const deposit = h.sent.find((c) => c.some((x) => x.to === LONGBOW_USDG_VAULT))!;
     expect(decodeFunctionData({ abi: erc20Abi, data: deposit[0].data })).toMatchObject({ functionName: "approve", args: [LONGBOW_USDG_VAULT, 5_000_000n] });
@@ -668,13 +670,13 @@ describe("research, reports and memory", () => {
   it("idle cash: takes back what a buy needs first, and all of it once turned off", async () => {
     const h = harness({ usdg: 100_000n });
     const v = withVault(h, { assets: 4_000_000n });
-    const lines = await runAgent(h.d, agent({ idleCash: { pct: 75 }, longbowVault: LONGBOW_USDG_VAULT, sessionLongbow: true }));
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 75 }, longbowVault: LONGBOW_USDG_VAULT, deferredAction: LONGBOW_GRANT }));
     expect(lines).toContain("Took 0.21 USDG back from Longbow's USDG vault to trade.");
     expect(lines.some((l) => /^Bought HOOKR with 0\.30 USDG/.test(l))).toBe(true);
     // Turned off: its next run brings everything back, as far as the vault has it free.
     const h2 = harness({ usdg: 1_000_000n, candidates: [] });
     const v2 = withVault(h2, { assets: 3_000_000n, free: 1_000_000n });
-    const off = await runAgent(h2.d, agent({ longbowVault: LONGBOW_USDG_VAULT, sessionLongbow: true }));
+    const off = await runAgent(h2.d, agent({ longbowVault: LONGBOW_USDG_VAULT, deferredAction: LONGBOW_GRANT }));
     expect(off.at(-1)).toBe("Took its USDG back from Longbow's USDG vault: its creator turned idle cash off. Part of it is still lent out; it comes back on a later run.");
     expect(v2.assets).toBe(2_000_000n);
     expect((await h2.store.get("7"))!.longbowVault).toBe(LONGBOW_USDG_VAULT);
@@ -688,7 +690,7 @@ describe("research, reports and memory", () => {
   it("idle cash: nothing goes into a vault that fails the check, and the rule keeps two trades and waits on small moves", async () => {
     const h = harness({ usdg: 10_000_000n, candidates: [] });
     const v = withVault(h, { holdsUsdg: false });
-    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 }, sessionLongbow: true }));
+    const lines = await runAgent(h.d, agent({ idleCash: { pct: 50 }, deferredAction: LONGBOW_GRANT }));
     expect(v.assets).toBe(0n);
     expect(lines.at(-1)).toBe("Longbow's USDG vault did not pass Nomad's check (it must hold USDG), so its idle cash stayed in its wallet.");
     expect(idleCashMove({ wallet: 10_000_000n, vault: { shares: 0n, assets: 0n, maxWithdraw: 0n, maxRedeem: 0n, maxDeposit: 10n ** 15n }, pct: 75, perTrade: 3_000_000n })).toEqual({ kind: "deposit", amount: 4_000_000n });
@@ -1032,7 +1034,7 @@ describe("borrowing on Longbow", () => {
     h.balances[TOKEN2.toLowerCase()] = tokens;
     await h.store.setPosition("7", { token: TOKEN2, symbol: "NVDA", decimals: 18, amount: tokens.toString(), costMicros: (tokens / 10n ** 12n).toString(), boughtAt: 1_800_000_000_000 });
   };
-  const borrower = (over: Partial<AgentRecord> = {}) => agent({ template: "blank", instructions: "x", borrow: { maxUsd: 5 }, sessionLongbow: true, ...over });
+  const borrower = (over: Partial<AgentRecord> = {}) => agent({ template: "blank", instructions: "x", borrow: { maxUsd: 5 }, deferredAction: LONGBOW_GRANT, ...over });
 
   it("loan math: Morpho's oracle scale, health and the liquidation price", () => {
     // NVDA at 180 USDG, 18 decimals: 1 token posted, 50 USDG owed, 62.5% LLTV.
@@ -1106,7 +1108,7 @@ describe("borrowing on Longbow", () => {
     const nokey = scripted([["longbow_borrow", { symbol: "NVDA", usdg: 1, reason: "r" }]]);
     const hk = harness({ ai: nokey.ai, candidates: [] });
     withLongbow(hk);
-    await runAgent(hk.d, borrower({ sessionLongbow: undefined }));
+    await runAgent(hk.d, borrower({ deferredAction: "0x00" }));
     expect(nokey.results[0]).toBe("no tool longbow_borrow");
 
     const s = scripted([["nomad_buy", { symbol: "NVDA", reason: "more" }]]);

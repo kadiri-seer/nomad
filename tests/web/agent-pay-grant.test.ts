@@ -5,7 +5,7 @@ import { encodeDeferredActionWithSignature, PermissionBuilder, PermissionType, t
 import { robinhood } from "../../apps/web/lib/accounts/client";
 import { STOA_ROUTER } from "../../apps/web/lib/accounts/chain";
 import { grantSigns, grantUsesLongbow, LONGBOW_FUNCTIONS, SESSION_FUNCTIONS, sessionPermissions } from "../../apps/web/lib/agents/wallet";
-import { agentPayWallet, applyPayGrant, setUpPaying, signingAllowed } from "../../apps/web/lib/server/agent-api";
+import { agentPayWallet, applyPayGrant, publicAgent, setUpPaying, signingAllowed } from "../../apps/web/lib/server/agent-api";
 import { mergeAfterRun } from "../../apps/web/lib/server/runner";
 import { agentStore } from "../../apps/web/lib/server/agents-store";
 import { MemoryRedis } from "../../apps/web/lib/redis";
@@ -192,9 +192,10 @@ describe("agent wallets: a grant that includes Longbow", () => {
     const plain = await grant(true);
     expect(() => applyPayGrant(agent({ sessionSigns: true }), { deferredAction: plain, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/already pays/);
     const next = applyPayGrant(agent({ sessionSigns: true }), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW);
-    expect(next).toMatchObject({ sessionSigns: true, sessionLongbow: true, prevSession: { deferredAction: "0xdead", entityId: 1, signs: true } });
-    expect(next.prevSession!.longbow).toBeUndefined();
-    expect(() => applyPayGrant(agent({ sessionSigns: true, sessionLongbow: true }), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/already pays/);
+    expect(next).toMatchObject({ deferredAction: g, sessionSigns: true, prevSession: { deferredAction: "0xdead", entityId: 1, signs: true } });
+    expect(publicAgent(next).sessionLongbow).toBe(true);
+    expect(publicAgent(agent()).sessionLongbow).toBe(false);
+    expect(() => applyPayGrant(agent({ sessionSigns: true, deferredAction: g }), { deferredAction: g, sessionEntityId: 2, sessionDeadline: DEADLINE }, NOW)).toThrow(/already pays/);
     // The new grant fails on chain twice: back to the earlier key, which signed but had no Longbow.
     const redis = new MemoryRedis();
     const store = agentStore(redis);
@@ -203,7 +204,7 @@ describe("agent wallets: a grant that includes Longbow", () => {
     await setUpPaying(env, next, { canSign: async () => false, send: async () => undefined, today: "a" });
     const back = (await store.get("4"))!;
     expect(back).toMatchObject({ deferredAction: "0xdead", sessionEntityId: 1, sessionSigns: true });
-    expect(back.sessionLongbow).toBeUndefined();
+    expect(publicAgent(back).sessionLongbow).toBe(false);
     expect(back.prevSession).toBeUndefined();
   });
 });

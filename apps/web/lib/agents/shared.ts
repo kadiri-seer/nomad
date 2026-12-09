@@ -213,14 +213,12 @@ export type AgentRecord = {
   sessionDeadline: number;
   /** The session key can also sign for the wallet (lib/agents/wallet.ts), so Stoa services are paid from the wallet. */
   sessionSigns?: boolean;
-  /** Its runner key's grant includes Longbow (its USDG vault and Morpho Blue), for idle cash and borrowing. */
-  sessionLongbow?: boolean;
   /**
    * The grant it had before its creator re-granted with signing (the new one is installed by the runner's next
    * operation). Kept until signing is seen to work, to go back to if it does not; `fails` counts the days setting it
    * up failed.
    */
-  prevSession?: { deferredAction: Hex; entityId: number; deadline: number; fails?: number; signs?: boolean; longbow?: boolean };
+  prevSession?: { deferredAction: Hex; entityId: number; deadline: number; fails?: number; signs?: boolean };
   packageHash: Hex;
   mintTx: Hex;
   createdAt: number;

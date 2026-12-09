@@ -157,7 +157,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
  */
 export function publicAgent(a: AgentRecord) {
   const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, ...rest } = a;
-  return { ...rest, hasInstructions: !!instructions };
+  // Whether its runner key may use Longbow, read from its grant itself (a grant naming the wrong contracts does not count).
+  return { ...rest, hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction) };
 }
 
 /** What the agent's creator sees: the public view plus what it is waiting for. */
@@ -293,7 +294,6 @@ export async function checkRegistration(env: NonNullable<ReturnType<typeof agent
     sessionEntityId: entity,
     sessionDeadline: b.sessionDeadline,
     ...(grantSigns(b.deferredAction, entity) ? { sessionSigns: true } : {}),
-    ...(grantUsesLongbow(b.deferredAction) ? { sessionLongbow: true } : {}),
     packageHash: pkg.hash,
     mintTx: b.mintTx as Hex,
     createdAt: now,
@@ -386,8 +386,6 @@ const rollBack = (a: AgentRecord) => {
   a.deferredAction = a.prevSession.deferredAction;
   a.sessionEntityId = a.prevSession.entityId;
   a.sessionDeadline = a.prevSession.deadline;
-  if (a.prevSession.longbow) a.sessionLongbow = true;
-  else delete a.sessionLongbow;
   if (a.prevSession.signs) a.sessionSigns = true;
   else delete a.sessionSigns;
   delete a.prevSession;
@@ -457,17 +455,15 @@ export function applyPayGrant(a: AgentRecord, b: { deferredAction?: unknown; ses
   if (!(deadline > nowS && deadline <= nowS + (SESSION_DAYS + 1) * 86_400)) throw new AgentApiError(400, "The new grant has the wrong deadline.");
   if (!grantSigns(da, entity)) throw new AgentApiError(400, "That grant does not let the key sign for the wallet.");
   if (!da.toLowerCase().includes(a.sessionAddress.slice(2).toLowerCase())) throw new AgentApiError(400, "That grant is not for Nomad's runner key.");
-  const longbow = grantUsesLongbow(da);
   // A new grant must add something its current one lacks: signing, or Longbow.
-  if (a.sessionSigns && !a.prevSession && (a.sessionLongbow || !longbow)) throw new AgentApiError(409, "This agent already pays from its own wallet.");
+  if (a.sessionSigns && !a.prevSession && (grantUsesLongbow(a.deferredAction) || !grantUsesLongbow(da))) throw new AgentApiError(409, "This agent already pays from its own wallet.");
   return {
     ...a,
-    prevSession: a.prevSession ?? { deferredAction: a.deferredAction, entityId: a.sessionEntityId, deadline: a.sessionDeadline, ...(a.sessionSigns ? { signs: true } : {}), ...(a.sessionLongbow ? { longbow: true } : {}) },
+    prevSession: a.prevSession ?? { deferredAction: a.deferredAction, entityId: a.sessionEntityId, deadline: a.sessionDeadline, ...(a.sessionSigns ? { signs: true } : {}) },
     deferredAction: da,
     sessionEntityId: entity,
     sessionDeadline: deadline,
-    sessionSigns: true,
-    ...(longbow ? { sessionLongbow: true } : {})
+    sessionSigns: true
   };
 }
 

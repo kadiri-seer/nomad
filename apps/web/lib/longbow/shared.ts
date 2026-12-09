@@ -24,7 +24,7 @@ export const VAULT_ABI = parseAbi([
  * Morpho Blue, where Longbow's markets settle (Morpho's address on its chains, Robinhood Chain among them). Nomad
  * reads every market back from it before a loan: a wrong address would fail those checks, and nothing would move.
  */
-export const MORPHO: Address = "0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb";
+export const MORPHO: Address = "0x9D53d5E3bd5E8d4Cbfa6DB1ca238AEA02E651010";
 const PARAMS = "(address loanToken, address collateralToken, address oracle, address irm, uint256 lltv)";
 export const MORPHO_ABI = parseAbi([
   `function idToMarketParams(bytes32 id) view returns ${PARAMS}`,

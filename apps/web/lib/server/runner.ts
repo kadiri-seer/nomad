@@ -59,6 +59,7 @@ import type { RhSession } from "./robinhood-account";
 import { depositCalls, idleCashMove, LONGBOW_USDG_VAULT, redeemCalls, withdrawCalls, type LongbowVault } from "./longbow-vault";
 import { borrowRoom, openCalls, repayAllCover, repayCalls, repayToHealthy, type LongbowLoans, type LoanState } from "./longbow-loans";
 import { HEALTH_AT_BORROW, HEALTH_TO_ACT } from "../longbow/shared";
+import { grantUsesLongbow } from "../agents/wallet";
 import { robinhoodTools } from "./robinhood-tools";
 import { pmRun, type PmApi, type PmLink } from "./polymarket";
 
@@ -286,7 +287,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
 const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "idleCash", "borrow"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
-const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "sessionLongbow", "prevSession"] as const;
+const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
 
 /**
@@ -309,6 +310,8 @@ export function mergeAfterRun(ran: AgentRecord, stored: AgentRecord | null, gran
 export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<string[]> {
   const now = d.now();
   const grantAtStart = grantOf(agent);
+  /** Its runner key's grant includes Longbow's vault and Morpho Blue (read from the grant itself). */
+  const keyLongbow = () => grantUsesLongbow(agent.deferredAction);
   const lines: string[] = [];
   const aiAtStart = d.ai?.spentMicros?.() ?? 0;
   const rec: RunRecord = { id: `${agent.id}-${now}`, agentId: agent.id, startedAt: now, endedAt: now, calls: [], lines, txs: [] };
@@ -535,7 +538,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
    * takes it all back once they turn it off. Only agents trading on Robinhood Chain hold USDG to put there.
    */
   async function idleCash() {
-    if (agent.idleCash && !agent.venue && d.vault && !agent.sessionLongbow) {
+    if (agent.idleCash && !agent.venue && d.vault && !keyLongbow()) {
       if (await d.store.lock(`longbow-key:${agent.id}:${day}`, 86_400)) await note("Idle cash in Longbow waits for its wallet key's permission: open it on your account page and save Idle cash again.");
       return;
     }
@@ -635,7 +638,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   // Idle cash in Longbow: only for agents on Robinhood Chain, while it's on or the agent may still hold vault shares.
   // (An agent moved to another venue still takes back what it holds there.)
   // Its wallet key needs a grant that includes Longbow (agents made before it get one when their creator turns it on).
-  const vaultUse = () => !!d.vault && !!agent.sessionLongbow && ((!agent.venue && !!agent.idleCash) || !!agent.longbowVault);
+  const vaultUse = () => !!d.vault && keyLongbow() && ((!agent.venue && !!agent.idleCash) || !!agent.longbowVault);
   /** Before a buy short of cash: takes what it needs back from the vault (as much as the vault has free). */
   const fromVault = async (need: bigint): Promise<boolean> => {
     if (!vaultUse() || need <= 0n) return false;
@@ -1092,7 +1095,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     // Borrowing on Longbow, when its creator allows it (and repaying, whenever a loan is open).
     let loanLine = "";
     const loanTools: ExtraTool[] = [];
-    const canBorrow = !!agent.borrow && !agent.venue && !!d.loans && !!agent.sessionLongbow;
+    const canBorrow = !!agent.borrow && !agent.venue && !!d.loans && keyLongbow();
     if (d.loans && (canBorrow || agent.loan)) {
       const loans = d.loans;
       const cap = parseUnits(String(agent.borrow?.maxUsd ?? 0), 6);
