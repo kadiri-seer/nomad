@@ -94,6 +94,9 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
       const { txHash } = await send(client, confirmAndReleaseCalls(a.escrow!.id, a.escrow!.contract));
       await step(`paid ${b.id} ${lc(a.winner)} ${lc(txHash)}`, { action: "paid", bounty: b.id, winner: a.winner, tx: txHash });
     });
+  /** A prize sent straight from the treasury: Nomad checks on chain that it reached the winner before marking it paid. */
+  const recordPaid = (b: Reviewed, a: Award, tx: string) =>
+    act(() => step(`paid ${b.id} ${lc(a.winner)} ${lc(tx)}`, { action: "paid", bounty: b.id, winner: a.winner, tx }));
   const pick = (b: Reviewed, winner: Address) => act(() => step(`pick ${b.id} ${lc(winner)}`, { action: "pick", bounty: b.id, winner }));
   const unpick = (b: Reviewed, winner: Address) => act(() => step(`unpick ${b.id} ${lc(winner)}`, { action: "unpick", bounty: b.id, winner }));
 
@@ -183,7 +186,7 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
                       {b.sponsor ? `. Co-sponsored by ${b.sponsor.name}.` : "."}
                     </p>
                     {awards.map((a) => (
-                      <AwardRow key={a.winner} a={a} entry={b.entries.find((e) => lc(e.owner) === lc(a.winner))} team={team} arbiter={!!b.arbiter} busy={busy} onPay={() => payOut(b, a)} onUnpick={() => unpick(b, a.winner)} />
+                      <AwardRow key={a.winner} a={a} entry={b.entries.find((e) => lc(e.owner) === lc(a.winner))} team={team} arbiter={!!b.arbiter} busy={busy} onPay={() => payOut(b, a)} onPaid={(tx) => recordPaid(b, a, tx)} prize={`${b.prize.amount} ${b.prize.token}`} onUnpick={() => unpick(b, a.winner)} />
                     ))}
                     {finished && <p className="acct-small">Finished with {awards.length} {awards.length === 1 ? "winner" : "winners"}; the other places are not given out.</p>}
                     {left > 0 && rest.length === 0 && <p className="acct-small">{awards.length ? "No other work was handed in." : "Nothing was handed in."}</p>}
@@ -302,8 +305,10 @@ function Entries({ entries, onPick, busy }: { entries: Entry[]; onPick?: (e: Ent
   );
 }
 
-function AwardRow({ a, entry, team, arbiter, busy, onPay, onUnpick }: { a: Award; entry?: Entry; team: boolean; arbiter: boolean; busy: boolean; onPay: () => void; onUnpick: () => void }) {
+function AwardRow({ a, entry, team, arbiter, busy, prize, onPay, onPaid, onUnpick }: { a: Award; entry?: Entry; team: boolean; arbiter: boolean; busy: boolean; prize: string; onPay: () => void; onPaid: (tx: string) => void; onUnpick: () => void }) {
   const escrow = a.escrow && a.escrow.expiresAt > Date.now() ? a.escrow : null;
+  const [tx, setTx] = useState("");
+  const txOk = /^0x[0-9a-fA-F]{64}$/.test(tx.trim());
   return (
     <div className="acct-stack">
       <p className="acct-body">
@@ -313,11 +318,21 @@ function AwardRow({ a, entry, team, arbiter, busy, onPay, onUnpick }: { a: Award
         <>
           {team ? (
             <>
-              <p className="acct-small">Next, lock the prize with Bull from the treasury: open this page in Trust Wallet&apos;s browser and tap Lock prize with Bull. Then come back here to confirm.</p>
-              <div className="acct-between">
-                <code className="acct-address">{LOCK_PAGE}</code>
-                <CopyButton text={LOCK_PAGE} className="acct-quiet" />
+              <p className="acct-small">Send {prize} from the treasury to the winner&apos;s address below, then paste the transaction here. Nomad checks it on chain before marking it paid.</p>
+              <div className="acct-stack">
+                <input className="acct-input" aria-label="Payment transaction" placeholder="Transaction hash (0x...)" value={tx} disabled={busy} onChange={(e) => setTx(e.target.value)} />
+                <button type="button" className="acct-secondary" disabled={busy || !txOk} onClick={() => onPaid(tx.trim())}>
+                  Mark paid
+                </button>
               </div>
+              <details>
+                <summary className="acct-small">Or lock it with Bull</summary>
+                <p className="acct-small">Open this page in Trust Wallet&apos;s browser and tap Lock prize with Bull. Then come back here to confirm.</p>
+                <div className="acct-between">
+                  <code className="acct-address">{LOCK_PAGE}</code>
+                  <CopyButton text={LOCK_PAGE} className="acct-quiet" />
+                </div>
+              </details>
             </>
           ) : (
             <p className="acct-small">Nomad locks the prize with Bull and pays it.</p>
