@@ -9,6 +9,8 @@ export const AGENT_WALLETS = [
     role: "Swaps against USDG through Oak",
     address: "0x60cf07B939ABC4844C9b22ea63c6aaE426a06DE7",
     detail: "Agent identity #26287 (ERC-8004), verified on Robinhood Chain",
+    /** Its ERC-8004 agent id, for Tokyo Futuro's work check. */
+    erc8004: 26287 as number | null,
     profile: null as string | null
   },
   {
@@ -17,6 +19,7 @@ export const AGENT_WALLETS = [
     role: "Buys and sells on Rushr against ETH",
     address: "0xF965596B6b9e76Ec08c2DD2147AC88f72E9eBA4a",
     detail: "Registered on Rushr as the agent nomad_ai",
+    erc8004: null,
     profile: "https://rushr.trade/nomad_ai"
   }
 ] as const;

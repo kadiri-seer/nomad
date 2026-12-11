@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AGENT_WALLETS, addressUrl, fmt, readAgent, txUrl, usd, type AgentSnapshot } from "@/lib/agent";
 import { AgentMoves } from "./AgentMoves";
+import { BureauLine } from "./BureauLine";
 import { Badge, Notice, Skeleton, formatDate } from "./ui";
 
 const REFRESH_MS = 60_000;
@@ -131,6 +132,7 @@ export function AgentLive() {
                   ))}
                   <dt>Identity</dt>
                   <dd>{w.detail}</dd>
+                  {w.erc8004 !== null && <BureauLine id={w.erc8004} />}
                 </dl>
                 <div className="token-ca-links">
                   <a href={addressUrl(w.address)} target="_blank" rel="noopener noreferrer">
