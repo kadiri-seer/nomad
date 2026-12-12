@@ -59,7 +59,7 @@ import type { RhSession } from "./robinhood-account";
 import { depositCalls, idleCashMove, LONGBOW_USDG_VAULT, redeemCalls, withdrawCalls, type LongbowVault } from "./longbow-vault";
 import { borrowRoom, openCalls, repayAllCover, repayCalls, repayToHealthy, type LongbowLoans, type LoanState } from "./longbow-loans";
 import { HEALTH_AT_BORROW, HEALTH_TO_ACT } from "../longbow/shared";
-import { grantUsesLongbow } from "../agents/wallet";
+import { grantUsesLongbow, grantUsesRegistry } from "../agents/wallet";
 import { robinhoodTools } from "./robinhood-tools";
 import { pmRun, type PmApi, type PmLink } from "./polymarket";
 
@@ -80,6 +80,8 @@ export type RunnerDeps = {
   rh?: { session(owner: Address): Promise<RhSession> } | null;
   /** Longbow's USDG vault, for agents whose creators keep idle cash there (lib/server/longbow-vault.ts). */
   vault?: Pick<LongbowVault, "checked" | "state"> | null;
+  /** Registers an agent's ERC-8004 identity from its own wallet, and says which id it got. */
+  passport?: ((agent: AgentRecord) => Promise<{ id: string; tx: Hex }>) | null;
   /** Longbow's markets on Morpho Blue, for agents whose creators let them borrow (lib/server/longbow-loans.ts). */
   loans?: Pick<LongbowLoans, "market" | "state" | "oraclePrice"> | null;
   store: AgentStore;
@@ -1479,11 +1481,56 @@ async function guardLoan(d: RunnerDeps, agent: AgentRecord): Promise<string | nu
   return `repaid to health ${after.health.toFixed(2)}`;
 }
 
+/**
+ * ERC-8004 identities, on every wake: each agent waiting for one is registered from its own wallet (gas paid like any
+ * of its operations), a few a wake. An agent whose key's grant does not include the registry waits for its creator.
+ * After 3 failed tries it stops, and its creator is told.
+ */
+export async function passports(d: RunnerDeps, max = 5): Promise<{ id: string; text: string }[]> {
+  if (!d.passport) return [];
+  const out: { id: string; text: string }[] = [];
+  for (const id of (await d.store.passportQueue()).slice(0, max)) {
+    const agent = await d.store.get(id).catch(() => null);
+    if (!agent || agent.passport || !grantUsesRegistry(agent.deferredAction)) {
+      await d.store.queuePassport(id, false);
+      continue;
+    }
+    const save = async (change: (a: AgentRecord) => void) => {
+      const fresh = await d.store.get(id);
+      if (!fresh) return;
+      change(fresh);
+      await d.store.save(fresh);
+    };
+    try {
+      const p = await d.passport(agent);
+      await save((a) => {
+        a.passport = { id: p.id, tx: p.tx, at: d.now() };
+        delete a.passportTries;
+      });
+      await d.store.queuePassport(id, false);
+      const text = `It has its on-chain identity: agent #${p.id} in the ERC-8004 registry on Robinhood Chain, owned by its own wallet.`;
+      await d.store.addMove(id, { at: d.now(), text, tx: p.tx });
+      out.push({ id, text });
+    } catch (e) {
+      const tries = (agent.passportTries ?? 0) + 1;
+      const msg = runError(e);
+      await save((a) => void (a.passportTries = tries));
+      if (tries >= 3) {
+        await d.store.queuePassport(id, false);
+        await d.store.addMove(id, { at: d.now(), text: `Its on-chain identity could not be set up (${msg}). Turn it on again from its page to try again.`, report: true });
+      }
+      out.push({ id, text: `error: ${msg}` });
+    }
+  }
+  return out;
+}
+
 export async function tick(d: RunnerDeps, budgetMs: number, maxAgents = 25) {
   const started = Date.now();
   const ran: { id: string; lines: string[] }[] = [];
   // Open loans first: their check never waits behind the agents' runs.
   await guardLoans(d).catch(() => []);
+  await passports(d).catch(() => []);
   for (const id of await d.store.due(d.now(), maxAgents)) {
     if (Date.now() - started > budgetMs) break;
     const agent = await d.store.get(id);

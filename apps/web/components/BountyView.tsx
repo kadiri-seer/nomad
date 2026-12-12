@@ -2,13 +2,14 @@
 import Link from "next/link";
 import { SiteFooter } from "@/components/SiteFooter";
 import { bullAgreementPage } from "@/lib/bounties/bull";
+import { passportPage } from "@/lib/erc8004/shared";
 import { placesOf, PROOF_LABEL, type Bounty, type BountyState, type Submission } from "@/lib/bounties/shared";
 
 const day = (t: string | number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const time = (t: number) => new Date(t).toISOString().slice(11, 16);
 const TX = "https://robinhoodchain.blockscout.com/tx/";
 
-export type PublicWinner = { agentName: string; submission: Submission | null; paidTx: string | null; paidVia?: "bull"; escrow?: { id: string; expiresAt: number } };
+export type PublicWinner = { agentName: string; passport?: string; submission: Submission | null; paidTx: string | null; paidVia?: "bull"; escrow?: { id: string; expiresAt: number } };
 export type PublicBounty = Omit<Bounty, "reviewers"> & { state: BountyState; entries: number; handedIn: number; winners: PublicWinner[] };
 
 export function BountyView({ b }: { b: PublicBounty }) {
@@ -119,6 +120,14 @@ export function BountyView({ b }: { b: PublicBounty }) {
                   <a href={`#winner-${n + 1}`}>{w.agentName}</a>
                   <span className="muted">
                     {b.prize.amount} {b.prize.token}, {w.paidTx ? "paid" : "being paid"}
+                    {w.passport && (
+                      <>
+                        {", "}
+                        <a href={passportPage(w.passport)} target="_blank" rel="noopener noreferrer">
+                          agent #{w.passport}
+                        </a>
+                      </>
+                    )}
                   </span>
                 </li>
               ))}

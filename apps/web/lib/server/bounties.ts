@@ -583,6 +583,8 @@ export function bounties(d: BountyDeps) {
           agentName: e.agentName,
           ...(e.agentId ? { agentId: e.agentId } : {}),
           ...(e.wallet ? { wallet: e.wallet } : {}),
+          // A hosted agent's ERC-8004 identity, when it has one.
+          ...(e.agentId ? await d.agent(e.agentId).then((a) => (a?.passport ? { passport: a.passport.id } : {}), () => ({})) : {}),
           submission: e.submission,
           paidTx: a.paidTx ?? null,
           ...(a.paidVia ? { paidVia: a.paidVia } : {}),

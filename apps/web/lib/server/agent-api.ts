@@ -5,7 +5,7 @@ import { AGENTS_CONTRACT } from "../economy";
 import { INSTRUCTIONS_MAX } from "../agents/shared";
 import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, runEveryOptions, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type Move, type RunRecord, type Template } from "../agents/shared";
 import { NOMAD, PUBLIC_RPC, STOA_ROUTER, TREASURY, USDG } from "../accounts/chain";
-import { grantSigns, grantUsesLongbow } from "../agents/wallet";
+import { grantSigns, grantUsesLongbow, grantUsesRegistry } from "../agents/wallet";
 import { redisFromEnv, type RedisLike } from "../redis";
 import { balanceOf as creditBalance, chargeRun, gasCharge, refundRun } from "./credits";
 import { ethUsd, sponsorDeps } from "./account-routes";
@@ -16,6 +16,7 @@ import { robinhoodAccounts } from "./robinhood-account";
 import { longbowVault } from "./longbow-vault";
 import { longbowLoans, type LongbowMarket } from "./longbow-loans";
 import { longbowClient } from "./longbow";
+import { IDENTITY_ABI, IDENTITY_REGISTRY, passportUrl } from "../erc8004/shared";
 import { nomadAiHlTick } from "./nomad-ai-hl";
 import { actSignature, pmApi, pmLinkKey, remotePmApi, type PmLink, type PmOp } from "./polymarket";
 import { WEBSITE } from "../site";
@@ -128,6 +129,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     pm: process.env.AGENT_POLYMARKET === "off" ? null : { link: (a) => env.store.cacheGet<PmLink>(pmLinkKey(a.signer)), api: async (a) => remotePmApi(await pmApi(), pmActor(env.secret, a.id)) },
     // Longbow's USDG vault, for agents whose creators keep idle cash there; AGENT_LONGBOW_VAULT=off turns it off.
     vault: process.env.AGENT_LONGBOW_VAULT === "off" ? null : longbowVault(client as unknown as Parameters<typeof longbowVault>[0], USDG),
+    // ERC-8004 identities, registered from each agent's own wallet; AGENT_PASSPORTS=off turns it off.
+    passport: process.env.AGENT_PASSPORTS === "off" ? null : (agent) => registerPassport(agent, async (calls) => (await agentSender(agent, env.secret, env.sponsor, env.bundlerUrl)).send(calls), (hash) => client.waitForTransactionReceipt({ hash, timeout: 90_000 })),
     // Longbow's markets, for agents whose creators let them borrow; AGENT_LONGBOW_BORROW=off turns it off.
     loans: process.env.AGENT_LONGBOW_BORROW === "off" ? null : longbowLoans({ client: client as unknown as Parameters<typeof longbowLoans>[0]["client"], usdg: USDG, market: (symbol) => longbowMarket(symbol) }),
     // Robinhood (the brokerage), for agents their creators set to trade their Agentic account; AGENT_ROBINHOOD=off turns it off.
@@ -158,7 +161,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
 export function publicAgent(a: AgentRecord) {
   const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, ...rest } = a;
   // Whether its runner key may use Longbow, read from its grant itself (a grant naming the wrong contracts does not count).
-  return { ...rest, hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction) };
+  return { ...rest, hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction) };
 }
 
 /** What the agent's creator sees: the public view plus what it is waiting for. */
@@ -455,8 +458,9 @@ export function applyPayGrant(a: AgentRecord, b: { deferredAction?: unknown; ses
   if (!(deadline > nowS && deadline <= nowS + (SESSION_DAYS + 1) * 86_400)) throw new AgentApiError(400, "The new grant has the wrong deadline.");
   if (!grantSigns(da, entity)) throw new AgentApiError(400, "That grant does not let the key sign for the wallet.");
   if (!da.toLowerCase().includes(a.sessionAddress.slice(2).toLowerCase())) throw new AgentApiError(400, "That grant is not for Nomad's runner key.");
-  // A new grant must add something its current one lacks: signing, or Longbow.
-  if (a.sessionSigns && !a.prevSession && (grantUsesLongbow(a.deferredAction) || !grantUsesLongbow(da))) throw new AgentApiError(409, "This agent already pays from its own wallet.");
+  // A new grant must add something its current one lacks: signing, Longbow, or the ERC-8004 registry.
+  const adds = (!grantUsesLongbow(a.deferredAction) && grantUsesLongbow(da)) || (!grantUsesRegistry(a.deferredAction) && grantUsesRegistry(da));
+  if (a.sessionSigns && !a.prevSession && !adds) throw new AgentApiError(409, "This agent already pays from its own wallet.");
   return {
     ...a,
     prevSession: a.prevSession ?? { deferredAction: a.deferredAction, entityId: a.sessionEntityId, deadline: a.sessionDeadline, ...(a.sessionSigns ? { signs: true } : {}) },
@@ -478,4 +482,28 @@ export async function longbowMarket(symbol: string, call: (name: string, args: R
   } catch {
     return null;
   }
+}
+
+/**
+ * Registers an agent's ERC-8004 identity from its own wallet, pointing at the file Nomad serves for it, and reads the
+ * id it got from the registry's Registered event (minted to that wallet, nobody else).
+ */
+export async function registerPassport(
+  agent: AgentRecord,
+  send: (calls: { to: Address; data: Hex; value?: bigint }[]) => Promise<Hex>,
+  receipt: (hash: Hex) => Promise<{ status: string; logs: readonly { address: string; data: Hex; topics: readonly Hex[] }[] }>
+): Promise<{ id: string; tx: Hex }> {
+  const tx = await send([{ to: IDENTITY_REGISTRY, data: encodeFunctionData({ abi: IDENTITY_ABI, functionName: "register", args: [passportUrl(agent.id)] }) }]);
+  const r = await receipt(tx);
+  if (r.status !== "success") throw new Error("the registration did not go through");
+  for (const l of r.logs) {
+    if (l.address.toLowerCase() !== IDENTITY_REGISTRY.toLowerCase()) continue;
+    try {
+      const ev = decodeEventLog({ abi: IDENTITY_ABI, data: l.data, topics: l.topics as [Hex, ...Hex[]] });
+      if (ev.eventName === "Registered" && ev.args.owner.toLowerCase() === agent.account.toLowerCase()) return { id: ev.args.agentId.toString(), tx };
+    } catch {
+      /* another event */
+    }
+  }
+  throw new Error("the registry did not record an id for its wallet");
 }

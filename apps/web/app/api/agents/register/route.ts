@@ -1,5 +1,6 @@
 /** Registers an agent after its mint: checks the mint, owner and wallet on-chain, stores it and schedules its first run. */
 import { json, rateLimited } from "@/lib/server/account-routes";
+import { grantUsesRegistry } from "@/lib/agents/wallet";
 import { AgentApiError, agentEnv, checkRegistration, publicAgent, type Registration } from "@/lib/server/agent-api";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,8 @@ export async function POST(req: Request) {
     if (!(await env.store.create(agent))) return json({ error: "This agent is already registered." }, 409);
     await env.store.addMove(agent.id, { at: agent.createdAt, text: `Created. Its first run is within the next 15 minutes.`, tx: agent.mintTx });
     await env.store.schedule(agent.id, agent.createdAt);
+    // Its on-chain identity (ERC-8004) is registered at the next wake, from its own wallet.
+    if (grantUsesRegistry(agent.deferredAction)) await env.store.queuePassport(agent.id, true);
     return json({ agent: publicAgent(agent) });
   } catch (e) {
     if (e instanceof AgentApiError) return json({ error: e.message }, e.status);

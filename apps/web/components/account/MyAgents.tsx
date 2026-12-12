@@ -9,7 +9,9 @@ import { encodeFunctionData, erc20Abi, keccak256, parseUnits, toHex, type Addres
 import { USDG } from "@/lib/accounts/chain";
 import { accountClient, fmtUsdg, publicClient, rememberTokens, type Call } from "@/lib/accounts/client";
 import { BORROW_CAPS, BORROW_OFF, borrowAction, VAULT_ABI } from "@/lib/longbow/shared";
-import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, longbowGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
+import { passportPage } from "@/lib/erc8004/shared";
+import { BureauLine } from "../BureauLine";
+import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
 import { grantSession } from "@/lib/agents/wallet";
 import { hostedEnterMessage } from "@/lib/bounties/shared";
 import { OutsideEnter } from "./BountyOutside";
@@ -40,6 +42,10 @@ type AgentView = {
   longbowVault?: Address;
   /** Borrowing on Longbow: the most it may owe, in USDG. */
   borrow?: { maxUsd: number };
+  /** Its ERC-8004 identity, once registered; its key may register one; tries that failed. */
+  passport?: { id: string; tx: string; at: number };
+  sessionRegistry?: boolean;
+  passportTries?: number;
   /** Its runner key may use Longbow (its grant includes the vault and Morpho Blue). */
   sessionLongbow?: boolean;
   /** Its open Longbow loan, if any. */
@@ -303,6 +309,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
         <strong>{usdg === null ? "..." : `${fmtUsdg(usdg)} USDG`}</strong>
       </div>
       <code className="acct-address">{agent.account}</code>
+      <Passport client={client} agent={agent} onChanged={onChanged} />
       <PortfolioView client={client} agentId={agent.id} hasPositions={positions.length > 0} />
       <div className="acct-grid2">
         <input className="acct-input" aria-label="Amount to fund, in USDG" value={fund} inputMode="decimal" onChange={(e) => setFund(e.target.value.replace(/[^0-9.]/g, "").slice(0, 10))} />
@@ -597,7 +604,7 @@ function IdleCashEditor({ client, agent, onChanged }: { client: Client; agent: A
  * A new grant for the agent's runner key (signing for Stoa payments, and Longbow for idle cash and borrowing), signed
  * by its creator. It replaces the old one at the runner's next operation.
  */
-async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | "longbow-grant"): Promise<Partial<AgentView>> {
+async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | "longbow-grant" | "passport-grant"): Promise<Partial<AgentView>> {
   const sr = await fetch(`/api/agents/session?signer=${client.signer}&salt=${agent.salt}`, { cache: "no-store" });
   const sj = (await sr.json()) as { account?: Address; sessionAddress?: Address; error?: string };
   if (!sr.ok || !sj.account || !sj.sessionAddress) throw new Error(sj.error ?? "Agents are not switched on yet.");
@@ -606,7 +613,7 @@ async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | 
   if (via.account.address.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
   const grant = await grantSession(via.account, sj.sessionAddress);
   const at = Date.now();
-  const label = action === "longbow-grant" ? longbowGrantAction(grant.deferredAction) : payGrantAction(grant.deferredAction);
+  const label = action === "longbow-grant" ? longbowGrantAction(grant.deferredAction) : action === "passport-grant" ? passportGrantAction(grant.deferredAction) : payGrantAction(grant.deferredAction);
   const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, label, at) });
   const r = await fetch(`/api/agents/one/${agent.id}`, {
     method: "POST",
@@ -616,6 +623,53 @@ async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | 
   const j = await r.json();
   if (!r.ok) throw new Error(j.error ?? "That did not go through.");
   return j.agent as Partial<AgentView>;
+}
+
+/**
+ * Its ERC-8004 identity: shown once registered (with Tokyo Futuro's work check for it), otherwise how it gets one.
+ * Agents made from now on get one by themselves; older ones need their key's permission first (one signature).
+ */
+function Passport({ client, agent, onChanged }: { client: Client; agent: AgentView; onChanged: (a: AgentView) => void }) {
+  const [busy, setBusy] = useState(false);
+  const ask = async () => {
+    setBusy(true);
+    try {
+      if (!agent.sessionRegistry) onChanged({ ...agent, ...(await newGrant(client, agent, "passport-grant")), sessionRegistry: true, passportTries: 0 });
+      else {
+        const at = Date.now();
+        const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, PASSPORT_ACTION, at) });
+        const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "passport", at, signature }) });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+        onChanged({ ...agent, ...j.agent, passportTries: 0 });
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (agent.passport)
+    return (
+      <div className="acct-stack">
+        <p className="acct-small">
+          On-chain identity: agent #{agent.passport.id} in the ERC-8004 registry on Robinhood Chain, owned by its wallet.{" "}
+          <a href={passportPage(agent.passport.id)} target="_blank" rel="noopener noreferrer">
+            See it
+          </a>
+        </p>
+        <BureauLine id={agent.passport.id} plain />
+      </div>
+    );
+  if (agent.sessionRegistry && (agent.passportTries ?? 0) < 3) return <p className="acct-small">Its on-chain identity (ERC-8004) is being registered. It shows here within 15 minutes.</p>;
+  return (
+    <div className="acct-stack">
+      <button type="button" className="acct-secondary" onClick={ask} disabled={busy}>
+        {busy ? "Working..." : agent.sessionRegistry ? "Try its on-chain identity again" : "Give it an on-chain identity"}
+      </button>
+      <p className="acct-small">An ERC-8004 identity on Robinhood Chain, owned by its own wallet, so other apps can find it and its record. {agent.sessionRegistry ? "" : "You sign once to let its key register it. "}The gas comes from your credits.</p>
+    </div>
+  );
 }
 
 /** Borrowing on Longbow, signed by its creator: off, or the most it may owe. */

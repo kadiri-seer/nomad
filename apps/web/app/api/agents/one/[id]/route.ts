@@ -7,13 +7,13 @@ import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
-import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, longbowGrantAction, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
+import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
 import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
 import { PM_MAX_TRADE_USD, PM_MIN_TRADE_USD, pmLinkKey } from "@/lib/server/polymarket";
 import { robinhoodAccounts } from "@/lib/server/robinhood-account";
 import { RH_STOP_ACTION, rhTradeAction, validRhLimits } from "@/lib/robinhood/shared";
 import { BORROW_CAPS, BORROW_OFF, borrowAction } from "@/lib/longbow/shared";
-import { grantUsesLongbow } from "@/lib/agents/wallet";
+import { grantUsesLongbow, grantUsesRegistry } from "@/lib/agents/wallet";
 
 export const dynamic = "force-dynamic";
 
@@ -120,6 +120,10 @@ export async function POST(req: Request, ctx: Ctx) {
                 ? payGrantAction(b.deferredAction)
                 : b.action === "longbow-grant" && typeof b.deferredAction === "string"
                 ? longbowGrantAction(b.deferredAction)
+                : b.action === "passport-grant" && typeof b.deferredAction === "string"
+                ? passportGrantAction(b.deferredAction)
+                : b.action === "passport"
+                ? PASSPORT_ACTION
                 : b.action === "venue" && b.venue === "robinhood"
                   ? venueAction("robinhood")
                   : b.action === "venue" && (b.venue === "hyperliquid" || b.venue === "polymarket") && typeof b.amount === "string" && /^\d{1,3}(\.\d{1,2})?$/.test(b.amount)
@@ -135,12 +139,25 @@ export async function POST(req: Request, ctx: Ctx) {
   // Its instructions are private: only its creator reads or changes them. A Trader follows Nomad's rules instead.
   if (b.action === "read") return json({ instructions: a.instructions ?? "", strategy: (await env.store.cacheGet<string>(`strategy:${id}`).catch(() => null)) ?? "" });
   if (b.action === "view") return json({ agent: ownerAgent(a), moves: await env.store.moves(id, 30), positions: await env.store.positions(id) });
-  if (b.action === "pay-grant" || b.action === "longbow-grant") {
+  if (b.action === "passport") {
+    if (a.passport) return json({ agent: ownerAgent(a) });
+    if (!grantUsesRegistry(a.deferredAction)) return json({ error: "Its wallet key cannot register it yet. Try again: your page asks for that permission first." }, 400);
+    delete a.passportTries;
+    await env.store.save(a);
+    await env.store.queuePassport(id, true);
+    await env.store.addMove(id, { at: Date.now(), text: "Its creator asked for its on-chain identity. Nomad registers it within 15 minutes." });
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "pay-grant" || b.action === "longbow-grant" || b.action === "passport-grant") {
     try {
       const next = applyPayGrant(a, b);
       if (b.action === "longbow-grant" && !grantUsesLongbow(next.deferredAction)) return json({ error: "That grant does not include Longbow." }, 400);
+      if (b.action === "passport-grant" && !grantUsesRegistry(next.deferredAction)) return json({ error: "That grant does not include the registry." }, 400);
+      delete next.passportTries;
       await env.store.save(next);
-      await env.store.addMove(id, { at: Date.now(), text: b.action === "longbow-grant" ? "Its creator let its wallet key use Longbow (its USDG vault and Morpho Blue), for idle cash and borrowing. Its next operation sets that up on chain." : "Its creator let it pay Stoa services from its own wallet. Its next operation sets that up on chain." });
+      // Every new grant includes the registry: an agent without an identity gets one at the next wake.
+      if (!next.passport && grantUsesRegistry(next.deferredAction)) await env.store.queuePassport(id, true);
+      await env.store.addMove(id, { at: Date.now(), text: b.action === "passport-grant" ? "Its creator let its wallet key register its on-chain identity (ERC-8004). Nomad registers it within 15 minutes." : b.action === "longbow-grant" ? "Its creator let its wallet key use Longbow (its USDG vault and Morpho Blue), for idle cash and borrowing. Its next operation sets that up on chain." : "Its creator let it pay Stoa services from its own wallet. Its next operation sets that up on chain." });
       return json({ agent: ownerAgent(next) });
     } catch (e) {
       if (e instanceof AgentApiError) return json({ error: e.message }, e.status);

@@ -109,6 +109,13 @@ export function agentStore(redis: RedisLike) {
     async cacheSet(key: string, value: unknown, seconds: number) {
       await redis.cmd(["SET", `nomad:cache:${key}`, JSON.stringify(value), "EX", seconds]);
     },
+    /** Agents waiting for their ERC-8004 identity, which the 15-minute schedule registers. */
+    async queuePassport(id: string, on: boolean) {
+      await redis.cmd([on ? "SADD" : "SREM", "nomad:agents:passports", id]);
+    },
+    async passportQueue(): Promise<string[]> {
+      return ((await redis.cmd(["SMEMBERS", "nomad:agents:passports"])) as string[] | null) ?? [];
+    },
     /** Agents with an open Longbow loan, which the 15-minute check looks after. */
     async watchLoan(id: string, on: boolean) {
       await redis.cmd([on ? "SADD" : "SREM", "nomad:agents:loans", id]);

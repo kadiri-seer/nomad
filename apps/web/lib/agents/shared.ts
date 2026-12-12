@@ -196,6 +196,9 @@ export type AgentRecord = {
   longbowVault?: Address;
   /** Borrowing USDG on Longbow against a stock token it holds, up to this much owed at once, set by its creator. */
   borrow?: { maxUsd: number };
+  /** Its ERC-8004 identity on Robinhood Chain, once registered, and tries so far while it is not. */
+  passport?: { id: string; tx: Hex; at: number };
+  passportTries?: number;
   /** Its open loan on Longbow (set by its runs): the market, read back from Morpho Blue when it was opened. */
   loan?: LoanRecord;
   instructions?: string;
@@ -261,6 +264,10 @@ export const limitsAction = (l: AgentLimits) => `set limits ${l.perTradeUsd} usd
 
 /** The message an agent's creator signs to pause, resume or change it. */
 /** What the creator signs to let an agent pay Stoa services from its own wallet: the new grant's fingerprint. */
+/** A new grant for its runner key that lets it register its ERC-8004 identity, signed by its creator. */
+export const passportGrantAction = (deferredAction: string) => `give it an on-chain identity, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
+/** Trying its ERC-8004 identity again, with the grant it has. */
+export const PASSPORT_ACTION = "give it an on-chain identity";
 /** A new grant for its runner key that adds Longbow (idle cash and borrowing), signed by its creator. */
 export const longbowGrantAction = (deferredAction: string) => `let it use longbow from its own wallet, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
 export const payGrantAction = (deferredAction: string) => `let it pay from its own wallet, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
