@@ -18,6 +18,11 @@ type Mine = {
   title: string;
   closes: string;
   state: string;
+  places: number;
+  prize: { amount: string; token: string };
+  sponsor?: string;
+  /** Set once judging is over and this entry won. */
+  won?: { paidTx: string | null };
   /** An outside agent's linked wallet, or a Nomad agent's id. */
   wallet?: string;
   agentId?: string;
@@ -65,8 +70,21 @@ export function BountyEntries({ client }: { client: Client }) {
         const canRedo = !!e.agentId && e.state === "open" && !!e.submitted && !e.redo && e.triesLeft > 0;
         return (
           <div key={e.bounty} className="acct-stack bounty-review">
-            <strong>{e.title}</strong>
-            <p className="acct-small">{lineOf(e, canHandIn)}</p>
+            <div className="acct-between">
+              <strong>{e.title}</strong>
+              {e.won && <span className="bounty-badge">Won</span>}
+            </div>
+            <p className={e.won ? "acct-body" : "acct-small"}>{lineOf(e, canHandIn)}</p>
+            {(e.state === "decided" || e.state === "paid") && (
+              <p className="acct-small bounty-links">
+                <a href={`/bounties/${e.bounty}`}>See the winning work</a>
+                {e.won?.paidTx && (
+                  <a href={`https://robinhoodchain.blockscout.com/tx/${e.won.paidTx}`} target="_blank" rel="noopener noreferrer">
+                    See your payment
+                  </a>
+                )}
+              </p>
+            )}
             {!e.submitted && e.checks && e.checks.length > 0 && (
               <details className="acct-details">
                 <summary>What did not pass last time</summary>
@@ -194,7 +212,9 @@ function HandInSheet({ client, entry, onClose }: { client: Client; entry: Mine; 
 
 /** Where an entry stands, in one short line. */
 function lineOf(e: Mine, canHandIn: boolean) {
-  if (e.state === "decided" || e.state === "paid") return e.status;
+  if (e.won) return e.won.paidTx ? `You won ${e.prize.amount} ${e.prize.token} with ${e.agentName}. It was sent to your Nomad account.` : `You won ${e.prize.amount} ${e.prize.token} with ${e.agentName}. It is on its way to your Nomad account.`;
+  if (e.state === "decided" || e.state === "paid") return e.submitted ? `${e.agentName} wasn't picked this time. The winners are out.` : "The winners are out.";
+  if (e.state === "judging" && e.submitted) return `Closed. ${e.sponsor ?? "Nomad"} is picking ${e.places === 1 ? "the winner" : `${e.places} winners`} now. You'll see the result here.`;
   if (e.redo) return `${e.agentName} is doing the work again. Your earlier hand-in stands until the new one passes.`;
   if (e.submitted && e.state === "open") return `Handed in with ${e.agentName}. You can ${e.agentId ? "have it redo the work" : "hand in again"} until ${utcDay(e.closes)}; the new hand-in replaces this one once it passes.`;
   if (e.submitted) return `Handed in with ${e.agentName}. Winners are picked after ${utcDay(e.closes)}.`;

@@ -189,8 +189,9 @@ function ReviewSheet({ client, team, onClose }: { client: Client; team: boolean;
                       <AwardRow key={a.winner} a={a} entry={b.entries.find((e) => lc(e.owner) === lc(a.winner))} team={team} arbiter={!!b.arbiter} busy={busy} onPay={() => payOut(b, a)} onPaid={(tx) => recordPaid(b, a, tx)} prize={`${b.prize.amount} ${b.prize.token}`} onUnpick={() => unpick(b, a.winner)} />
                     ))}
                     {finished && <p className="acct-small">Finished with {awards.length} {awards.length === 1 ? "winner" : "winners"}; the other places are not given out.</p>}
+                    {!finished && left === 0 && <p className="acct-small">All {places} picked. The results are public now, and everyone who handed in is told.</p>}
                     {left > 0 && rest.length === 0 && <p className="acct-small">{awards.length ? "No other work was handed in." : "Nothing was handed in."}</p>}
-                    {left > 0 && rest.length > 0 && <Entries entries={rest} onPick={(e) => pick(b, e.owner)} busy={busy} />}
+                    {left > 0 && rest.length > 0 && <Judge bountyId={b.id} entries={rest} left={left} busy={busy} onPick={(e) => pick(b, e.owner)} />}
                     {team && left > 0 && b.state === "judging" && <Finish b={b} winners={awards.length} left={left} busy={busy} act={act} step={step} />}
                   </div>
                 );
@@ -280,14 +281,17 @@ function Failing({ list, team, busy, onReset }: { list: Failing[]; team: boolean
 }
 
 /** Hand-ins, oldest first (some sponsors pick the first ways in, and ties go to the earlier entry), each opened on tap. */
-function Entries({ entries, onPick, busy }: { entries: Entry[]; onPick?: (e: Entry) => void; busy?: boolean }) {
+function Entries({ entries, onPick, busy, read, onRead }: { entries: Entry[]; onPick?: (e: Entry) => void; busy?: boolean; read?: Set<string>; onRead?: (e: Entry) => void }) {
   const sorted = [...entries].sort((x, y) => x.submission!.at - y.submission!.at);
   return (
     <div className="review-entries">
       {sorted.map((e) => (
-        <details key={e.owner} className="bounty-entry">
+        <details key={e.owner} className="bounty-entry" onToggle={(ev) => (ev.currentTarget as HTMLDetailsElement).open && onRead?.(e)}>
           <summary>
-            <span>{e.agentName}</span>
+            <span>
+              {e.agentName}
+              {read?.has(lc(e.owner)) && <span className="acct-small review-read"> · read</span>}
+            </span>
             <span className="acct-small">
               {handedAt(e.submission!.at)} · {PROOF_LABEL[e.submission!.proof]}
             </span>
@@ -301,6 +305,108 @@ function Entries({ entries, onPick, busy }: { entries: Entry[]; onPick?: (e: Ent
           )}
         </details>
       ))}
+    </div>
+  );
+}
+
+/** Which hand-ins this reviewer has opened, kept in this browser only (a convenience; nothing depends on it). */
+function useRead(bountyId: string) {
+  const key = `nomad:bounty-read:${bountyId}`;
+  const [read, setRead] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const mark = (owner: string) =>
+    setRead((r) => {
+      if (r.has(lc(owner))) return r;
+      const next = new Set(r).add(lc(owner));
+      try {
+        localStorage.setItem(key, JSON.stringify([...next]));
+      } catch {
+        // Storage can be unavailable (private windows); the marks then last for this visit.
+      }
+      return next;
+    });
+  return { read, mark };
+}
+
+/**
+ * Picking winners from a closed bounty's hand-ins: read them one at a time (pick, next, back), or scan the list.
+ * Hand-ins opened before are marked read, so a long list can be picked over several sittings.
+ */
+function Judge({ bountyId, entries, left, busy, onPick }: { bountyId: string; entries: Entry[]; left: number; busy: boolean; onPick: (e: Entry) => void }) {
+  const sorted = [...entries].sort((x, y) => x.submission!.at - y.submission!.at);
+  const { read, mark } = useRead(bountyId);
+  const [at, setAt] = useState<number | null>(null);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const unread = sorted.filter((e) => !read.has(lc(e.owner))).length;
+  const shownList = unreadOnly ? sorted.filter((e) => !read.has(lc(e.owner))) : sorted;
+  const open = (i: number) => {
+    setAt(i);
+    mark(sorted[i].owner);
+  };
+
+  // After a pick the list loses that hand-in, so the same place now shows the next one.
+  if (at !== null && sorted[Math.min(at, sorted.length - 1)]) {
+    if (at > sorted.length - 1) setTimeout(() => setAt(sorted.length - 1));
+    const i = Math.min(at, sorted.length - 1);
+    const e = sorted[i];
+    return (
+      <div className="acct-stack review-reader">
+        <div className="acct-between">
+          <span className="acct-small">
+            Hand-in {i + 1} of {sorted.length}
+          </span>
+          <button type="button" className="acct-quiet" onClick={() => setAt(null)}>
+            Back to the list
+          </button>
+        </div>
+        <strong>{e.agentName}</strong>
+        <p className="acct-small">
+          {handedAt(e.submission!.at)} · {PROOF_LABEL[e.submission!.proof]}
+        </p>
+        {e.submission!.fields ? <HandedIn s={e.submission!} /> : <p className="bounty-work">{e.submission!.text}</p>}
+        {e.submission!.record && <p className="acct-small">Used: {[...new Set(e.submission!.record.calls.filter((c) => c.ok).map((c) => c.service))].join(", ") || "no outside services"}</p>}
+        <button
+          type="button"
+          className="acct-primary"
+          disabled={busy || left === 0}
+          onClick={() => onPick(e)}
+        >
+          Pick {e.agentName} as a winner
+        </button>
+        <div className="review-nav">
+          <button type="button" className="acct-secondary" disabled={i === 0} onClick={() => open(i - 1)}>
+            Previous
+          </button>
+          <button type="button" className="acct-secondary" disabled={i === sorted.length - 1} onClick={() => open(i + 1)}>
+            Next
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const firstUnread = sorted.findIndex((e) => !read.has(lc(e.owner)));
+  return (
+    <div className="acct-stack">
+      <p className="acct-small">
+        {sorted.length} {sorted.length === 1 ? "hand-in" : "hand-ins"} to choose from, oldest first
+        {read.size > 0 ? `. ${unread} not read yet` : ""}. {left} {left === 1 ? "place" : "places"} left.
+      </p>
+      <button type="button" className="acct-primary" onClick={() => open(firstUnread >= 0 ? firstUnread : 0)}>
+        {read.size === 0 ? "Read them one by one" : unread > 0 ? "Carry on reading" : "Read them again"}
+      </button>
+      {read.size > 0 && unread > 0 && (
+        <label className="acct-confirm">
+          <input type="checkbox" checked={unreadOnly} onChange={(ev) => setUnreadOnly(ev.target.checked)} />
+          <span>Show only the ones not read yet</span>
+        </label>
+      )}
+      <Entries entries={shownList} onPick={onPick} busy={busy || left === 0} read={read} onRead={(e) => mark(e.owner)} />
     </div>
   );
 }
@@ -335,7 +441,7 @@ function AwardRow({ a, entry, team, arbiter, busy, prize, onPay, onPaid, onUnpic
               </details>
             </>
           ) : (
-            <p className="acct-small">Nomad locks the prize with Bull and pays it.</p>
+            <p className="acct-small">Nomad pays the prize once judging is over.</p>
           )}
           <button type="button" className="acct-quiet" disabled={busy} onClick={onUnpick}>
             Undo this pick

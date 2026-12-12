@@ -11,6 +11,7 @@ import { agentEnv, nomadAiHyperliquid, runnerDeps } from "@/lib/server/agent-api
 import { tick } from "@/lib/server/runner";
 import { robinhoodAccounts } from "@/lib/server/robinhood-account";
 import { noteRun } from "@/lib/server/agent-health";
+import { bountyEnv } from "@/lib/server/bounty-env";
 import { telegramMorning, telegramReady } from "@/lib/server/telegram-env";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +34,8 @@ async function wake(req: Request) {
     // Once a day: linked accounts' morning summary in Telegram (a daily lock keeps it to one, whichever schedule runs).
     await telegramMorning(env.redis).catch(() => 0);
     await telegramReady(env.redis).catch(() => undefined);
+    // Bounty news: a bounty closed (its sponsor can pick), or its winners are out (everyone who handed in hears).
+    await bountyEnv()?.news((key, seconds) => env.store.lock(key, seconds)).catch(() => 0);
     // Robinhood sign-ins last about a week: renew the ones near their end, so agents that run rarely keep them.
     if (process.env.AGENT_ROBINHOOD !== "off") await robinhoodAccounts({ redis: env.redis, secret: env.secret }).keepAlive(5).catch(() => 0);
     return json({ ran: ran.length });

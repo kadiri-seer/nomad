@@ -2536,3 +2536,48 @@ a.acct-quiet { display: inline-flex; align-items: center; text-decoration: none;
 .fb-answer-actions > .acct-secondary { margin-left: auto; padding: 0 18px; min-height: 44px; background: var(--brand); border-color: var(--brand); color: #fff; }
 .fb-answer-actions > .acct-secondary:disabled { opacity: 0.45; }
 .fb-answer-actions > .acct-quiet { font-size: 14px; color: var(--muted); padding: 0; }
+
+/* Bounty results: who won, at a glance, before the winning work. */
+.bounty-winners {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  counter-reset: winner;
+  border-top: 1px solid var(--line);
+}
+.bounty-winners li {
+  counter-increment: winner;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.bounty-winners li a::before {
+  content: counter(winner) ". ";
+  color: var(--muted, inherit);
+}
+.bounty-badge {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font: 650 13px var(--font);
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
+  color: var(--brand);
+}
+
+/* Picking winners: one hand-in at a time. */
+.review-reader {
+  padding: 16px;
+  border-radius: 14px;
+  border: 1.5px solid var(--line-strong, var(--line));
+}
+.review-nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.review-read {
+  font-weight: 500;
+}

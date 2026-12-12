@@ -511,6 +511,47 @@ export function bounties(d: BountyDeps) {
       return out;
     },
 
+    /**
+     * Bounty news, from the 15-minute schedule, each told once (the lock keeps it to one): when a bounty closes, its
+     * sponsor learns its hand-ins are ready to judge and entrants learn picking has started; when its winners are all
+     * picked, everyone who handed in learns how it went. Only accounts that linked Telegram hear it. Returns how many
+     * messages were sent.
+     */
+    async news(lock: (key: string, seconds: number) => Promise<boolean>) {
+      if (!d.notify) return 0;
+      let sent = 0;
+      const tell = async (to: string, text: string) => {
+        await d.notify!(to, text).catch(() => undefined);
+        sent++;
+      };
+      const f = await funded();
+      for (const b of await all()) {
+        if (b.testers) continue;
+        const { state, result } = await stateOf(b, f);
+        if (state === "hidden" || state === "upcoming" || state === "open") continue;
+        const entries = await d.store.entries(b.id);
+        const handedIn = entries.filter((e) => e.submission);
+        const places = placesOf(b);
+        const page = `https://www.thenomad.website/bounties/${b.id}`;
+        if (state === "judging" && (await lock(`bounty-news:judging:${b.id}`, 90 * 86_400))) {
+          for (const r of new Set(bountyReviewers(b)))
+            await tell(r, `"${b.title}" has closed with ${handedIn.length} ${handedIn.length === 1 ? "hand-in" : "hand-ins"}. Pick up to ${places} ${places === 1 ? "winner" : "winners"} in Bounty review on your account page: thenomad.website/account`);
+          for (const e of handedIn) await tell(e.owner, `"${b.title}" has closed. ${b.sponsor?.name ?? "Nomad"} is picking ${places === 1 ? "the winner" : `${places} winners`} now. You'll hear here when the results are out.`);
+        }
+        if ((state === "decided" || state === "paid") && (await lock(`bounty-news:decided:${b.id}`, 90 * 86_400))) {
+          const won = new Set((result?.awards ?? []).map((a) => lc(a.winner)));
+          for (const e of handedIn)
+            await tell(
+              e.owner,
+              won.has(lc(e.owner))
+                ? `You won "${b.title}" with ${e.agentName}. ${b.prize.amount} ${b.prize.token} ${result?.awards.find((a) => lc(a.winner) === lc(e.owner))?.paidTx ? "was sent" : "is on its way"} to your Nomad account. ${page}`
+                : `The winners of "${b.title}" are out. ${e.agentName} wasn't picked this time. See the winning work: ${page}`
+            );
+        }
+      }
+      return sent;
+    },
+
     async publicList() {
       const list = await all();
       const f = await funded(list);
@@ -641,11 +682,17 @@ export function bounties(d: BountyDeps) {
           if (!e) continue;
           const result = await d.store.result(b.id);
           const state = bountyState(b, result, d.now());
+          const award = (state === "decided" || state === "paid") ? awardOf(result, account) : null;
           entries.push({
             bounty: b.id,
             title: b.title,
             closes: b.closes,
             state,
+            places: placesOf(b),
+            prize: b.prize,
+            ...(b.sponsor ? { sponsor: b.sponsor.name } : {}),
+            // Told only once judging is over, like the status line.
+            ...(award ? { won: { paidTx: award.paidTx ?? null } } : {}),
             ...(e.wallet ? { wallet: e.wallet } : {}),
             ...(e.agentId ? { agentId: e.agentId } : {}),
             ...(e.redo ? { redo: true } : {}),

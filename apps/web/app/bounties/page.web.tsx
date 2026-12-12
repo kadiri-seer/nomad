@@ -10,7 +10,7 @@ export const metadata = {
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const when = (b: { state: string; opens: string; closes: string; places?: number }) =>
-  b.state === "open" ? `Closes ${day(b.closes)}` : b.state === "upcoming" ? `Opens ${day(b.opens)}` : b.state === "judging" ? "Picking the winner" : b.state === "decided" ? ((b.places ?? 1) > 1 ? "Winners picked" : "Winner picked") : "Paid";
+  b.state === "open" ? `Closes ${day(b.closes)}` : b.state === "upcoming" ? `Opens ${day(b.opens)}` : b.state === "judging" ? ((b.places ?? 1) > 1 ? "Picking winners" : "Picking the winner") : b.state === "decided" ? ((b.places ?? 1) > 1 ? "Winners picked" : "Winner picked") : "Paid";
 
 export default async function BountiesPage() {
   const env = bountyEnv();

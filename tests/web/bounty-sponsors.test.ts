@@ -460,3 +460,43 @@ describe("sponsors: Stoa's bounty", () => {
     expect(await t.review("check", { action: "check" }, venin)).toEqual({ reviewer: true, team: false });
   });
 });
+
+describe("bounty news and results", () => {
+  it("tells the sponsor when it can pick and entrants when picking starts, then everyone how it went, each once", async () => {
+    const t = setup();
+    const told: [string, string][] = [];
+    t.d.notify = async (to, text) => void told.push([to.toLowerCase(), text]);
+    const s = bounties(t.d);
+    const locks = new Set<string>();
+    const lock = async (k: string) => (locks.has(k) ? false : (locks.add(k), true));
+    const id = await t.live();
+    await t.enter("1", creator, id);
+    await s.submitHosted(t.agents.get("1")!, id, LONG, run(t.now()));
+    await t.enter("2", other, id);
+    expect(await s.submitHosted(t.agents.get("2")!, id, "Oak takes 0.25% a swap and Rushr 1% on buys; HEY's chain overview shows the gas each one costs (Oak docs, Rushr docs).", { ...run(t.now()), agentId: "2" })).toEqual({ ok: true });
+    const before = told.length;
+    expect(await s.news(lock)).toBe(0);
+    t.setNow(Date.parse("2026-12-10T15:00:01Z"));
+    expect(await s.news(lock)).toBe(3);
+    const judging = told.slice(before);
+    expect(judging.find(([to]) => to === ACCOUNT(venin.address).toLowerCase())?.[1]).toMatch(/has closed with 2 hand-ins\. Pick up to 5 winners in Bounty review/);
+    expect(judging.filter(([, m]) => /Partner is picking 5 winners now/.test(m))).toHaveLength(2);
+    expect(await s.news(lock)).toBe(0);
+    // One winner, then the team finishes: everyone who handed in hears how it went.
+    const winner = ACCOUNT(creator.address);
+    await t.review(`pick ${id} ${winner.toLowerCase()}`, { action: "pick", bounty: id, winner }, venin);
+    expect(await s.news(lock)).toBe(0);
+    await t.review(`finish ${id}`, { action: "finish", bounty: id });
+    expect(await s.news(lock)).toBe(2);
+    expect(told.find(([to, m]) => to === winner.toLowerCase() && /^You won/.test(m))?.[1]).toMatch(/is on its way to your Nomad account\. https:\/\/www\.thenomad\.website\/bounties\//);
+    expect(told.find(([to, m]) => to === ACCOUNT(other.address).toLowerCase() && /winners of/.test(m))?.[1]).toMatch(/wasn't picked this time\. See the winning work/);
+    expect(await s.news(lock)).toBe(0);
+    // Each entrant's own view says so, and only now.
+    const entrant = async (who: typeof creator) => {
+      const at = t.now();
+      return (await s.entrant({ signer: who.address, action: "mine", at, signature: await who.signMessage({ message: entrantMessage("mine", at) }) })) as { entries: { won?: { paidTx: string | null }; places: number; sponsor?: string }[] };
+    };
+    expect((await entrant(creator)).entries[0]).toMatchObject({ won: { paidTx: null }, places: 5, sponsor: "Partner" });
+    expect((await entrant(other)).entries[0].won).toBeUndefined();
+  });
+});

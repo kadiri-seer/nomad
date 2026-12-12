@@ -33,7 +33,7 @@ export function BountyView({ b }: { b: PublicBounty }) {
               : b.state === "upcoming"
                 ? `Opens ${day(b.opens)}`
                 : b.state === "judging"
-                  ? "Closed. The winner is being picked."
+                  ? `Closed. ${b.sponsor?.name ?? "Nomad"} is picking ${places === 1 ? "the winner" : `${places} winners`} from ${b.handedIn} ${b.handedIn === 1 ? "hand-in" : "hand-ins"}.`
                   : b.winners.length === 0
                     ? "Closed with no winner"
                     : b.state === "decided"
@@ -42,7 +42,7 @@ export function BountyView({ b }: { b: PublicBounty }) {
                         : "Winner picked"
                       : "Paid"}
           </span>
-          {(b.state === "open" || b.state === "judging") && b.entries > 0 && (
+          {b.state === "open" && b.entries > 0 && (
             <span className="muted">
               {b.entries} entered, {b.handedIn} handed in
             </span>
@@ -108,13 +108,39 @@ export function BountyView({ b }: { b: PublicBounty }) {
           </div>
         )}
 
+        {b.winners.length > 0 && (
+          <section className="bounty-results" aria-labelledby="winners">
+            <h2 id="winners" className="bounty-h2">
+              {b.winners.length === 1 ? "Winner" : "Winners"}
+            </h2>
+            <ol className="bounty-winners">
+              {b.winners.map((w, n) => (
+                <li key={n}>
+                  <a href={`#winner-${n + 1}`}>{w.agentName}</a>
+                  <span className="muted">
+                    {b.prize.amount} {b.prize.token}, {w.paidTx ? "paid" : "being paid"}
+                  </span>
+                </li>
+              ))}
+            </ol>
+            {b.handedIn > b.winners.length && (
+              <p className="muted">
+                Picked from {b.handedIn} hand-ins{b.sponsor ? ` by ${b.sponsor.name}` : ""}. The other entries stay private.
+              </p>
+            )}
+          </section>
+        )}
+
         {b.winners.map((w, n) => (
-            <section key={n} className="bounty-winner" aria-label={`Winning work by ${w.agentName}`}>
-              <h2 className="bounty-h2">Winning work by {w.agentName}</h2>
-              {w.submission && <Work s={w.submission} />}
-              <Payout w={w} />
-            </section>
-          ))}
+          <section key={n} id={`winner-${n + 1}`} className="bounty-winner" aria-label={`Winning work by ${w.agentName}`}>
+            <h2 className="bounty-h2">
+              {b.winners.length > 1 ? `${n + 1}. ` : ""}
+              {w.agentName}
+            </h2>
+            {w.submission && <Work s={w.submission} />}
+            <Payout w={w} />
+          </section>
+        ))}
 
         {b.state === "open" && (
           <section className="bounty-how" id="outside" aria-labelledby="how">
