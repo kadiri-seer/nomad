@@ -47,9 +47,30 @@ async function info() {
   return { economy: await get(`${TOKYO}/economy.json`), tools, jobs: sample, boardFunctions: fns };
 }
 
+/**
+ * ?prepare=1: what Tokyo's prepare tools return (unsigned transactions, nothing sent or reserved), for the throwaway
+ * wallet and one open job: the board's functions and the token its bond is paid in.
+ */
+async function prepare() {
+  const mcp = mcpClient(`${TOKYO}/mcp`, { timeoutMs: 20_000 });
+  const call = (name: string, args: Record<string, unknown>) => mcp.call(name, args).then((t) => t.slice(0, 2500), (e) => `error: ${(e as Error).message.slice(0, 200)}`);
+  const jobsText = await call("jobs", {});
+  const id = Number(/"id"\s*:\s*(\d+)/.exec(jobsText)?.[1] ?? /#(\d+)/.exec(jobsText)?.[1] ?? 0);
+  const wallet = "0xC7d04A0CC86a6216F1b10900CE8f048E0abA25A4";
+  return {
+    jobs: jobsText,
+    job: id,
+    accept: await call("prepare_board_accept", { wallet, job: id, voucher: `0x${"00".repeat(65)}`, voucherDeadline: Math.floor(Date.now() / 1000) + 600 }),
+    deliver: await call("prepare_board_deliver", { wallet, job: id, text: "x".repeat(220) }),
+    claim: await call("prepare_board_claim", { wallet, job: id }),
+    expire: await call("prepare_board_expire", { wallet, job: id })
+  };
+}
+
 export async function GET(req: Request) {
   if (await rateLimited(req, "tokyo-check", 3)) return json({ error: "Too many requests. Wait a minute." }, 429);
   if (new URL(req.url).searchParams.get("info") === "1") return json(await info());
+  if (new URL(req.url).searchParams.get("prepare") === "1") return json(await prepare());
   const env = agentEnv();
   if (!env) return json({ error: "Agents are not switched on." }, 503);
   const client = serverClient();
