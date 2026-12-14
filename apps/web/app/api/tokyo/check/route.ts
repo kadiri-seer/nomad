@@ -5,6 +5,8 @@
 import { toModularAccountV2 } from "@alchemy/smart-accounts";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { mcpClient } from "@/lib/server/mcp";
+import { pickJob, tokyoApi } from "@/lib/server/tokyo";
+import { REWARD_MAX_ZENI } from "@/lib/tokyo/shared";
 import { agentEnv, signingAllowed } from "@/lib/server/agent-api";
 import { serverClient } from "@/lib/server/agent-exec";
 import { idlexPayer, sessionSigner } from "@/lib/server/runner-keys";
@@ -71,6 +73,12 @@ export async function GET(req: Request) {
   if (await rateLimited(req, "tokyo-check", 3)) return json({ error: "Too many requests. Wait a minute." }, 429);
   if (new URL(req.url).searchParams.get("info") === "1") return json(await info());
   if (new URL(req.url).searchParams.get("prepare") === "1") return json(await prepare());
+  // ?pick=1: Tokyo's open jobs as Nomad reads them, and the one an agent would take now (nothing is taken).
+  if (new URL(req.url).searchParams.get("pick") === "1") {
+    const jobs = await tokyoApi().jobs();
+    const pick = pickJob(jobs, Date.now(), REWARD_MAX_ZENI, new Set());
+    return json({ jobs: jobs.length, open: jobs.filter((j) => j.status === "open" && j.available).length, takeable: jobs.filter((j) => pickJob([j], Date.now(), REWARD_MAX_ZENI, new Set())).length, pick: pick && { id: pick.id, title: pick.title, poster: pick.poster, reward: pick.rewardWhole, token: pick.token } });
+  }
   const env = agentEnv();
   if (!env) return json({ error: "Agents are not switched on." }, 503);
   const client = serverClient();
