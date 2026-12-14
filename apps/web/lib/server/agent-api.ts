@@ -5,7 +5,7 @@ import { AGENTS_CONTRACT } from "../economy";
 import { INSTRUCTIONS_MAX } from "../agents/shared";
 import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, runEveryOptions, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type Move, type RunRecord, type Template } from "../agents/shared";
 import { NOMAD, PUBLIC_RPC, STOA_ROUTER, TREASURY, USDG } from "../accounts/chain";
-import { grantSigns, grantUsesLongbow, grantUsesRegistry } from "../agents/wallet";
+import { grantSigns, grantUsesLongbow, grantUsesRegistry, grantUsesTokyo } from "../agents/wallet";
 import { redisFromEnv, type RedisLike } from "../redis";
 import { balanceOf as creditBalance, chargeRun, gasCharge, refundRun } from "./credits";
 import { ethUsd, sponsorDeps } from "./account-routes";
@@ -16,6 +16,7 @@ import { robinhoodAccounts } from "./robinhood-account";
 import { longbowVault } from "./longbow-vault";
 import { longbowLoans, type LongbowMarket } from "./longbow-loans";
 import { longbowClient } from "./longbow";
+import { tokyoApi } from "./tokyo";
 import { IDENTITY_ABI, IDENTITY_REGISTRY, passportUrl } from "../erc8004/shared";
 import { nomadAiHlTick } from "./nomad-ai-hl";
 import { actSignature, pmApi, pmLinkKey, remotePmApi, type PmLink, type PmOp } from "./polymarket";
@@ -129,6 +130,19 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     pm: process.env.AGENT_POLYMARKET === "off" ? null : { link: (a) => env.store.cacheGet<PmLink>(pmLinkKey(a.signer)), api: async (a) => remotePmApi(await pmApi(), pmActor(env.secret, a.id)) },
     // Longbow's USDG vault, for agents whose creators keep idle cash there; AGENT_LONGBOW_VAULT=off turns it off.
     vault: process.env.AGENT_LONGBOW_VAULT === "off" ? null : longbowVault(client as unknown as Parameters<typeof longbowVault>[0], USDG),
+    // Tokyo Futuro city jobs, for agents whose creators turn them on; AGENT_TOKYO=off turns it off.
+    tokyo:
+      process.env.AGENT_TOKYO === "off"
+        ? null
+        : {
+            api: tokyoApi(),
+            async sign(agent, message) {
+              if (!signingAllowed(agent)) throw new Error("its wallet key may not sign for it now");
+              const acct = await toModularAccountV2({ client, owner: sessionSigner(env.secret, agent.account), accountAddress: agent.account, signerEntity: { entityId: agent.sessionEntityId, isGlobalValidation: false } });
+              return acct.signMessage({ message });
+            },
+            deployed: async (address) => !!(await client.getCode({ address }))
+          },
     // ERC-8004 identities, registered from each agent's own wallet; AGENT_PASSPORTS=off turns it off.
     passport: process.env.AGENT_PASSPORTS === "off" ? null : (agent) => registerPassport(agent, async (calls) => (await agentSender(agent, env.secret, env.sponsor, env.bundlerUrl)).send(calls), (hash) => client.waitForTransactionReceipt({ hash, timeout: 90_000 })),
     // Longbow's markets, for agents whose creators let them borrow; AGENT_LONGBOW_BORROW=off turns it off.
@@ -161,7 +175,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
 export function publicAgent(a: AgentRecord) {
   const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, ...rest } = a;
   // Whether its runner key may use Longbow, read from its grant itself (a grant naming the wrong contracts does not count).
-  return { ...rest, hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction) };
+  return { ...rest, hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction), sessionTokyo: !!a.sessionSigns && grantUsesTokyo(a.deferredAction) };
 }
 
 /** What the agent's creator sees: the public view plus what it is waiting for. */
@@ -459,7 +473,10 @@ export function applyPayGrant(a: AgentRecord, b: { deferredAction?: unknown; ses
   if (!grantSigns(da, entity)) throw new AgentApiError(400, "That grant does not let the key sign for the wallet.");
   if (!da.toLowerCase().includes(a.sessionAddress.slice(2).toLowerCase())) throw new AgentApiError(400, "That grant is not for Nomad's runner key.");
   // A new grant must add something its current one lacks: signing, Longbow, or the ERC-8004 registry.
-  const adds = (!grantUsesLongbow(a.deferredAction) && grantUsesLongbow(da)) || (!grantUsesRegistry(a.deferredAction) && grantUsesRegistry(da));
+  const adds =
+    (!grantUsesLongbow(a.deferredAction) && grantUsesLongbow(da)) ||
+    (!grantUsesRegistry(a.deferredAction) && grantUsesRegistry(da)) ||
+    (!grantUsesTokyo(a.deferredAction) && grantUsesTokyo(da));
   if (a.sessionSigns && !a.prevSession && !adds) throw new AgentApiError(409, "This agent already pays from its own wallet.");
   return {
     ...a,

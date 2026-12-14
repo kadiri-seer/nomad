@@ -7,6 +7,7 @@
  * signature the creator gives once when creating the agent, that can only approve tokens and swap on Stoa.
  */
 import { keccak256, toHex, type Address, type Hex } from "viem";
+import type { TokyoRecord } from "../tokyo/shared";
 
 /**
  * trader: Nomad AI's rules plus research; blank: the creator's own instructions; researcher: reports, never trades;
@@ -196,6 +197,10 @@ export type AgentRecord = {
   longbowVault?: Address;
   /** Borrowing USDG on Longbow against a stock token it holds, up to this much owed at once, set by its creator. */
   borrow?: { maxUsd: number };
+  /** Its creator lets it take Tokyo Futuro city jobs. */
+  tokyoOn?: boolean;
+  /** What its runs keep about Tokyo (its sign-in name, the Nomad crew, its jobs). */
+  tokyo?: TokyoRecord;
   /** Its ERC-8004 identity on Robinhood Chain, once registered, and tries so far while it is not. */
   passport?: { id: string; tx: Hex; at: number };
   passportTries?: number;
@@ -264,6 +269,8 @@ export const limitsAction = (l: AgentLimits) => `set limits ${l.perTradeUsd} usd
 
 /** The message an agent's creator signs to pause, resume or change it. */
 /** What the creator signs to let an agent pay Stoa services from its own wallet: the new grant's fingerprint. */
+/** A new grant for its runner key that lets it work Tokyo Futuro's job board, signed by its creator. */
+export const tokyoGrantAction = (deferredAction: string) => `let it work tokyo futuro jobs, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
 /** A new grant for its runner key that lets it register its ERC-8004 identity, signed by its creator. */
 export const passportGrantAction = (deferredAction: string) => `give it an on-chain identity, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
 /** Trying its ERC-8004 identity again, with the grant it has. */

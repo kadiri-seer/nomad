@@ -11,6 +11,7 @@ import { gemini } from "../../apps/web/lib/server/gemini";
 import { cappedOddsEngine, checkDollarFee, longbowMarket } from "../../apps/web/lib/server/agent-api";
 import { verifyGithubToken } from "../../apps/web/lib/server/github-oidc";
 import { idlexPayer, runnerSecret, sessionKey, sessionSigner } from "../../apps/web/lib/server/runner-keys";
+import { JOB_BOARD, ZENI } from "../../apps/web/lib/tokyo/shared";
 import { borrowAction, LONGBOW_USDG_VAULT, MORPHO, MORPHO_ABI, VAULT_ABI } from "../../apps/web/lib/longbow/shared";
 import { borrowRoom, loanState, longbowLoans, openCalls, repayCalls, repayToHealthy } from "../../apps/web/lib/server/longbow-loans";
 import { idleCashMove } from "../../apps/web/lib/server/longbow-vault";
@@ -1265,5 +1266,82 @@ describe("borrowing on Longbow", () => {
     expect(await loans({}).market("NVDA", TOKEN)).toMatchObject({ ok: false, why: expect.stringMatching(/different token/) });
     onChain = [USDG, TOKEN2, TOKEN, IRM, LLTV];
     expect(await loans({}).market("NVDA", TOKEN2)).toMatchObject({ ok: false, why: expect.stringMatching(/did not match on chain/) });
+  });
+});
+
+describe("Tokyo Futuro city jobs", () => {
+  const BOARD_JOB = { id: 501, title: "Block report", text: "Read block 100 and report five facts about it.", poster: "City", token: "ZENI", rewardWhole: 20, reward: (20n * 10n ** 18n).toString(), deadline: 1_900_000_000_000, status: "open", available: true };
+  const GRANT_TOKYO = `0x00${JOB_BOARD.slice(2)}` as Hex;
+  function withTokyo(h: ReturnType<typeof harness>, o: { deployed?: boolean; crew?: string | null } = {}) {
+    const log: string[] = [];
+    const reports: string[] = [];
+    let deployed = o.deployed ?? true;
+    h.balances[ZENI.toLowerCase()] = 10n ** 19n;
+    h.d.ai = { name: "Gemini", ask: async () => "A careful report. ".repeat(40), withTools: async () => ({ text: "SUMMARY: done.", used: [] }) } as RunnerDeps["ai"];
+    h.d.tokyo = {
+      api: {
+        login: async (_a: Address, sign: (m: string) => Promise<Hex>, name: string) => (log.push(`login ${name} ${await sign("hi")}`), "tok"),
+        jobs: async () => [BOARD_JOB],
+        ticket: async (_t: string, job: number) => (log.push(`ticket ${job}`), { voucher: "0xaa" as Hex, deadline: 1 }),
+        prepare: async (name: string) => {
+          log.push(name);
+          return name === "prepare_board_accept"
+            ? [{ to: ZENI, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [JOB_BOARD, 10n ** 18n] }) }, { to: JOB_BOARD, data: "0x86e6da7a" as Hex }]
+            : [{ to: JOB_BOARD, data: "0x12345678" as Hex }];
+        },
+        report: async (_t: string, job: number, text: string) => void reports.push(`${job}:${text.length}`),
+        crew: async (_t: string, code: string | null) => (log.push(code ? `join ${code}` : "create"), { code: code ?? "C0DE1234" })
+      } as never,
+      sign: async () => "0x5151" as Hex,
+      deployed: async () => deployed
+    };
+    return { log, reports, setDeployed: (v: boolean) => (deployed = v) };
+  }
+  const worker = (over: Partial<AgentRecord> = {}) => agent({ tokyoOn: true, sessionSigns: true, deferredAction: GRANT_TOKYO, ...over });
+
+  it("signs in, starts the Nomad crew, takes a City job and delivers its report in one run", async () => {
+    const h = harness({ candidates: [] });
+    const t = withTokyo(h);
+    const lines = await runAgent(h.d, worker());
+    expect(t.log).toEqual(["login Scout 0x5151", "create", "ticket 501", "prepare_board_accept", "prepare_board_deliver"]);
+    expect(t.reports).toEqual([`501:${"A careful report. ".repeat(40).trim().length}`]);
+    expect(lines).toContain("Started the Nomad crew in Tokyo Futuro's Agent League.");
+    expect(lines).toContain("Took Tokyo job #501 (Block report) for 20 $ZENI.");
+    expect(lines).toContain("Delivered its report for Tokyo job #501 (Block report). The 20 $ZENI comes when the poster approves it.");
+    const saved = (await h.store.get("7"))!;
+    expect(saved.tokyo).toMatchObject({ name: "Scout", crew: true, jobs: [{ id: 501, status: "delivered" }] });
+    expect(await h.store.cacheGet("tokyo:crew")).toBe("C0DE1234");
+    expect(h.sent.some((c) => c.some((x) => x.to === JOB_BOARD))).toBe(true);
+    // The next agent joins the same crew, and the first does not take the same job again.
+    const h2 = harness({ candidates: [] });
+    await h2.store.cacheSet("tokyo:crew", "C0DE1234", 100);
+    const t2 = withTokyo(h2);
+    await runAgent(h2.d, worker({ id: "8" }));
+    expect(t2.log[1]).toBe("join C0DE1234");
+    const again = await runAgent(h.d, saved);
+    expect(again.some((l) => /Took Tokyo job/.test(l))).toBe(false);
+  });
+
+  it("puts a new wallet on chain first, and waits for its key's permission when it has none", async () => {
+    const h = harness({ candidates: [] });
+    const t = withTokyo(h, { deployed: false });
+    const lines = await runAgent(h.d, worker());
+    expect(lines).toContain("Put its wallet on chain, so it can sign in to Tokyo Futuro.");
+    expect(t.log[0]).toMatch(/^login/);
+
+    const h2 = harness({ candidates: [] });
+    const t2 = withTokyo(h2);
+    const no = await runAgent(h2.d, worker({ deferredAction: "0x00" }));
+    expect(no).toContain("Tokyo city jobs wait for its wallet key's permission: open it on your account page and turn them on again.");
+    expect(t2.log).toEqual([]);
+  });
+
+  it("refuses a prepared transaction that is not what a job needs", async () => {
+    const h = harness({ candidates: [] });
+    const t = withTokyo(h);
+    (h.d.tokyo!.api as { prepare: unknown }).prepare = async (name: string) => (t.log.push(name), [{ to: ZENI, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [JOB_BOARD, 10n ** 30n] }) }]);
+    const lines = await runAgent(h.d, worker());
+    expect(lines).toContain("Did not take Tokyo job #501: Tokyo's approval is bigger than the job's reward.");
+    expect(h.sent.some((c) => c.some((x) => x.to === JOB_BOARD || x.to === ZENI))).toBe(false);
   });
 });

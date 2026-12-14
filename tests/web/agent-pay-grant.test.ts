@@ -4,7 +4,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { encodeDeferredActionWithSignature, PermissionBuilder, PermissionType, toModularAccountV2 } from "@alchemy/smart-accounts";
 import { robinhood } from "../../apps/web/lib/accounts/client";
 import { STOA_ROUTER } from "../../apps/web/lib/accounts/chain";
-import { grantSigns, grantUsesLongbow, grantUsesRegistry, LONGBOW_FUNCTIONS, SESSION_FUNCTIONS, sessionPermissions } from "../../apps/web/lib/agents/wallet";
+import { grantSigns, grantUsesLongbow, grantUsesRegistry, grantUsesTokyo, LONGBOW_FUNCTIONS, SESSION_FUNCTIONS, sessionPermissions } from "../../apps/web/lib/agents/wallet";
 import { agentPayWallet, applyPayGrant, publicAgent, setUpPaying, signingAllowed } from "../../apps/web/lib/server/agent-api";
 import { mergeAfterRun } from "../../apps/web/lib/server/runner";
 import { agentStore } from "../../apps/web/lib/server/agents-store";
@@ -184,6 +184,7 @@ describe("agent wallets: a grant that includes Longbow", () => {
     expect(grantUsesLongbow(g)).toBe(true);
     expect(grantUsesRegistry(g)).toBe(true);
     expect(grantUsesRegistry(await grant(true))).toBe(false);
+    expect(grantUsesTokyo(g)).toBe(true);
     expect(grantSigns(g, 2)).toBe(true);
     expect(grantUsesLongbow(await grant(true))).toBe(false);
     expect(g.length).toBeLessThan(12_000);

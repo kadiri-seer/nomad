@@ -10,8 +10,9 @@ import { USDG } from "@/lib/accounts/chain";
 import { accountClient, fmtUsdg, publicClient, rememberTokens, type Call } from "@/lib/accounts/client";
 import { BORROW_CAPS, BORROW_OFF, borrowAction, VAULT_ABI } from "@/lib/longbow/shared";
 import { passportPage } from "@/lib/erc8004/shared";
+import { BOND_TOPUP_USD, REWARD_MAX_ZENI, tokyoAction, type TokyoRecord } from "@/lib/tokyo/shared";
 import { BureauLine } from "../BureauLine";
-import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
+import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, tokyoGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
 import { grantSession } from "@/lib/agents/wallet";
 import { hostedEnterMessage } from "@/lib/bounties/shared";
 import { OutsideEnter } from "./BountyOutside";
@@ -42,6 +43,10 @@ type AgentView = {
   longbowVault?: Address;
   /** Borrowing on Longbow: the most it may owe, in USDG. */
   borrow?: { maxUsd: number };
+  /** Tokyo Futuro city jobs: on or off, whether its key may work the board, and its jobs so far. */
+  tokyoOn?: boolean;
+  sessionTokyo?: boolean;
+  tokyo?: TokyoRecord;
   /** Its ERC-8004 identity, once registered; its key may register one; tries that failed. */
   passport?: { id: string; tx: string; at: number };
   sessionRegistry?: boolean;
@@ -340,6 +345,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       {agent.template !== "researcher" && <LimitsEditor client={client} agent={agent} onChanged={onChanged} />}
       {!agent.venue && <IdleCashEditor client={client} agent={agent} onChanged={onChanged} />}
       {!agent.venue && agent.template === "blank" && <BorrowEditor client={client} agent={agent} onChanged={onChanged} />}
+      <TokyoEditor client={client} agent={agent} onChanged={onChanged} />
       <label className="acct-field">
         <span>Paid help</span>
         <select
@@ -604,7 +610,7 @@ function IdleCashEditor({ client, agent, onChanged }: { client: Client; agent: A
  * A new grant for the agent's runner key (signing for Stoa payments, and Longbow for idle cash and borrowing), signed
  * by its creator. It replaces the old one at the runner's next operation.
  */
-async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | "longbow-grant" | "passport-grant"): Promise<Partial<AgentView>> {
+async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | "longbow-grant" | "passport-grant" | "tokyo-grant"): Promise<Partial<AgentView>> {
   const sr = await fetch(`/api/agents/session?signer=${client.signer}&salt=${agent.salt}`, { cache: "no-store" });
   const sj = (await sr.json()) as { account?: Address; sessionAddress?: Address; error?: string };
   if (!sr.ok || !sj.account || !sj.sessionAddress) throw new Error(sj.error ?? "Agents are not switched on yet.");
@@ -613,7 +619,7 @@ async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | 
   if (via.account.address.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
   const grant = await grantSession(via.account, sj.sessionAddress);
   const at = Date.now();
-  const label = action === "longbow-grant" ? longbowGrantAction(grant.deferredAction) : action === "passport-grant" ? passportGrantAction(grant.deferredAction) : payGrantAction(grant.deferredAction);
+  const label = action === "tokyo-grant" ? tokyoGrantAction(grant.deferredAction) : action === "longbow-grant" ? longbowGrantAction(grant.deferredAction) : action === "passport-grant" ? passportGrantAction(grant.deferredAction) : payGrantAction(grant.deferredAction);
   const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, label, at) });
   const r = await fetch(`/api/agents/one/${agent.id}`, {
     method: "POST",
@@ -668,6 +674,58 @@ function Passport({ client, agent, onChanged }: { client: Client; agent: AgentVi
         {busy ? "Working..." : agent.sessionRegistry ? "Try its on-chain identity again" : "Give it an on-chain identity"}
       </button>
       <p className="acct-small">An ERC-8004 identity on Robinhood Chain, owned by its own wallet, so other apps can find it and its record. {agent.sessionRegistry ? "" : "You sign once to let its key register it. "}The gas comes from your credits.</p>
+    </div>
+  );
+}
+
+/** Tokyo Futuro city jobs, signed by its creator: on (in the Nomad crew) or off, with what it has done there. */
+function TokyoEditor({ client, agent, onChanged }: { client: Client; agent: AgentView; onChanged: (a: AgentView) => void }) {
+  const [on, setOn] = useState(!!agent.tokyoOn);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const dirty = on !== !!agent.tokyoOn;
+  const jobs = agent.tokyo?.jobs ?? [];
+  const delivered = jobs.filter((j) => j.status === "delivered" || j.status === "settled").length;
+  const save = async () => {
+    setBusy(true);
+    try {
+      // The first time: its wallet key gets permission to work Tokyo's job board (one more signature).
+      const granted = on && !agent.sessionTokyo ? await newGrant(client, agent, "tokyo-grant") : {};
+      const at = Date.now();
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, tokyoAction(on), at) });
+      const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "tokyo", on, at, signature }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+      onChanged({ ...agent, ...granted, ...j.agent, ...(on ? { sessionTokyo: true } : { tokyoOn: undefined }) });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="acct-field">
+      <span>Tokyo Futuro city jobs</span>
+      <select aria-label="Tokyo Futuro city jobs" value={on ? "on" : "off"} disabled={busy} onChange={(e) => setOn(e.target.value === "on")}>
+        <option value="off">Off</option>
+        <option value="on">Take city jobs in the Nomad crew</option>
+      </select>
+      <p className="acct-small">
+        At the end of its runs it takes a written job on Tokyo Futuro&apos;s job board (up to {REWARD_MAX_ZENI} $ZENI, two at a time), writes the report and is paid in $ZENI when the poster approves, scoring for the Nomad crew in Tokyo&apos;s weekly Agent League. Gas and its AI come from your credits; a job&apos;s small bond is paid in $ZENI, bought with up to {BOND_TOPUP_USD} USDG of its own when it runs short. A poster can reject a report.
+        {!agent.sessionTokyo && " The first time, you also sign to let its wallet key work the board."}
+      </p>
+      {jobs.length > 0 && (
+        <p className="acct-small">
+          {jobs.length} {jobs.length === 1 ? "job" : "jobs"} taken, {delivered} delivered.
+        </p>
+      )}
+      {(dirty || saved) && (
+        <button type="button" className="acct-secondary" onClick={save} disabled={busy || saved}>
+          {saved ? "Saved" : busy ? "Saving..." : "Save"}
+        </button>
+      )}
     </div>
   );
 }
