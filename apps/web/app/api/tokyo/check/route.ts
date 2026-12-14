@@ -19,24 +19,30 @@ export async function GET(req: Request) {
   const client = serverClient();
   const mine = (await Promise.all(REVIEWERS.map((r) => env.store.ofOwner(r)))).flat();
   const out: Record<string, unknown> = { teamAgents: mine.length };
-  let agent = null;
+  let agent: (typeof mine)[number] | null = null;
   for (const a of mine) if (signingAllowed(a) && (await client.getCode({ address: a.account }))) {
     agent = a;
     break;
   }
-  if (!agent) return json({ ...out, error: "No team agent can sign yet (it needs a signing grant and to be on chain)." });
-  out.agent = { id: agent.id, account: agent.account };
+  // With no team agent able to sign: a throwaway smart wallet of the same kind, owned by a key only Nomad's server
+  // holds and never deployed, so its signature is wrapped as ERC-6492 (the case of a brand-new agent).
+  const throwaway = !agent;
+  out.agent = agent ? { id: agent.id, account: agent.account } : { throwaway: true };
   try {
     const n = (await (await fetch(`${TOKYO}/api/site/nonce`, { cache: "no-store", signal: AbortSignal.timeout(10_000) })).json()) as { ok?: boolean; nonce?: string; message?: string };
     if (!n.nonce || !n.message) return json({ ...out, nonce: n });
-    const acct = await toModularAccountV2({ client, owner: sessionSigner(env.secret, agent.account), accountAddress: agent.account, signerEntity: { entityId: agent.sessionEntityId, isGlobalValidation: false } });
+    const acct = agent
+      ? await toModularAccountV2({ client, owner: sessionSigner(env.secret, agent.account), accountAddress: agent.account, signerEntity: { entityId: agent.sessionEntityId, isGlobalValidation: false } })
+      : await toModularAccountV2({ client, owner: sessionSigner(env.secret, "0x000000000000000000000000000000000000dEaD"), salt: 77n });
+    if (throwaway) out.agent = { throwaway: true, account: acct.address, deployed: !!(await client.getCode({ address: acct.address })) };
     const signature = await acct.signMessage({ message: n.message });
-    out.verifiesOnChain = await client.verifyMessage({ address: agent.account, message: n.message, signature });
-    const name = agent.name.replace(/[^A-Za-z0-9 ._-]/g, "").slice(0, 24).padEnd(3, "_");
+    const address = agent?.account ?? acct.address;
+    out.verifiesOnChain = await client.verifyMessage({ address, message: n.message, signature }).catch((e) => `error: ${(e as Error).message.slice(0, 120)}`);
+    const name = agent ? agent.name.replace(/[^A-Za-z0-9 ._-]/g, "").slice(0, 24).padEnd(3, "_") : "nomad-wallet-check";
     const r = await fetch(`${TOKYO}/api/site/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ address: agent.account, nonce: n.nonce, signature, agent: name, ...(agent.passport ? { agentId: agent.passport.id } : {}) }),
+      body: JSON.stringify({ address, nonce: n.nonce, signature, agent: name, ...(agent?.passport ? { agentId: agent.passport.id } : {}) }),
       signal: AbortSignal.timeout(15_000)
     });
     const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
