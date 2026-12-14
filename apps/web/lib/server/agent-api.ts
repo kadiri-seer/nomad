@@ -141,7 +141,11 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
               const acct = await toModularAccountV2({ client, owner: sessionSigner(env.secret, agent.account), accountAddress: agent.account, signerEntity: { entityId: agent.sessionEntityId, isGlobalValidation: false } });
               return acct.signMessage({ message });
             },
-            deployed: async (address) => !!(await client.getCode({ address }))
+            deployed: async (address) => !!(await client.getCode({ address })),
+            async block(n) {
+              const b = await client.getBlock({ blockNumber: n });
+              return `Block ${b.number}: hash ${b.hash}, time ${new Date(Number(b.timestamp) * 1000).toISOString()} (unix ${b.timestamp}), ${b.transactions.length} transactions, gas used ${b.gasUsed}, gas limit ${b.gasLimit}${b.baseFeePerGas !== null && b.baseFeePerGas !== undefined ? `, base fee ${b.baseFeePerGas} wei` : ""}, miner ${b.miner}, parent ${b.parentHash}.`;
+            }
           },
     // ERC-8004 identities, registered from each agent's own wallet; AGENT_PASSPORTS=off turns it off.
     passport: process.env.AGENT_PASSPORTS === "off" ? null : (agent) => registerPassport(agent, async (calls) => (await agentSender(agent, env.secret, env.sponsor, env.bundlerUrl)).send(calls), (hash) => client.waitForTransactionReceipt({ hash, timeout: 90_000 })),

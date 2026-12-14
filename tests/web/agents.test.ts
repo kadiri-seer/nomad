@@ -1277,7 +1277,8 @@ describe("Tokyo Futuro city jobs", () => {
     const reports: string[] = [];
     let deployed = o.deployed ?? true;
     h.balances[ZENI.toLowerCase()] = 10n ** 19n;
-    h.d.ai = { name: "Gemini", ask: async () => "A careful report. ".repeat(40), withTools: async () => ({ text: "SUMMARY: done.", used: [] }) } as RunnerDeps["ai"];
+    const prompts: string[] = [];
+    h.d.ai = { name: "Gemini", ask: async (p: string) => (prompts.push(p), "A careful report. ".repeat(40)), withTools: async () => ({ text: "SUMMARY: done.", used: [] }) } as RunnerDeps["ai"];
     h.d.tokyo = {
       api: {
         login: async (_a: Address, sign: (m: string) => Promise<Hex>, name: string) => (log.push(`login ${name} ${await sign("hi")}`), "tok"),
@@ -1293,9 +1294,10 @@ describe("Tokyo Futuro city jobs", () => {
         crew: async (_t: string, code: string | null) => (log.push(code ? `join ${code}` : "create"), { code: code ?? "C0DE1234" })
       } as never,
       sign: async () => "0x5151" as Hex,
-      deployed: async () => deployed
+      deployed: async () => deployed,
+      block: async (n: bigint) => `Block ${n}: time 2026-12-14T00:00:00.000Z.`
     };
-    return { log, reports, setDeployed: (v: boolean) => (deployed = v) };
+    return { log, reports, prompts, setDeployed: (v: boolean) => (deployed = v) };
   }
   const worker = (over: Partial<AgentRecord> = {}) => agent({ tokyoOn: true, sessionSigns: true, deferredAction: GRANT_TOKYO, ...over });
 
@@ -1307,6 +1309,8 @@ describe("Tokyo Futuro city jobs", () => {
     expect(t.reports).toEqual([`501:${"A careful report. ".repeat(40).trim().length}`]);
     expect(lines).toContain("Started the Nomad crew in Tokyo Futuro's Agent League.");
     expect(lines).toContain("Took Tokyo job #501 (Block report) for 20 $ZENI.");
+    // The block it names was read from the chain for the report.
+    expect(t.prompts[0]).toMatch(/Chain data Nomad read from Robinhood Chain for this job \(accurate\):\nBlock 100: time 2026-12-14/);
     expect(lines).toContain("Delivered its report for Tokyo job #501 (Block report). The 20 $ZENI comes when the poster approves it.");
     const saved = (await h.store.get("7"))!;
     expect(saved.tokyo).toMatchObject({ name: "Scout", crew: true, jobs: [{ id: 501, status: "delivered" }] });
