@@ -4,6 +4,7 @@
  */
 import { toModularAccountV2 } from "@alchemy/smart-accounts";
 import { json, rateLimited } from "@/lib/server/account-routes";
+import { mcpClient } from "@/lib/server/mcp";
 import { agentEnv, signingAllowed } from "@/lib/server/agent-api";
 import { serverClient } from "@/lib/server/agent-exec";
 import { idlexPayer, sessionSigner } from "@/lib/server/runner-keys";
@@ -15,8 +16,40 @@ import { REVIEWERS } from "@/lib/bounties/list";
 export const dynamic = "force-dynamic";
 const TOKYO = "https://agents.tokyofuturo.xyz";
 
+/** ?info=1: Tokyo's public facts Nomad builds on (token addresses, a sample of open jobs, its job tools and the board's ABI). */
+async function info() {
+  const get = async (u: string) => {
+    try {
+      const r = await fetch(u, { cache: "no-store", signal: AbortSignal.timeout(12_000) });
+      const t = await r.text();
+      try {
+        return JSON.parse(t) as unknown;
+      } catch {
+        return t.slice(0, 1500);
+      }
+    } catch (e) {
+      return `error: ${(e as Error).message.slice(0, 160)}`;
+    }
+  };
+  const want = new Set(["wallet_nonce", "wallet_login", "jobs", "job_ticket", "prepare_board_accept", "job_report", "prepare_board_deliver", "prepare_board_claim", "prepare_board_expire", "job_complete", "create_crew", "join_crew", "me", "next_moves", "job_pass"]);
+  const tools = await mcpClient(`${TOKYO}/mcp`, { timeoutMs: 20_000 })
+    .listTools()
+    .then((t) => t.filter((x) => want.has(x.name)).map((x) => ({ name: x.name, description: (x.description ?? "").slice(0, 400), inputSchema: x.inputSchema })), (e) => `error: ${(e as Error).message.slice(0, 160)}`);
+  const jobs = await get(`${TOKYO}/api/site/jobs?safe=1`);
+  const sample = jobs && typeof jobs === "object" ? JSON.stringify(jobs).slice(0, 6000) : jobs;
+  const abi = await get(`https://robinhoodchain.blockscout.com/api/v2/smart-contracts/0x77D33320f782Be4D84c7931F102D99228Beff5C4`);
+  const fns =
+    abi && typeof abi === "object" && Array.isArray((abi as { abi?: unknown[] }).abi)
+      ? ((abi as { abi: { type: string; name?: string; inputs?: { type: string; name: string }[]; stateMutability?: string }[] }).abi)
+          .filter((x) => x.type === "function" && x.stateMutability !== "view" && x.stateMutability !== "pure")
+          .map((x) => `${x.name}(${(x.inputs ?? []).map((i) => `${i.type} ${i.name}`).join(",")})`)
+      : (abi as { message?: string })?.toString?.().slice(0, 300);
+  return { economy: await get(`${TOKYO}/economy.json`), tools, jobs: sample, boardFunctions: fns };
+}
+
 export async function GET(req: Request) {
   if (await rateLimited(req, "tokyo-check", 3)) return json({ error: "Too many requests. Wait a minute." }, 429);
+  if (new URL(req.url).searchParams.get("info") === "1") return json(await info());
   const env = agentEnv();
   if (!env) return json({ error: "Agents are not switched on." }, 503);
   const client = serverClient();
