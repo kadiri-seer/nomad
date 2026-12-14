@@ -6,7 +6,10 @@ import { toModularAccountV2 } from "@alchemy/smart-accounts";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { agentEnv, signingAllowed } from "@/lib/server/agent-api";
 import { serverClient } from "@/lib/server/agent-exec";
-import { sessionSigner } from "@/lib/server/runner-keys";
+import { idlexPayer, sessionSigner } from "@/lib/server/runner-keys";
+import { createWalletClient, http } from "viem";
+import { robinhood } from "@/lib/accounts/client";
+import { PUBLIC_RPC } from "@/lib/accounts/chain";
 import { REVIEWERS } from "@/lib/bounties/list";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +37,23 @@ export async function GET(req: Request) {
     const acct = agent
       ? await toModularAccountV2({ client, owner: sessionSigner(env.secret, agent.account), accountAddress: agent.account, signerEntity: { entityId: agent.sessionEntityId, isGlobalValidation: false } })
       : await toModularAccountV2({ client, owner: sessionSigner(env.secret, "0x000000000000000000000000000000000000dEaD"), salt: 77n });
-    if (throwaway) out.agent = { throwaway: true, account: acct.address, deployed: !!(await client.getCode({ address: acct.address })) };
+    if (throwaway) {
+      // ?deploy=1: put the throwaway wallet on chain first (Nomad's payment wallet pays the small gas), so its
+      // signature is a plain ERC-1271 one, as an agent's wallet is once it has made any move.
+      let deployed = !!(await client.getCode({ address: acct.address }));
+      if (!deployed && new URL(req.url).searchParams.get("deploy") === "1") {
+        const { factory, factoryData } = await acct.getFactoryArgs();
+        if (factory && factoryData) {
+          const payer = idlexPayer(env.secret);
+          const wallet = createWalletClient({ account: payer, chain: robinhood, transport: http(PUBLIC_RPC) });
+          const hash = await wallet.sendTransaction({ to: factory, data: factoryData });
+          await client.waitForTransactionReceipt({ hash, timeout: 60_000 });
+          deployed = !!(await client.getCode({ address: acct.address }));
+          out.deployTx = hash;
+        }
+      }
+      out.agent = { throwaway: true, account: acct.address, deployed };
+    }
     const signature = await acct.signMessage({ message: n.message });
     const address = agent?.account ?? acct.address;
     out.verifiesOnChain = await client.verifyMessage({ address, message: n.message, signature }).catch((e) => `error: ${(e as Error).message.slice(0, 120)}`);
