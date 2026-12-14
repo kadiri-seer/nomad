@@ -49,6 +49,8 @@ describe("Tokyo Futuro jobs: what Nomad agents take and sign", () => {
       ]
     });
     expect(jobs).toHaveLength(10);
+    // Tokyo's safe list wraps text fields.
+    expect(parseJobs([job(11, {}, { t: { untrustedText: "Wrapped" }, s: { untrustedText: "City" }, d: { untrustedText: "Do it." } })])[0]).toMatchObject({ title: "Wrapped", poster: "City", text: "Do it." });
     expect(pickJob(jobs, NOW, 25, new Set())!.id).toBe(2);
     expect(pickJob(jobs, NOW, 25, new Set([2]))!.id).toBe(1);
     expect(pickJob(jobs, NOW, 25, new Set([1, 2]))).toBeNull();

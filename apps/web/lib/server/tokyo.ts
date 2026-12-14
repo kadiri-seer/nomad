@@ -68,6 +68,16 @@ export function checkPrepared(calls: Call[], maxApprove: bigint): string | null 
   return null;
 }
 
+/** A text field from Tokyo's list: plain, or wrapped as { untrustedText } when asked for safe text. */
+const txt = (v: unknown): string => {
+  if (typeof v === "string") return v;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    const inner = o.untrustedText ?? o.text ?? o.value;
+    return typeof inner === "string" ? inner : "";
+  }
+  return "";
+};
 const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && /^\d+(\.\d+)?$/.test(v) ? Number(v) : NaN);
 
 /** Tokyo's open jobs, read from its list. */
@@ -82,9 +92,9 @@ export function parseJobs(v: unknown): BoardJob[] {
     if (!Number.isInteger(id)) continue;
     out.push({
       id,
-      title: String(p.t ?? "").slice(0, 200),
-      text: String(p.d ?? p.brief ?? "").slice(0, 6000),
-      poster: String(p.s ?? ""),
+      title: txt(p.t).slice(0, 200),
+      text: (txt(p.d) || txt(p.brief)).slice(0, 6000),
+      poster: txt(p.s),
       token: String(j.token ?? ""),
       rewardWhole: num(j.rewardWhole),
       reward: String(j.reward ?? "0"),
