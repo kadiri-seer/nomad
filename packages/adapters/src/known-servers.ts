@@ -1107,6 +1107,67 @@ const ZOLVA: ServerProfile = {
   }
 };
 
+/** Raeto's hosted server: exactly https://api.raeto.cc/mcp on the default port, no user name or password. */
+const isRaetoHost = (url: string | undefined) => {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "api.raeto.cc" && !u.port && !u.username && !u.password && /^\/mcp\/?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+const RAETO_KEY_VAR = "RAETO_API_KEY";
+
+/**
+ * Raeto, one OpenAI-compatible API for many models paid from credits, as Raeto documents it (raeto.cc/developers,
+ * read Dec 15, 2026): the hosted server https://api.raeto.cc/mcp (Streamable HTTP), signed in with OAuth or a key in
+ * "Authorization: Bearer ...". Its tools ask models, read balances and the chain, search the web, pay, and make and
+ * fund agent accounts with their own limits. A Raeto account belongs to the wallet that signed in, not to the app, so
+ * its balance, limits and history are the same wherever the agent runs once the key is set again.
+ *
+ * Keys are never copied. A key reference becomes RAETO_API_KEY holding the key alone, sent as "Bearer
+ * ${RAETO_API_KEY}" (the name Raeto's own examples use), as Nomad does for Zolva.
+ */
+const RAETO: ServerProfile = {
+  id: "raeto",
+  vendor: "Raeto",
+  label: "Raeto (models, payments and agent accounts paid from credits)",
+  matches: (t) => !!t.mcp && t.mcp.transport !== "stdio" && isRaetoHost(t.mcp.url),
+  keyVars: [],
+  emptyOkEnv: [],
+  limitVars: [],
+  looserDefaults: {},
+  apply(t, out, platform) {
+    const mcp = t.mcp!;
+    const headers = { ...mcp.headers };
+    const auth = Object.keys(headers).filter((h) => h.toLowerCase() === "authorization");
+    if (auth.length === 1 && "secretRef" in headers[auth[0]] && typeof (mcp as Record<string, unknown>).bearerEnv !== "string") {
+      delete headers[auth[0]];
+      out.tool = { ...t, mcp: { ...mcp, headers, bearerEnv: RAETO_KEY_VAR } as Tool["mcp"] };
+    }
+    const keyRef = (out.tool.mcp as Record<string, unknown>).bearerEnv;
+    out.notes.push({
+      level: "info",
+      category: "tools",
+      message: `"${t.name}" is Raeto's hosted server: models, web and chain reads, payments and agent accounts, paid from Raeto credits. Nomad copies its address. The Raeto account belongs to the wallet that signed in, not to the app, so its balance, limits and history are the same on ${platform}.`
+    });
+    if (typeof keyRef === "string") {
+      out.manualSteps.push(
+        `The "${t.name}" key is your Raeto API key (from the console on raeto.cc); keys are never copied. Set ${keyRef} to the key alone on ${platform}, or sign in to Raeto there with your wallet instead.`
+      );
+    } else if (!auth.length) {
+      out.manualSteps.push(`"${t.name}" signs in to Raeto with your wallet (OAuth). Sign in again on ${platform} the first time the agent uses it.`);
+    }
+    out.notes.push({
+      level: "info",
+      category: "tools",
+      brief: true,
+      message: `"${t.name}" can pay and fund other agents from Raeto credits. Raeto enforces each key's limits (daily spend, models, payees); check them on raeto.cc before this agent relies on it.`
+    });
+  }
+};
+
 /** Memoria's hosted server: exactly https://www.memoriaagent.site/mcp on the default port, no user name or password. */
 const isMemoriaHost = (url: string | undefined) => {
   if (!url) return false;
@@ -1642,7 +1703,7 @@ const KUDO: ServerProfile = {
   }
 };
 
-const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
+const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
 
 /** Apply the profile of a known server, if any. Returns a copy; the input is not changed. */
 export function applyKnownServerProfile(tool: Tool, platformName = "the destination"): KnownServerProfileResult {

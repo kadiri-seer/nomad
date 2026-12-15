@@ -23,6 +23,7 @@ import { FeedbackCard } from "./FeedbackCard";
 import { HyperliquidCard } from "./HyperliquidCard";
 import { PolymarketCard } from "./PolymarketCard";
 import { RobinhoodCard } from "./RobinhoodCard";
+import { RaetoCard } from "./RaetoCard";
 import { CopyButton } from "../CopyButton";
 import { Sheet } from "./Sheet";
 import { clearSnapshot, readSnapshot, writeSnapshot } from "./snapshot";
@@ -339,6 +340,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
           <PolymarketCard client={client} account={address} />
 
           <RobinhoodCard client={client} account={address} />
+          <RaetoCard client={client} account={address} />
 
           <FeedbackCard client={client} />
 

@@ -11,6 +11,7 @@ import { accountClient, fmtUsdg, publicClient, rememberTokens, type Call } from 
 import { BORROW_CAPS, BORROW_OFF, borrowAction, VAULT_ABI } from "@/lib/longbow/shared";
 import { passportPage } from "@/lib/erc8004/shared";
 import { BOND_TOPUP_USD, REWARD_MAX_ZENI, tokyoAction, type TokyoRecord } from "@/lib/tokyo/shared";
+import { RAETO_MODELS, raetoAiAction } from "@/lib/raeto/shared";
 import { BureauLine } from "../BureauLine";
 import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, tokyoGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
 import { grantSession } from "@/lib/agents/wallet";
@@ -43,6 +44,8 @@ type AgentView = {
   longbowVault?: Address;
   /** Borrowing on Longbow: the most it may owe, in USDG. */
   borrow?: { maxUsd: number };
+  /** Its AI through its creator's Raeto account, on this model. */
+  raeto?: { model: string };
   /** Tokyo Futuro city jobs: on or off, whether its key may work the board, and its jobs so far. */
   tokyoOn?: boolean;
   sessionTokyo?: boolean;
@@ -346,6 +349,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       {!agent.venue && <IdleCashEditor client={client} agent={agent} onChanged={onChanged} />}
       {!agent.venue && agent.template === "blank" && <BorrowEditor client={client} agent={agent} onChanged={onChanged} />}
       <TokyoEditor client={client} agent={agent} onChanged={onChanged} />
+      <RaetoEditor client={client} agent={agent} onChanged={onChanged} />
       <label className="acct-field">
         <span>Paid help</span>
         <select
@@ -674,6 +678,58 @@ function Passport({ client, agent, onChanged }: { client: Client; agent: AgentVi
         {busy ? "Working..." : agent.sessionRegistry ? "Try its on-chain identity again" : "Give it an on-chain identity"}
       </button>
       <p className="acct-small">An ERC-8004 identity on Robinhood Chain, owned by its own wallet, so other apps can find it and its record. {agent.sessionRegistry ? "" : "You sign once to let its key register it. "}The gas comes from your credits.</p>
+    </div>
+  );
+}
+
+/** Which AI runs it: Nomad's (from your credits) or Raeto's on a model you pick (from your Raeto credits). Shown once Raeto is connected. */
+function RaetoEditor({ client, agent, onChanged }: { client: Client; agent: AgentView; onChanged: (a: AgentView) => void }) {
+  const [linked, setLinked] = useState<boolean | null>(null);
+  const [model, setModel] = useState(agent.raeto?.model ?? "");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    fetch(`/api/raeto?account=${client.account.address}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j: { linked?: boolean; broken?: boolean }) => setLinked(!!j.linked && !j.broken))
+      .catch(() => setLinked(false));
+  }, [client.account.address]);
+  if (!linked && !agent.raeto) return null;
+  const dirty = model !== (agent.raeto?.model ?? "");
+  const save = async () => {
+    setBusy(true);
+    try {
+      const at = Date.now();
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, raetoAiAction(model || null), at) });
+      const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "raeto", model: model || null, at, signature }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+      onChanged({ ...agent, ...j.agent, ...(model ? {} : { raeto: undefined }) });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="acct-field">
+      <span>AI</span>
+      <select aria-label="Which AI runs it" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)}>
+        <option value="">Nomad&apos;s, from your credits</option>
+        {RAETO_MODELS.map((m) => (
+          <option key={m.id} value={m.id}>
+            Raeto: {m.label}
+          </option>
+        ))}
+      </select>
+      {model && <p className="acct-small">Paid from your Raeto credits, within the limit you set for Nomad on Raeto. If Raeto can&apos;t answer, Nomad&apos;s AI runs it and that run is charged to your credits.</p>}
+      {(dirty || saved) && (
+        <button type="button" className="acct-secondary" onClick={save} disabled={busy || saved}>
+          {saved ? "Saved" : busy ? "Saving..." : "Save"}
+        </button>
+      )}
     </div>
   );
 }

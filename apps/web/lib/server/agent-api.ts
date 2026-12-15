@@ -17,6 +17,8 @@ import { longbowVault } from "./longbow-vault";
 import { longbowLoans, type LongbowMarket } from "./longbow-loans";
 import { longbowClient } from "./longbow";
 import { tokyoApi } from "./tokyo";
+import { raetoAccounts } from "./raeto-account";
+import { raetoAi } from "./raeto-ai";
 import { IDENTITY_ABI, IDENTITY_REGISTRY, passportUrl } from "../erc8004/shared";
 import { nomadAiHlTick } from "./nomad-ai-hl";
 import { actSignature, pmApi, pmLinkKey, remotePmApi, type PmLink, type PmOp } from "./polymarket";
@@ -130,6 +132,16 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     pm: process.env.AGENT_POLYMARKET === "off" ? null : { link: (a) => env.store.cacheGet<PmLink>(pmLinkKey(a.signer)), api: async (a) => remotePmApi(await pmApi(), pmActor(env.secret, a.id)) },
     // Longbow's USDG vault, for agents whose creators keep idle cash there; AGENT_LONGBOW_VAULT=off turns it off.
     vault: process.env.AGENT_LONGBOW_VAULT === "off" ? null : longbowVault(client as unknown as Parameters<typeof longbowVault>[0], USDG),
+    // AI through the creator's Raeto account, for agents set to use it; AGENT_RAETO=off turns it off.
+    aiFor:
+      process.env.AGENT_RAETO === "off"
+        ? null
+        : async (agent) => {
+            if (!agent.raeto) return null;
+            const accounts = raetoAccounts({ redis: env.redis, secret: env.secret });
+            const r = raetoAi(await accounts.token(agent.owner), agent.raeto.model, { onUnauthorized: () => void accounts.markBroken(agent.owner) });
+            return { name: r.name, ask: r.ask, problem: r.problem, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => r.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) };
+          },
     // Tokyo Futuro city jobs, for agents whose creators turn them on; AGENT_TOKYO=off turns it off.
     tokyo:
       process.env.AGENT_TOKYO === "off"

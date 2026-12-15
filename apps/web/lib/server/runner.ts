@@ -82,6 +82,8 @@ export type RunnerDeps = {
   rh?: { session(owner: Address): Promise<RhSession> } | null;
   /** Longbow's USDG vault, for agents whose creators keep idle cash there (lib/server/longbow-vault.ts). */
   vault?: Pick<LongbowVault, "checked" | "state"> | null;
+  /** Its AI through its creator's Raeto account, for agents set to use it (lib/server/raeto-ai.ts). */
+  aiFor?: ((agent: AgentRecord) => Promise<RunnerDeps["ai"]>) | null;
   /** Tokyo Futuro's job board, for agents whose creators turn city jobs on (lib/server/tokyo.ts). */
   tokyo?: { api: TokyoApi; sign(agent: AgentRecord, message: string): Promise<Hex>; deployed(address: Address): Promise<boolean>; block?(n: bigint): Promise<string | null> } | null;
   /** Registers an agent's ERC-8004 identity from its own wallet, and says which id it got. */
@@ -291,7 +293,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "idleCash", "borrow", "tokyoOn"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "idleCash", "borrow", "tokyoOn", "raeto"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -315,6 +317,12 @@ export function mergeAfterRun(ran: AgentRecord, stored: AgentRecord | null, gran
 /** Runs one agent once. Returns what it did, also written to its moves. */
 export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<string[]> {
   const now = d.now();
+  // Its creator's Raeto credits pay for its AI, on the model they picked. When Raeto can't be used, Nomad's AI runs it.
+  let raetoProblem: string | null = null;
+  if (agent.raeto && d.aiFor) {
+    const viaRaeto = await d.aiFor(agent).catch((e) => ((raetoProblem = (e as Error).message.slice(0, 200)), null));
+    if (viaRaeto) d = { ...d, ai: viaRaeto };
+  }
   const grantAtStart = grantOf(agent);
   /** Its runner key's grant includes Longbow's vault and Morpho Blue (read from the grant itself). */
   const keyLongbow = () => grantUsesLongbow(agent.deferredAction);
@@ -326,6 +334,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     if (tx) rec.txs.push(tx);
     await d.store.addMove(agent.id, { at: now, text, ...(tx ? { tx } : {}) });
   };
+  if (raetoProblem && (await d.store.lock(`raeto-off:${agent.id}:${new Date(now).toISOString().slice(0, 10)}`, 86_400))) await note(`Its AI could not run through Raeto (${raetoProblem}), so Nomad's AI ran it, charged to your credits.`);
   /** Adds an AI answer's tool calls and model to the run's record. */
   const track = (r: { calls?: ToolCallRecord[]; model?: string | null } | null) => {
     if (!r) return;

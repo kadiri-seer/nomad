@@ -1349,3 +1349,24 @@ describe("Tokyo Futuro city jobs", () => {
     expect(h.sent.some((c) => c.some((x) => x.to === JOB_BOARD || x.to === ZENI))).toBe(false);
   });
 });
+
+describe("an agent's AI through Raeto", () => {
+  it("uses the creator's Raeto AI, charges no Nomad credits for it, and falls back to Nomad's AI with a note", async () => {
+    const h = harness({ candidates: [] });
+    let viaRaeto = 0;
+    const raeto = { name: "Raeto (raeto/auto)", ask: async () => (viaRaeto++, "From Raeto."), withTools: async () => (viaRaeto++, { text: "SUMMARY: done through Raeto.", used: [] }) };
+    h.d.aiFor = async () => raeto;
+    const charged: bigint[] = [];
+    const charge = h.d.credits.charge.bind(h.d.credits);
+    h.d.credits.charge = async (o, amount) => (charged.push(amount), charge(o, amount));
+    await runAgent(h.d, agent({ template: "blank", instructions: "Look around.", raeto: { model: "raeto/auto" } } as Partial<AgentRecord>));
+    expect(viaRaeto).toBeGreaterThan(0);
+    expect(charged.every((c) => c !== 0n)).toBe(true);
+    const h2 = harness({ candidates: [] });
+    h2.d.aiFor = async () => {
+      throw new Error("Raeto is not connected. Connect it on your account page.");
+    };
+    const lines = await runAgent(h2.d, agent({ raeto: { model: "raeto/auto" } } as Partial<AgentRecord>));
+    expect(lines[0]).toBe("Its AI could not run through Raeto (Raeto is not connected. Connect it on your account page.), so Nomad's AI ran it, charged to your credits.");
+  });
+});

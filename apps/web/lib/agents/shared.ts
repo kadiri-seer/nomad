@@ -197,6 +197,8 @@ export type AgentRecord = {
   longbowVault?: Address;
   /** Borrowing USDG on Longbow against a stock token it holds, up to this much owed at once, set by its creator. */
   borrow?: { maxUsd: number };
+  /** Its AI runs through its creator's Raeto account on this model, paid from their Raeto credits. */
+  raeto?: { model: string };
   /** Its creator lets it take Tokyo Futuro city jobs. */
   tokyoOn?: boolean;
   /** What its runs keep about Tokyo (its sign-in name, the Nomad crew, its jobs). */

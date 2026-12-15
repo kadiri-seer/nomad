@@ -152,6 +152,11 @@ export default function Adapters() {
       <p>
         Autonomo is a marketplace of paid APIs that agents pay for per call, through a local MCP server (<code>npx -y autonomo-mcp</code>) with spending limits. Nomad moves the server and its limits into the destination&apos;s own format, and the preview lists the limits that apply. <code>AUTONOMO_WALLET_KEY</code> is never copied. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/autonomo-setups.md">Autonomo setups guide</a>.
       </p>
+      <h2>Raeto setups</h2>
+      <p>
+        Raeto gives agents one API for many models, paid from credits, and a hosted MCP server (<code>https://api.raeto.cc/mcp</code>) for models, chain reads, payments and agent accounts. Nomad moves the server into the destination&apos;s own format and keeps its key out: the destination reads it from <code>RAETO_API_KEY</code>, or you sign in to Raeto there with your wallet. A Raeto account belongs to the wallet that signed in, so its balance, limits and history are the same after the move. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/raeto-setups.md">Raeto setups guide</a>.
+      </p>
+
       <h2>Longbow setups</h2>
       <p>
         Longbow is a lending protocol on Robinhood Chain. Nomad moves its hosted MCP server (<code>https://mcp.longbow.finance/mcp</code>, no key) and a <code>longbow</code> skill into the destination&apos;s own format. The server reads markets, vaults and positions, and builds unsigned transactions for your wallet to sign; the preview says what to check before signing. Nomad also publishes an information skill that reads Longbow and never builds a transaction: <a href="/skills/longbow/SKILL.md">longbow/SKILL.md</a>. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/longbow-setups.md">Longbow setups guide</a>.

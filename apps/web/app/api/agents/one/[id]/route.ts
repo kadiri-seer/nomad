@@ -15,6 +15,8 @@ import { RH_STOP_ACTION, rhTradeAction, validRhLimits } from "@/lib/robinhood/sh
 import { BORROW_CAPS, BORROW_OFF, borrowAction } from "@/lib/longbow/shared";
 import { grantUsesLongbow, grantUsesRegistry, grantUsesTokyo } from "@/lib/agents/wallet";
 import { tokyoAction } from "@/lib/tokyo/shared";
+import { isRaetoModel, raetoAiAction } from "@/lib/raeto/shared";
+import { raetoAccounts } from "@/lib/server/raeto-account";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +56,7 @@ export async function POST(req: Request, ctx: Ctx) {
     perOrderUsd?: unknown;
     ordersPerDay?: unknown;
     maxUsd?: unknown;
+    model?: unknown;
   };
   try {
     b = await req.json();
@@ -127,6 +130,8 @@ export async function POST(req: Request, ctx: Ctx) {
                 ? tokyoGrantAction(b.deferredAction)
                 : b.action === "tokyo"
                 ? tokyoAction(b.on === true)
+                : b.action === "raeto"
+                ? raetoAiAction(isRaetoModel(b.model) ? b.model : null)
                 : b.action === "passport"
                 ? PASSPORT_ACTION
                 : b.action === "venue" && b.venue === "robinhood"
@@ -144,6 +149,22 @@ export async function POST(req: Request, ctx: Ctx) {
   // Its instructions are private: only its creator reads or changes them. A Trader follows Nomad's rules instead.
   if (b.action === "read") return json({ instructions: a.instructions ?? "", strategy: (await env.store.cacheGet<string>(`strategy:${id}`).catch(() => null)) ?? "" });
   if (b.action === "view") return json({ agent: ownerAgent(a), moves: await env.store.moves(id, 30), positions: await env.store.positions(id) });
+  if (b.action === "raeto") {
+    const model = isRaetoModel(b.model) ? b.model : null;
+    if (b.model !== null && b.model !== undefined && !model) return json({ error: "Pick one of the models listed." }, 400);
+    if (model) {
+      const s = await raetoAccounts({ redis: env.redis, secret: env.secret }).status(a.owner);
+      if (!s.linked || s.broken) return json({ error: "Connect Raeto on your account page first." }, 400);
+      a.raeto = { model };
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: `Its creator set its AI to run through Raeto on ${model}, paid from their Raeto credits within the limit they set there.` });
+    } else {
+      delete a.raeto;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator set its AI back to Nomad's, charged to their credits." });
+    }
+    return json({ agent: ownerAgent(a) });
+  }
   if (b.action === "tokyo") {
     if (b.on === true) {
       if (!a.sessionSigns || !grantUsesTokyo(a.deferredAction)) return json({ error: "Its wallet key cannot work Tokyo's job board yet. Try again: your page asks for that permission first." }, 400);
