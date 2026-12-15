@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { raetoMessage, RAETO_MODELS, type RaetoAction } from "@/lib/raeto/shared";
 import type { Client } from "./types";
 
-type Status = { ready: boolean; linked?: boolean; broken?: boolean; balanceUsd?: number | null; agents?: { id: string; name: string; model: string }[] };
+type Status = { ready: boolean; open?: boolean; linked?: boolean; broken?: boolean; balanceUsd?: number | null; agents?: { id: string; name: string; model: string }[] };
 const modelLabel = (id: string) => RAETO_MODELS.find((m) => m.id === id)?.label ?? id;
 
 export function RaetoCard({ client, account }: { client: Client; account: string }) {
@@ -65,7 +65,8 @@ export function RaetoCard({ client, account }: { client: Client; account: string
         <>
           <p className="acct-body">Run your agents&apos; AI through Raeto on the model you pick, paid from your Raeto credits instead of your Nomad credits. You sign in on Raeto&apos;s own page and set there how much Nomad may spend.</p>
           {s.broken && <p className="acct-small">Raeto ended your last sign-in. Connect again to keep using it.</p>}
-          <button type="button" className="acct-secondary" onClick={() => act("connect")} disabled={!!busy}>
+          {s.open === false && <p className="acct-small">Raeto isn&apos;t taking new connections from Nomad right now. Try again later.</p>}
+          <button type="button" className="acct-secondary" onClick={() => act("connect")} disabled={!!busy || s.open === false}>
             {busy === "connect" ? "Opening Raeto..." : s.broken ? "Connect Raeto again" : "Connect Raeto"}
           </button>
         </>

@@ -21,8 +21,9 @@ export async function GET(req: Request) {
   const account = new URL(req.url).searchParams.get("account") ?? "";
   if (!isAddress(account, { strict: false })) return json({ error: "account is not an address." }, 400);
   const owner = getAddress(account);
-  const [status, agents] = await Promise.all([raetoAccounts({ redis: env.redis, secret: env.secret }).status(owner), env.store.ofOwner(owner)]);
-  return json({ ready: true, ...status, agents: agents.filter((a) => a.raeto).map((a) => ({ id: a.id, name: a.name, model: a.raeto!.model })) });
+  const raeto = raetoAccounts({ redis: env.redis, secret: env.secret });
+  const [status, agents, client] = await Promise.all([raeto.status(owner), env.store.ofOwner(owner), raeto.client(raeto.redirectFor(process.env.NOMAD_SITE_URL?.trim() || WEBSITE))]);
+  return json({ ready: true, open: client.ok, ...(client.ok ? {} : { closedWhy: client.error }), ...status, agents: agents.filter((a) => a.raeto).map((a) => ({ id: a.id, name: a.name, model: a.raeto!.model })) });
 }
 
 export async function POST(req: Request) {

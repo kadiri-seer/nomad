@@ -90,6 +90,15 @@ export function raetoAccounts(d: Deps) {
   return {
     redirectFor: (site: string) => `${site.replace(/\/$/, "")}${RAETO_CALLBACK_PATH}`,
 
+    /** Whether Raeto takes Nomad as a client at this callback address (registering once and keeping it). */
+    async client(redirect: string): Promise<{ ok: true; clientId: string } | { ok: false; error: string }> {
+      try {
+        return { ok: true, clientId: await clientId(redirect) };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message.slice(0, 200) };
+      }
+    },
+
     /** Raeto's sign-in page for this Nomad account (a one-use state, PKCE). */
     async start(account: Address, redirect: string): Promise<string> {
       const id = await clientId(redirect);
