@@ -66,6 +66,8 @@ Longbow setups move too: Longbow's hosted, keyless lending server (`https://mcp.
 
 Raeto setups move too: Raeto's hosted server (`https://api.raeto.cc/mcp`) arrives in each destination's format, and its key stays behind, read from `RAETO_API_KEY`. A Raeto account belongs to its wallet, so its balance and history are the same after the move. Hosted agents can also run their AI through a creator's Raeto account. See [docs/guides/raeto-setups.md](docs/guides/raeto-setups.md).
 
+TensorGrid setups move too: its hosted server (`https://mcp.tensorgrid.run/mcp`) or the `tensorgrid-mcp` package arrives in each destination's format, and its key stays behind. Hosted agents get TensorGrid's free contract check and, under paid help, its text, image and market data jobs, paid from their own wallets, with each receipt listed in their on-chain identity. See [docs/guides/tensorgrid-setups.md](docs/guides/tensorgrid-setups.md).
+
 Stoa setups move too: Stoa's hosted, keyless swap router (`https://stoadex.com/mcp`) and its `stoa` skill arrive in each destination's format, with the preview naming the router to check before signing. Stoa quotes, checks tokens and builds unsigned swaps on Robinhood Chain and Elysium for the user's wallet to sign. See [docs/guides/stoa-setups.md](docs/guides/stoa-setups.md).
 
 Zolva setups move too: Zolva's hosted server (`https://zolvaagent.app/mcp`) arrives in each destination's format. Without a key it is read-only; an optional API key is never copied: the destination reads it from `ZOLVA_KEY` (`bearer_token_env_var` in Codex, `Bearer ${ZOLVA_KEY}` elsewhere), and the preview names what the key's scopes allow. Zolva is open trading-agent infrastructure on Robinhood Chain. See [docs/guides/zolva-setups.md](docs/guides/zolva-setups.md).

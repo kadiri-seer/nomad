@@ -17,6 +17,8 @@ import { longbowVault } from "./longbow-vault";
 import { longbowLoans, type LongbowMarket } from "./longbow-loans";
 import { longbowClient } from "./longbow";
 import { tokyoApi } from "./tokyo";
+import { tensorgrid, type TensorGrid } from "./tensorgrid";
+import { TENSORGRID_PAY_TO } from "../tensorgrid/shared";
 import { raetoAccounts } from "./raeto-account";
 import { raetoAi } from "./raeto-ai";
 import { IDENTITY_ABI, IDENTITY_REGISTRY, passportUrl } from "../erc8004/shared";
@@ -180,6 +182,9 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
       setup: (agent) => setUpPaying(env, agent)
     },
     gasMicros: async (wei) => gasCharge(wei, await ethUsd()),
+    // TensorGrid: a free contract check for every agent and, under paid help, jobs paid from the agent's own wallet;
+    // AGENT_TENSORGRID=off turns it off.
+    tensorgrid: process.env.AGENT_TENSORGRID === "off" ? null : nomadTensorGrid(env.secret),
     zerolux: process.env.AGENT_ZEROLUX !== "off" ? zerolux(idlexPayer(env.secret), { isAgentWallet: (factory, wallet) => client.readContract({ address: factory, abi: ZEROLUX_FACTORY_ABI, functionName: "isAgentWallet", args: [wallet] }) }) : null
   };
 }
@@ -338,6 +343,29 @@ export async function checkRegistration(env: NonNullable<ReturnType<typeof agent
  * Stoa's agent services, sent from Nomad's x402 wallet, which pays the gas: signed by that wallet itself, or by an
  * agent's own wallet (an ERC-1271 signature, simulated first so nothing is sent that would fail).
  */
+/**
+ * TensorGrid as the runner uses it. Contract checks are made as Nomad's own TensorGrid account: a smart wallet owned
+ * by a key only Nomad's server holds (the one used to test TensorGrid on Dec 16, 2026), signed in so the checks count
+ * per account. An agent's payment is simulated against USDG before it goes to TensorGrid.
+ */
+let tgClient: TensorGrid | null = null;
+export function nomadTensorGrid(secret: Hex): TensorGrid {
+  if (tgClient) return tgClient;
+  const client = serverClient();
+  const account = toModularAccountV2({ client, owner: sessionSigner(secret, "0x000000000000000000000000000000000000dEaD"), salt: 77n });
+  tgClient = tensorgrid({
+    account: {
+      address: "0xC7d04A0CC86a6216F1b10900CE8f048E0abA25A4",
+      signMessage: async (a) => (await account).signMessage(a)
+    },
+    async check(a) {
+      await client.simulateContract({ account: TENSORGRID_PAY_TO, address: USDG, abi: USDG_3009_BYTES_ABI, functionName: "transferWithAuthorization", args: [a.from, a.to, a.value, a.validAfter, a.validBefore, a.nonce, a.signature] });
+      return true;
+    }
+  });
+  return tgClient;
+}
+
 function payStoa(payer: ReturnType<typeof idlexPayer>) {
   const client = serverClient();
   const wallet = createWalletClient({ account: payer, chain: robinhood, transport: http(PUBLIC_RPC) });

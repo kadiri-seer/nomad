@@ -15,8 +15,8 @@ import { USDG } from "../accounts/chain";
 
 export const STOA = "https://stoadex.com";
 export const MAX_ANSWER_CHARS = 20_000;
-const USDG_DOMAIN = { name: "Global Dollar", version: "1", chainId: 4663, verifyingContract: USDG } as const;
-const TYPES = {
+export const USDG_DOMAIN = { name: "Global Dollar", version: "1", chainId: 4663, verifyingContract: USDG } as const;
+export const TYPES = {
   TransferWithAuthorization: [
     { name: "from", type: "address" },
     { name: "to", type: "address" },

@@ -1168,6 +1168,55 @@ const RAETO: ServerProfile = {
   }
 };
 
+/** TensorGrid's hosted server: exactly https://mcp.tensorgrid.run/mcp on the default port, no user name or password. */
+const isTensorGridHost = (url: string | undefined) => {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "mcp.tensorgrid.run" && !u.port && !u.username && !u.password && /^\/mcp\/?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+const isTensorGridPackage = isPackageArg("tensorgrid-mcp");
+
+/**
+ * TensorGrid, GPU and pay-per-output jobs in USDG on Robinhood Chain, as TensorGrid documents it (docs.tensorgrid.run
+ * and its MCP guide, read Dec 16, 2026): the hosted server https://mcp.tensorgrid.run/mcp (Streamable HTTP) or the
+ * npm package tensorgrid-mcp run with npx, which reads TENSORGRID_API_URL and, for runs paid from credits,
+ * TENSORGRID_API_KEY. A TensorGrid account and its receipts belong to the wallet that paid, not to the app, so they are
+ * the same wherever the agent runs. Keys are never copied.
+ */
+const TENSORGRID: ServerProfile = {
+  id: "tensorgrid",
+  vendor: "TensorGrid",
+  label: "TensorGrid (GPU and pay-per-output jobs in USDG, with receipts on chain)",
+  matches: (t) => !!t.mcp && (t.mcp.transport === "stdio" ? t.mcp.args.some(isTensorGridPackage) : isTensorGridHost(t.mcp.url)),
+  keyVars: [],
+  emptyOkEnv: [],
+  limitVars: [],
+  looserDefaults: {},
+  apply(t, out, platform) {
+    const mcp = t.mcp!;
+    out.notes.push({
+      level: "info",
+      category: "tools",
+      message: `"${t.name}" is TensorGrid: text, image, audio and market data jobs and GPU rentals, each paid in USDG on Robinhood Chain with a receipt anchored on chain. Its TensorGrid account, credits and receipts belong to the wallet that paid, not to the app, so they are the same on ${platform}.`
+    });
+    const env = mcp.transport === "stdio" ? mcp.env : {};
+    if (env.TENSORGRID_API_KEY) {
+      out.manualSteps.push(`"${t.name}" used a TensorGrid API key (tgk_...); keys are never copied. Make a new key from your TensorGrid account (it has its own daily cap) and set TENSORGRID_API_KEY on ${platform}.`);
+    }
+    if (mcp.transport === "stdio") out.manualSteps.push(`"${t.name}" runs TensorGrid's server through npx: ${platform} needs Node.js on its PATH.`);
+    out.notes.push({
+      level: "info",
+      category: "tools",
+      brief: true,
+      message: `"${t.name}" can spend: paid runs settle from the paying wallet or from TensorGrid credits within the key's daily cap. Check this agent's instructions for when it may pay.`
+    });
+  }
+};
+
 /** Memoria's hosted server: exactly https://www.memoriaagent.site/mcp on the default port, no user name or password. */
 const isMemoriaHost = (url: string | undefined) => {
   if (!url) return false;
@@ -1703,7 +1752,7 @@ const KUDO: ServerProfile = {
   }
 };
 
-const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
+const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
 
 /** Apply the profile of a known server, if any. Returns a copy; the input is not changed. */
 export function applyKnownServerProfile(tool: Tool, platformName = "the destination"): KnownServerProfileResult {

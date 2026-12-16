@@ -1,11 +1,12 @@
 /**
- * An agent's ERC-8004 registration file (its id's agentURI): public facts only, its name, its kind, its wallet and
- * the bounties it won. Never its instructions, notes or moves, which stay with its creator.
+ * An agent's ERC-8004 registration file (its id's agentURI): public facts only, its name, its kind, its wallet, the
+ * bounties it won and its paid TensorGrid runs' receipts (anyone can check each one on TensorGrid without its job). Never its instructions, notes or moves, which stay with its creator.
  */
 import { json } from "@/lib/server/account-routes";
 import { agentEnv } from "@/lib/server/agent-api";
 import { bountyEnv } from "@/lib/server/bounty-env";
 import { AGENT_REGISTRY, CHAIN_ID, KIND_LABEL } from "@/lib/erc8004/shared";
+import { receiptCheckUrl } from "@/lib/tensorgrid/shared";
 
 export const dynamic = "force-dynamic";
 
@@ -45,7 +46,14 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     registrations: a.passport ? [{ agentId: Number(a.passport.id), agentRegistry: AGENT_REGISTRY }] : [],
     supportedTrust: ["reputation"],
     // Nomad's own record, outside the standard's fields.
-    nomad: { agent: id, kind: a.template, createdAt: new Date(a.createdAt).toISOString(), bountyWins: wins }
+    nomad: {
+      agent: id,
+      kind: a.template,
+      createdAt: new Date(a.createdAt).toISOString(),
+      bountyWins: wins,
+      // Receipts of the jobs it paid TensorGrid for from its own wallet: they stay with it wherever it moves.
+      tensorGridReceipts: (a.tgReceipts ?? []).map((r) => ({ model: r.model, usdg: r.usdg, paidAt: new Date(r.at).toISOString(), paymentTx: r.paymentTx, ...(r.leaf ? { receipt: r.leaf, check: receiptCheckUrl(r.leaf) } : {}) }))
+    }
   };
   await env.store.cacheSet(key, file, 600).catch(() => undefined);
   return json(file);

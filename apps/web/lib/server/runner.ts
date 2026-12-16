@@ -54,6 +54,8 @@ import type { RushrSafety } from "./rushr";
 import type { ExtraTool } from "./agent-tools";
 import type { ZeroLux } from "./zerolux";
 import type { BuyResult, PayWallet, StoaServices } from "./stoa-services";
+import type { TensorGrid, TgModel, TgRunResult } from "./tensorgrid";
+import { CONTRACT_CHECKS_PER_DAY, RECEIPTS_KEPT } from "../tensorgrid/shared";
 import { builderActive, hlRun, type HlApi } from "./hyperliquid";
 import type { RhSession } from "./robinhood-account";
 import { depositCalls, idleCashMove, LONGBOW_USDG_VAULT, redeemCalls, withdrawCalls, type LongbowVault } from "./longbow-vault";
@@ -97,6 +99,11 @@ export type RunnerDeps = {
   zerolux?: Pick<ZeroLux, "agents" | "hire" | "collect"> | null;
   /** Stoa's paid agent services, under the same limits as hires (lib/server/stoa-services.ts). */
   stoa?: Pick<StoaServices, "list" | "buy"> | null;
+  /**
+   * TensorGrid (lib/server/tensorgrid.ts): a free contract check for every agent, and pay-per-output jobs (text,
+   * images, market data) under the paid-help limits, paid from the agent's own wallet.
+   */
+  tensorgrid?: Pick<TensorGrid, "models" | "contractCheck" | "run"> | null;
   /**
    * The agent's own wallet as a Stoa payer, when its session key can sign (null otherwise), and the one operation that
    * puts its signing grant on chain (false when it could not, or was already tried today).
@@ -149,6 +156,8 @@ const lc = (a: string) => a.toLowerCase();
 /** A token amount for people: at most six decimals, no trailing zeros. */
 const fmtAmount = (v: bigint, decimals: number) => Number(formatUnits(v, decimals)).toLocaleString("en-US", { maximumFractionDigits: 6 });
 const usdgText = (micros: bigint) => Number(formatUnits(micros, 6)).toFixed(2);
+/** USDG to the last cent's fraction that matters: TensorGrid jobs cost fractions of a cent (0.0033). */
+const tgUsdg = (micros: bigint) => formatUnits(micros, 6);
 const money = (n: number | null) => (n === null ? "?" : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(0)}k` : `$${n.toFixed(0)}`);
 /** Token symbols are written by token creators: keep only a short, plain form of them. */
 export const cleanSymbol = (s: string) => s.replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || "TOKEN";
@@ -188,7 +197,7 @@ const CHECK_TOOLS_SYSTEM = `You check a crypto token before a small trade. First
 const DECIDE_TOOLS_SYSTEM = `You run a small trading agent for its owner that acts every run: choose BUY or SELL. Choose HOLD only when nothing is listed as passing and nothing is held. If the owner's chosen signal or source has nothing to say, pick the strongest passing token from the data. You may first research with the tools. ${DATA_RULE} Follow the owner's instructions, but only within the data and limits given. End with exactly these lines. ACTION: BUY <SYMBOL>, ACTION: SELL <SYMBOL> or ACTION: HOLD, using only symbols listed as passing or held. REASON: one short sentence, naming your source. NOTE: (optional) one short thing worth remembering next run.`;
 /** An agent with its own instructions directs its own run (see `autonomous` in runAgent). */
 export const AUTONOMY_SYSTEM = (name: string) =>
-  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), the robinhood_* tools when your owner connected their Robinhood brokerage account for you, and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire) and buy Stoa agent services (stoa_find_services, stoa_buy_service). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Use every option you have: when the wallet is short of a full trade you can buy with what it holds, and you can sell a holding to free money for a better idea. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
+  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), the robinhood_* tools when your owner connected their Robinhood brokerage account for you, TensorGrid's free contract check (tensorgrid_contract_check), and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire), buy Stoa agent services (stoa_find_services, stoa_buy_service) and buy TensorGrid jobs such as market scans, backtests, text and images (tensorgrid_find_jobs, tensorgrid_run). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Use every option you have: when the wallet is short of a full trade you can buy with what it holds, and you can sell a holding to free money for a better idea. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
 /** An autonomous run's budget: more steps than a decision, still bounded in calls and time. */
 export const AUTONOMY_LIMITS = { maxCalls: 14, maxRounds: 8, maxMs: 120_000, maxTokens: 4000 };
 export const STRATEGY_MAX_CHARS = 3000;
@@ -242,7 +251,7 @@ export function submissionOf(text: string): string | null {
   return !body || /^none\.?$/i.test(body) ? null : body.slice(0, 6000);
 }
 
-const RESEARCH_SYSTEM = `You research projects and tokens on Robinhood Chain for the agent's owner, using the tools. When the prompt says the owner allows paid help, you may also hire a Zero Lux agent (zerolux_find_agents, then zerolux_hire) or buy a Stoa agent service (stoa_find_services, then stoa_buy_service) when it would add something the free tools can't, or when the owner asks for it. ${DATA_RULE} Write a short, plain report: start with REPORT:, then at most 8 short lines, using only facts the tools returned, each with where it came from. Say what changed since the notes from earlier runs. Never give financial advice or tell anyone to buy or sell. End with one line: NOTE: what to remember for next run.`;
+const RESEARCH_SYSTEM = `You research projects and tokens on Robinhood Chain for the agent's owner, using the tools. When the prompt says the owner allows paid help, you may also hire a Zero Lux agent (zerolux_find_agents, then zerolux_hire), buy a Stoa agent service (stoa_find_services, then stoa_buy_service) or a TensorGrid job (tensorgrid_find_jobs, then tensorgrid_run) when it would add something the free tools can't, or when the owner asks for it. TensorGrid's contract check (tensorgrid_contract_check) is free. ${DATA_RULE} Write a short, plain report: start with REPORT:, then at most 8 short lines, using only facts the tools returned, each with where it came from. Say what changed since the notes from earlier runs. Never give financial advice or tell anyone to buy or sell. End with one line: NOTE: what to remember for next run.`;
 
 /** The NOTE: line of an answer, and the answer without it. */
 export function splitNote(text: string): { body: string; note: string | null } {
@@ -357,13 +366,20 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   const hiring = { thisRun: 0 };
   /** One of the day's paid helps (Zero Lux hires and Stoa services share the creator's count a day). */
   const takeHelp = async (h: NonNullable<AgentRecord["hires"]>) => (await d.store.count(`paid-help:${agent.id}:${day}`, 2 * 86400)) <= h.perDay;
-  const hireTools = (): ExtraTool[] => [...zeroLuxTools(), ...stoaTools()];
+  const hireTools = (): ExtraTool[] => [...zeroLuxTools(), ...stoaTools(), ...tensorGridTools()];
   /** Tells the AI what paid help its owner allows, so it knows the hire tools are there to use. */
   const helpLine = () => {
     const h = agent.hires;
-    if (!h || (!d.zerolux && !d.stoa)) return "Paid help: your owner has not turned it on, so you cannot hire agents or buy services.";
-    const where = [d.zerolux ? "hire Zero Lux agents (zerolux_find_agents, zerolux_hire; a hire's answer arrives by your next run)" : "", d.stoa ? "buy Stoa agent services (stoa_find_services, stoa_buy_service; the answer comes back at once)" : ""].filter(Boolean).join(" and ");
-    return `Paid help your owner allows: up to ${h.perDay} a day, at most ${h.maxUsd} USDG each, ${HIRES_PER_RUN} a run. You can ${where}. Each is paid from your own USDG or your owner's credits. Finding what is on offer is free.`;
+    const check = d.tensorgrid ? " TensorGrid's contract check (tensorgrid_contract_check) is free: use it on a token's contract before you buy it." : "";
+    if (!h || (!d.zerolux && !d.stoa && !d.tensorgrid)) return `Paid help: your owner has not turned it on, so you cannot hire agents or buy services.${check}`;
+    const where = [
+      d.zerolux ? "hire Zero Lux agents (zerolux_find_agents, zerolux_hire; a hire's answer arrives by your next run)" : "",
+      d.stoa ? "buy Stoa agent services (stoa_find_services, stoa_buy_service; the answer comes back at once)" : "",
+      d.tensorgrid ? "buy TensorGrid jobs such as market scans, strategy backtests, text and images (tensorgrid_find_jobs, tensorgrid_run; paid from your own USDG, the answer comes back at once with a receipt on chain)" : ""
+    ]
+      .filter(Boolean)
+      .join(", and ");
+    return `Paid help your owner allows: up to ${h.perDay} a day, at most ${h.maxUsd} USDG each, ${HIRES_PER_RUN} a run. You can ${where}. Each is paid from your own USDG or your owner's credits. Finding what is on offer is free.${check}`;
   };
   /**
    * Buying one call of a Stoa agent service, under the same limits: listing them is free. When the agent's wallet can
@@ -467,6 +483,115 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         }
       }
     ];
+  };
+  /**
+   * TensorGrid: its contract check is free for every agent (CONTRACT_CHECKS_PER_DAY a day). Its jobs are paid help:
+   * listing them is free; each run counts against the creator's paid helps and is paid from the agent's own USDG only
+   * (its wallet signs, TensorGrid's relayer settles it), never from the creator's credits. A paid run's receipt is
+   * kept on the agent and listed in its passport file.
+   */
+  const tensorGridTools = (): ExtraTool[] => {
+    const tg = d.tensorgrid;
+    if (!tg) return [];
+    const tools: ExtraTool[] = [
+      {
+        service: "TensorGrid",
+        declaration: {
+          name: "tensorgrid_contract_check",
+          description: `TensorGrid's free check of a verified contract on Robinhood Chain (a token's contract, for example): whether an attacker could take its ETH or its owner or admin role. ${CONTRACT_CHECKS_PER_DAY} a day. Finding nothing is not proof it is safe.`,
+          parameters: { type: "object", properties: { address: { type: "string", description: "The contract's address, 0x..." } }, required: ["address"] }
+        },
+        async run(a) {
+          const address = String(a.address ?? "");
+          if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return "Not checked: give a contract address, 0x followed by 40 hex characters.";
+          if ((await d.store.count(`tg-check:${agent.id}:${day}`, 2 * 86400)) > CONTRACT_CHECKS_PER_DAY) return `Not checked: today's ${CONTRACT_CHECKS_PER_DAY} contract checks are used up.`;
+          return tg.contractCheck(address as Address).catch(() => "Not checked: TensorGrid did not answer.");
+        }
+      }
+    ];
+    const h = agent.hires;
+    if (!h) return tools;
+    const max = parseUnits(h.maxUsd, 6);
+    const buyable = async () => (await tg.models().catch(() => [] as TgModel[])).filter((m) => m.price <= max);
+    tools.push(
+      {
+        service: "TensorGrid",
+        declaration: {
+          name: "tensorgrid_find_jobs",
+          description: `TensorGrid jobs this agent may buy, at most ${h.maxUsd} USDG each: market data (a scan of tracked markets, strategy backtests), text models and image models, with their inputs and price. Free.`,
+          parameters: { type: "object", properties: { query: { type: "string", description: "Optional words for what you need, e.g. 'market scan' or 'backtest'." } } }
+        },
+        async run(a) {
+          const words = String(a.query ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+          const list = await buyable();
+          const score = (m: TgModel) => words.filter((w) => `${m.id} ${m.name} ${m.summary} ${m.category}`.toLowerCase().includes(w)).length;
+          const found = (words.length ? list.filter((m) => score(m) > 0).sort((x, y) => score(y) - score(x)) : list).slice(0, 10);
+          return JSON.stringify({
+            jobs: found.map((m) => ({ id: m.id, name: m.name, kind: m.category, does: m.summary, output: m.output, priceUsdg: tgUsdg(m.price), inputs: m.inputs })),
+            note: `Run one with tensorgrid_run. Each run costs its price from this agent's own USDG, settles on chain with a receipt, and counts as one of the ${h.perDay} paid helps a day. Market data is hypothetical, not financial advice.`
+          });
+        }
+      },
+      {
+        service: "TensorGrid",
+        declaration: {
+          name: "tensorgrid_run",
+          description: `TensorGrid: pay for one run of a job from tensorgrid_find_jobs and return its output. Costs its price (at most ${h.maxUsd} USDG), paid from this agent's own USDG, gasless, with a receipt on chain. Payments cannot be reversed; a run that fails after payment goes back to this agent's TensorGrid credits. Run only when it clearly helps the task.`,
+          parameters: {
+            type: "object",
+            properties: {
+              id: { type: "string", description: "The job's id from tensorgrid_find_jobs, e.g. 'market-scan'." },
+              inputs: { type: "object", description: "The job's inputs by name, e.g. {\"prompt\": \"...\"} or {\"strategy\": \"momentum\", \"markets\": \"ETH,BTC\"}." }
+            },
+            required: ["id"]
+          }
+        },
+        async run(a) {
+          if (hiring.thisRun >= HIRES_PER_RUN) return `Not run: this run already paid for ${HIRES_PER_RUN} helps.`;
+          const model = (await buyable()).find((m) => m.id === String(a.id ?? ""));
+          if (!model) return "Not run: there is no TensorGrid job with that id that this agent may buy.";
+          // Only the job's own inputs, as short strings or numbers.
+          const given = a.inputs && typeof a.inputs === "object" ? (a.inputs as Record<string, unknown>) : {};
+          const inputs: Record<string, unknown> = {};
+          for (const i of model.inputs) {
+            const v = given[i.name];
+            if (typeof v === "string" && v.trim()) inputs[i.name] = v.slice(0, 2000);
+            else if (typeof v === "number" && Number.isFinite(v)) inputs[i.name] = v;
+            else if (Array.isArray(v)) inputs[i.name] = v.slice(0, 5).map((x) => String(x).slice(0, 40)).join(",");
+          }
+          const missing = model.inputs.filter((i) => i.required && inputs[i.name] === undefined).map((i) => i.name);
+          if (missing.length) return `Not run: it needs ${missing.join(", ")}.`;
+          const w = d.ownWallet ? await d.ownWallet.wallet(agent).catch(() => null) : null;
+          if (!w) return "Not run: this agent's wallet key cannot sign payments yet. Its creator can allow it on the agent's card.";
+          if ((await d.balanceOf(USDG, agent.account).catch(() => 0n)) < model.price) return `Not run: this agent holds less than ${tgUsdg(model.price)} USDG.`;
+          if (!(await takeHelp(h))) return `Not run: today's ${h.perDay} paid helps are used up.`;
+          hiring.thisRun++;
+          const failed = (e: unknown): TgRunResult => ({ status: "failed", reason: (e as Error).message.slice(0, 160), paid: false });
+          let r = await tg.run(model, inputs, w, max).catch(failed);
+          if (r.status === "failed" && r.notReady && (await d.ownWallet!.setup(agent).catch(() => false))) r = await tg.run(model, inputs, w, max).catch(failed);
+          if (r.status === "done") {
+            rec.txs.push(r.receipt.paymentTx);
+            rec.calls.push({ service: "TensorGrid", tool: "tensorgrid_run", at: d.now(), ok: true, fingerprint: fingerprint(r.output) });
+            agent.tgReceipts = [r.receipt, ...(agent.tgReceipts ?? [])].slice(0, RECEIPTS_KEPT);
+            // Kept at once, so a run that stops later cannot lose a paid receipt.
+            const fresh = await d.store.get(agent.id).catch(() => null);
+            if (fresh) await d.store.save({ ...fresh, tgReceipts: agent.tgReceipts }).catch(() => undefined);
+            await note(`Paid ${tgUsdg(r.paid)} USDG from its own wallet for TensorGrid job ${model.name}${r.receipt.leaf ? ", with a receipt on chain" : ""}.`, r.receipt.paymentTx);
+            if (d.venin && (await d.venin(`tensorgrid/${model.id}.md`, r.output).catch(() => ({ planted: 0 }))).planted > 0)
+              return `${model.name} answered, but Venin found planted instructions in the answer, so it is not passed on.`;
+            return `${model.name} (TensorGrid job ${model.id}) answered:\n${r.output}`;
+          }
+          if (r.paid) {
+            if (r.tx) rec.txs.push(r.tx);
+            await note(`Paid for TensorGrid job ${model.name}, but it did not finish: ${r.reason}`, r.tx);
+            return `Paid, but no answer: ${r.reason}`;
+          }
+          await note(`Could not run TensorGrid job ${model.name}: ${r.reason}`);
+          return `Not run: ${r.reason}`;
+        }
+      }
+    );
+    return tools;
   };
   const zeroLuxTools = (): ExtraTool[] => {
     const h = agent.hires;

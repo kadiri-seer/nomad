@@ -10,6 +10,7 @@ import { USDG } from "@/lib/accounts/chain";
 import { accountClient, fmtUsdg, publicClient, rememberTokens, type Call } from "@/lib/accounts/client";
 import { BORROW_CAPS, BORROW_OFF, borrowAction, VAULT_ABI } from "@/lib/longbow/shared";
 import { passportPage } from "@/lib/erc8004/shared";
+import { receiptCheckUrl } from "@/lib/tensorgrid/shared";
 import { BOND_TOPUP_USD, REWARD_MAX_ZENI, tokyoAction, type TokyoRecord } from "@/lib/tokyo/shared";
 import { RAETO_MODELS, raetoAiAction } from "@/lib/raeto/shared";
 import { BureauLine } from "../BureauLine";
@@ -58,6 +59,8 @@ type AgentView = {
   sessionLongbow?: boolean;
   /** Its open Longbow loan, if any. */
   loan?: { symbol: string };
+  /** Receipts of the TensorGrid jobs it paid for, newest first. */
+  tgReceipts?: { model: string; usdg: string; leaf: string | null; paymentTx: string; at: number }[];
 };
 
 /** The hire limits a creator can pick: hires a day, and the most per hire in USDG. */
@@ -318,6 +321,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       </div>
       <code className="acct-address">{agent.account}</code>
       <Passport client={client} agent={agent} onChanged={onChanged} />
+      <TensorGridLine agent={agent} />
       <PortfolioView client={client} agentId={agent.id} hasPositions={positions.length > 0} />
       <div className="acct-grid2">
         <input className="acct-input" aria-label="Amount to fund, in USDG" value={fund} inputMode="decimal" onChange={(e) => setFund(e.target.value.replace(/[^0-9.]/g, "").slice(0, 10))} />
@@ -375,19 +379,19 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       </label>
       {agent.hires && (
         <p className="acct-small">
-          During its runs it can hire agents on Zero Lux and buy calls of Stoa&apos;s agent services, within these limits.{" "}
+          During its runs it can hire agents on Zero Lux, buy calls of Stoa&apos;s agent services and run TensorGrid jobs (market scans, backtests, text and images), within these limits.{" "}
           {agent.sessionSigns
-            ? "A Stoa call is paid from its own wallet's USDG when it has enough, gaslessly: Nomad's wallet sends it and pays the gas. Otherwise, and for Zero Lux hires, it comes out of your credits."
-            : "Each comes out of your credits."}{" "}
+            ? "A Stoa call is paid from its own wallet's USDG when it has enough, gaslessly; otherwise, and for Zero Lux hires, it comes out of your credits. TensorGrid jobs are paid only from its own wallet, gaslessly, each with a receipt on chain."
+            : "Each comes out of your credits. TensorGrid jobs need its wallet to pay, below."}{" "}
           If nothing was paid, the credits come back; a payment that went through cannot be undone.
         </p>
       )}
       {agent.hires && !agent.sessionSigns && (
         <div className="acct-stack">
           <button type="button" className="acct-secondary" onClick={letPay} disabled={busy}>
-            Pay Stoa calls from its wallet
+            Pay from its wallet
           </button>
-          <p className="acct-small">Its own USDG pays instead of your credits. This lets Nomad&apos;s runner key also sign payments for its wallet, which Nomad uses only for Stoa calls within these limits. You sign twice; nothing is sent.</p>
+          <p className="acct-small">Its own USDG pays for Stoa calls and TensorGrid jobs instead of your credits. This lets Nomad&apos;s runner key also sign payments for its wallet, which Nomad uses only for those, within these limits. You sign twice; nothing is sent.</p>
         </div>
       )}
       {agent.template !== "trader" && <Instructions client={client} agent={agent} />}
@@ -680,6 +684,24 @@ function Passport({ client, agent, onChanged }: { client: Client; agent: AgentVi
       </button>
       <p className="acct-small">An ERC-8004 identity on Robinhood Chain, owned by its own wallet, so other apps can find it and its record. {agent.sessionRegistry ? "" : "You sign once to let its key register it. "}The gas comes from your credits.</p>
     </div>
+  );
+}
+
+/** The TensorGrid jobs it paid for: how many, the newest, and its receipt anyone can check. */
+function TensorGridLine({ agent }: { agent: AgentView }) {
+  const r = agent.tgReceipts ?? [];
+  if (!r.length) return null;
+  const last = r[0];
+  return (
+    <p className="acct-small">
+      TensorGrid: {r.length} paid {r.length === 1 ? "job" : "jobs"}, the latest {last.model} for {last.usdg} USDG ({ago(last.at)}).{" "}
+      {last.leaf && (
+        <a href={receiptCheckUrl(last.leaf)} target="_blank" rel="noopener noreferrer">
+          Check its receipt
+        </a>
+      )}
+      {agent.passport ? " Receipts are listed in its on-chain identity." : ""}
+    </p>
   );
 }
 

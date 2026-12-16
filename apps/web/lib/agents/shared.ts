@@ -6,6 +6,7 @@
  * Nomad account), so the creator can always withdraw. Nomad's runner holds a session key for it, installed by a
  * signature the creator gives once when creating the agent, that can only approve tokens and swap on Stoa.
  */
+import type { TgReceipt } from "../tensorgrid/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import type { TokyoRecord } from "../tokyo/shared";
 
@@ -216,6 +217,8 @@ export type AgentRecord = {
   tokyo?: TokyoRecord;
   /** Its ERC-8004 identity on Robinhood Chain, once registered, and tries so far while it is not. */
   passport?: { id: string; tx: Hex; at: number };
+  /** Its paid TensorGrid runs, newest first (at most RECEIPTS_KEPT): listed in its passport file so they move with it. */
+  tgReceipts?: TgReceipt[];
   passportTries?: number;
   /** Its open loan on Longbow (set by its runs): the market, read back from Morpho Blue when it was opened. */
   loan?: LoanRecord;
