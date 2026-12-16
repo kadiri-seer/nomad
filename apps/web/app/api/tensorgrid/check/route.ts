@@ -112,6 +112,12 @@ export async function GET(req: Request) {
     const signature = await throwaway.signMessage({ message: nb.message });
     const token = ((await call("/api/v1/auth/verify", { method: "POST", body: { nonce: nb.nonce, signature, message: nb.message } })).body as { token?: string })?.token;
     if (!token) return json({ ...out, error: "sign-in failed" });
+    if (tx === "0x" + "0".repeat(64)) {
+      const a = await call("/api/v1/account/deposit-address", { token });
+      out.depositAddress = { status: a.status, body: scrub(a.body) };
+      await call("/api/v1/auth/sessions", { method: "DELETE", token });
+      return json(out);
+    }
     const d = await call("/api/v1/account/deposits", { method: "POST", body: { tx_hash: tx }, token });
     out.claim = { status: d.status, body: scrub(d.body) };
     out.deposit = scrub(((await call("/api/v1/account", { token })).body as { deposit?: unknown })?.deposit);
