@@ -102,6 +102,23 @@ export async function GET(req: Request) {
     return json(out);
   }
 
+  // ?claim=<tx hash>: sign the throwaway in and hand TensorGrid the deposit's hash, to read its answer (moves nothing).
+  if (q.get("claim")) {
+    const tx = q.get("claim")!;
+    if (!/^0x[0-9a-fA-F]{64}$/.test(tx)) return json({ error: "bad hash" }, 400);
+    const n = await call("/api/v1/auth/nonce", { method: "POST", body: { address: throwaway.address } });
+    const nb = n.body as { nonce?: string; message?: string };
+    if (!nb?.nonce || !nb.message) return json({ ...out, nonce: n });
+    const signature = await throwaway.signMessage({ message: nb.message });
+    const token = ((await call("/api/v1/auth/verify", { method: "POST", body: { nonce: nb.nonce, signature, message: nb.message } })).body as { token?: string })?.token;
+    if (!token) return json({ ...out, error: "sign-in failed" });
+    const d = await call("/api/v1/account/deposits", { method: "POST", body: { tx_hash: tx }, token });
+    out.claim = { status: d.status, body: scrub(d.body) };
+    out.deposit = scrub(((await call("/api/v1/account", { token })).body as { deposit?: unknown })?.deposit);
+    await call("/api/v1/auth/sessions", { method: "DELETE", token });
+    return json(out);
+  }
+
   if (q.get("signin") === "1") {
     out.ownerSignIn = await signIn(throwaway as unknown as Signer);
     // A team agent's runner key (a session key, not the wallet's owner), sign-in only.
