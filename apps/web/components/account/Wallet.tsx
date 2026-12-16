@@ -21,6 +21,8 @@ export function SendSheet({
   holdings,
   start,
   agentWallets,
+  loading = false,
+  onRetry,
   onClose,
   onConfirm
 }: {
@@ -28,6 +30,9 @@ export function SendSheet({
   holdings: Holding[];
   start?: Holding["token"];
   agentWallets: Address[];
+  /** The USDG and $NOMAD balances haven't been read yet: no "You have 0" until they are. */
+  loading?: boolean;
+  onRetry?: () => void;
   onClose: () => void;
   onConfirm: (c: Confirm) => void;
 }) {
@@ -61,8 +66,19 @@ export function SendSheet({
       .catch(() => undefined);
   }, [dest, toAgent]);
 
+  // Read the balance again when Send opens while it is still unknown.
+  useEffect(() => {
+    if (!loading || !onRetry) return;
+    onRetry();
+    const t = setInterval(onRetry, 5_000);
+    return () => clearInterval(t);
+  }, [loading, onRetry]);
+
+  const unknown = loading && h && (h.token === USDG || h.token === NOMAD);
   const problem = !h
     ? "Nothing to send yet."
+    : unknown
+      ? "Reading your balance. One moment."
     : value <= 0n
       ? "Enter an amount."
       : value > h.amount
@@ -101,7 +117,7 @@ export function SendSheet({
         <select value={token} onChange={(e) => setToken(e.target.value)}>
           {holdings.map((x) => (
             <option key={String(x.token)} value={String(x.token)}>
-              {x.symbol} (you have {fmt(x)})
+              {x.symbol} {loading && (x.token === USDG || x.token === NOMAD) ? "(reading balance)" : `(you have ${fmt(x)})`}
             </option>
           ))}
         </select>
@@ -110,7 +126,7 @@ export function SendSheet({
         <span>Amount</span>
         <div className="acct-grid2">
           <input className="acct-input" value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, "").slice(0, 24))} />
-          <button type="button" className="acct-secondary" onClick={() => h && setAmount(formatUnits(h.amount, h.decimals))} disabled={!h}>
+          <button type="button" className="acct-secondary" onClick={() => h && setAmount(formatUnits(h.amount, h.decimals))} disabled={!h || !!unknown}>
             Max
           </button>
         </div>

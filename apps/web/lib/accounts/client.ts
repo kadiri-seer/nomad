@@ -3,7 +3,7 @@
  * Privy keeps behind their Google sign-in), sending its operations through Nomad's bundler route with gas from
  * NomadPaymaster, balances, Stoa quotes and the calls for each action. Runs in the browser.
  */
-import { createPublicClient, encodeFunctionData, erc20Abi, formatUnits, http, parseUnits, getTypesForEIP712Domain, toHex, type Address, type EIP1193Provider, type Hex, type TypedDataDomain } from "viem";
+import { createPublicClient, encodeFunctionData, erc20Abi, fallback, formatUnits, http, parseUnits, getTypesForEIP712Domain, toHex, type Address, type EIP1193Provider, type Hex, type TypedDataDomain } from "viem";
 import { toAccount } from "viem/accounts";
 import { createBundlerClient, createPaymasterClient } from "viem/account-abstraction";
 import { toModularAccountV2 } from "@alchemy/smart-accounts";
@@ -19,7 +19,14 @@ export const robinhood = {
   blockExplorers: { default: { name: "Blockscout", url: "https://robinhoodchain.blockscout.com" } }
 } as const;
 
-export const publicClient = createPublicClient({ chain: robinhood, transport: http(PUBLIC_RPC) });
+/**
+ * Reads go to Robinhood Chain's public RPC first; in the browser, when that fails (a network that blocks it, a rate
+ * limit), they go through Nomad's read-only route instead, so a balance never reads as 0 just because the RPC was out.
+ */
+export const publicClient = createPublicClient({
+  chain: robinhood,
+  transport: typeof window === "undefined" ? http(PUBLIC_RPC) : fallback([http(PUBLIC_RPC, { retryCount: 1, timeout: 8_000 }), http("/api/account/rpc", { retryCount: 2 })])
+});
 
 export type Call = { to: Address; data: Hex; value?: bigint };
 
@@ -91,8 +98,9 @@ export async function send(client: Awaited<ReturnType<typeof accountClient>>, ca
   return { userOpHash, txHash: receipt.receipt.transactionHash };
 }
 
+/** The account's $NOMAD and USDG. Throws when the chain can't be read: a failed read is never shown as 0. */
 export async function balances(address: Address) {
-  const read = (token: Address) => publicClient.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [address] }).catch(() => 0n);
+  const read = (token: Address) => publicClient.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [address] });
   const [nomad, usdg] = await Promise.all([read(NOMAD), read(USDG)]);
   return { nomad, usdg };
 }

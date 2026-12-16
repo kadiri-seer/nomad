@@ -162,6 +162,8 @@ function Shell({ children, right }: { children: React.ReactNode; right?: React.R
 function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) {
   const address = client.account.address as Address;
   const [bal, setBal] = useState<{ nomad: bigint; usdg: bigint } | null>(null);
+  // True while the last balance read failed: the page says so instead of showing a stale or zero balance.
+  const [balFailed, setBalFailed] = useState(false);
   const [credits, setCredits] = useState<string | null>(null);
   const [price, setPrice] = useState<number | null>(null); // dollars per 1 $NOMAD
   const [view, setView] = useState<"home" | "create">("home");
@@ -215,10 +217,13 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
   const refresh = useCallback(async () => {
     // Balances and credits load side by side; each shows as soon as it arrives.
     await Promise.all([
-      balances(address).then((b) => {
-        setBal(b);
-        writeSnapshot({ address, nomad: fmtNomad(b.nomad), usdg: fmtUsdg(b.usdg) });
-      }),
+      balances(address)
+        .then((b) => {
+          setBal(b);
+          setBalFailed(false);
+          writeSnapshot({ address, nomad: fmtNomad(b.nomad), usdg: fmtUsdg(b.usdg) });
+        })
+        .catch(() => setBalFailed(true)),
       fetch(`/api/account/credits?account=${address}`, { cache: "no-store" })
         .then(async (r) => {
           const j = await r.json();
@@ -280,6 +285,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
             <div className="acct-sub-dark">
               {bal ? `${usdOf(bal.nomad)}${usdOf(bal.nomad) ? " · " : ""}USDG ${fmtUsdg(bal.usdg)}` : snap ? `${snap.usd}${snap.usd ? " · " : ""}USDG ${snap.usdg}` : ""}
             </div>
+            {balFailed && <div className="acct-sub-dark">{bal ? "Couldn't refresh your balance. Retrying." : "Couldn't read your balance yet. Retrying."}</div>}
             <div className="acct-row">
               <button type="button" className="acct-lime" onClick={() => setSheet("buy")}>Get $NOMAD</button>
               <button type="button" className="acct-outline-dark" onClick={() => setSheet("funds")}>Add funds</button>
@@ -371,6 +377,8 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
             { token: NOMAD, symbol: "$NOMAD", decimals: 18, amount: bal?.nomad ?? 0n },
             ...others
           ]}
+          loading={!bal}
+          onRetry={refresh}
           start={sendStart}
           agentWallets={agentWallets}
           onClose={() => setSheet(null)}
