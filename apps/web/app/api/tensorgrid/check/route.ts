@@ -6,11 +6,14 @@
  */
 import { toModularAccountV2 } from "@alchemy/smart-accounts";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import type { Address, Hex } from "viem";
+import { createWalletClient, erc20Abi, getAddress, http, keccak256, toHex, type Address, type Hex } from "viem";
+import { robinhood } from "@/lib/accounts/client";
+import { PUBLIC_RPC, USDG } from "@/lib/accounts/chain";
+import { USDG_3009_BYTES_ABI } from "@/lib/server/stoa-services";
+import { idlexPayer, sessionSigner } from "@/lib/server/runner-keys";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { agentEnv, signingAllowed } from "@/lib/server/agent-api";
 import { serverClient } from "@/lib/server/agent-exec";
-import { sessionSigner } from "@/lib/server/runner-keys";
 import { REVIEWERS } from "@/lib/bounties/list";
 
 export const dynamic = "force-dynamic";
@@ -111,6 +114,42 @@ export async function GET(req: Request) {
     return json(out);
   }
 
+  // ?deposit=1, once ever (Kadiri approved it on Dec 16, 2026): Nomad's Idlex payer sends 0.01 USDG to the throwaway,
+  // the throwaway signs a USDG TransferWithAuthorization (ERC-1271) of it to TensorGrid's deposit address, and the
+  // Idlex payer sends that, paying the gas. Does TensorGrid's watcher count it for the throwaway?
+  if (q.get("deposit") === "1") {
+    const TEST = 10_000n;
+    const PAY_TO = getAddress("0x787b6dDE608ce1AF50789b39825234E398715b51");
+    if (!(await env.store.lock("tensorgrid-deposit-test", 90 * 86_400))) return json({ ...out, error: "This test already ran." }, 409);
+    const payer = idlexPayer(env.secret);
+    const wallet = createWalletClient({ account: payer, chain: robinhood, transport: http(PUBLIC_RPC) });
+    const bal = (a: Address) => client.readContract({ address: USDG, abi: erc20Abi, functionName: "balanceOf", args: [a] });
+    try {
+      if ((await bal(throwaway.address)) < TEST) {
+        const fund = await wallet.writeContract({ address: USDG, abi: erc20Abi, functionName: "transfer", args: [throwaway.address, TEST] });
+        const r = await client.waitForTransactionReceipt({ hash: fund, timeout: 60_000 });
+        out.fundTx = { hash: fund, status: r.status };
+      }
+      const nonce = keccak256(toHex(`nomad-tensorgrid-deposit-test-${Date.now()}`));
+      const message = { from: throwaway.address, to: PAY_TO, value: TEST, validAfter: 0n, validBefore: BigInt(Math.floor(Date.now() / 1000) + 3600), nonce };
+      const signature = await throwaway.signTypedData({
+        domain: { name: "Global Dollar", version: "1", chainId: 4663, verifyingContract: USDG },
+        types: { TransferWithAuthorization: [{ name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }] },
+        primaryType: "TransferWithAuthorization",
+        message
+      });
+      const hash = await wallet.writeContract({ address: USDG, abi: USDG_3009_BYTES_ABI, functionName: "transferWithAuthorization", args: [message.from, message.to, message.value, message.validAfter, message.validBefore, message.nonce, signature] });
+      const r = await client.waitForTransactionReceipt({ hash, timeout: 60_000 });
+      out.depositTx = { hash, status: r.status, block: Number(r.blockNumber) };
+      out.throwawayUsdgAfter = String(await bal(throwaway.address));
+    } catch (e) {
+      out.error = (e as Error).message.slice(0, 300);
+      // Nothing reached TensorGrid: let the test run again (funding is skipped once the throwaway holds the USDG).
+      if (!out.depositTx) await env.store.unlock("tensorgrid-deposit-test");
+    }
+    return json(out);
+  }
+
   if (q.get("pay") === "1") {
     const model = q.get("model") ?? "flux-schnell";
     const inputs = model === "market-scan" ? {} : { prompt: "a small blue square" };
@@ -119,5 +158,5 @@ export async function GET(req: Request) {
     out.plainKeyPayment = await verifyPayment(privateKeyToAccount(generatePrivateKey()) as unknown as Signer, model, inputs);
     return json(out);
   }
-  return json({ ...out, use: "?signin=1, ?pay=1[&model=], ?contract=0x…" });
+  return json({ ...out, use: "?signin=1, ?pay=1[&model=], ?contract=0x…, ?deposit=1 (once)" });
 }
