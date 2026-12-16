@@ -3,7 +3,7 @@
  * (blocked networks, rate limits): balances, token details, code and receipts. Nothing here can send anything.
  */
 import { bundlerCall, json, rateLimited } from "@/lib/server/account-routes";
-import { PUBLIC_RPC } from "@/lib/accounts/chain";
+import { PUBLIC_RPC, USDG } from "@/lib/accounts/chain";
 
 export const dynamic = "force-dynamic";
 
@@ -49,4 +49,15 @@ export async function POST(req: Request) {
     console.error("account-rpc", (e as Error).message);
     return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "The chain did not answer. Try again." } });
   }
+}
+
+/** GET ?usdg=0x…: one account's USDG through the same route, to check the backup path end to end. */
+export async function GET(req: Request) {
+  const a = new URL(req.url).searchParams.get("usdg") ?? "";
+  if (!/^0x[0-9a-fA-F]{40}$/.test(a)) return json({ error: "Pass ?usdg=0x…" }, 400);
+  if (await rateLimited(req, "account-rpc", 300)) return json({ error: "Too many requests. Wait a minute." }, 429);
+  const data = `0x70a08231${a.slice(2).toLowerCase().padStart(64, "0")}`;
+  const r = await upstream("eth_call", [{ to: USDG, data }, "latest"]).catch((e: Error) => ({ error: { code: -1, message: e.message.slice(0, 80) } }));
+  if ("error" in r && r.error) return json({ error: r.error.message }, 502);
+  return json({ account: a, usdg: Number(BigInt(String((r as { result: string }).result))) / 1e6 });
 }
