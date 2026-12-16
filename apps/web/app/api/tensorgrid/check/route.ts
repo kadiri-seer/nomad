@@ -173,6 +173,66 @@ export async function GET(req: Request) {
     return json(out);
   }
 
+  // ?settle=1, once ever (Kadiri approved it on Dec 16, 2026): Nomad's Idlex payer sends the throwaway 0.01 USDG, and
+  // the throwaway pays TensorGrid 0.0033 USDG for one image with a smart-wallet (ERC-1271) signature, settled by
+  // TensorGrid's relayer. Shows a smart-wallet payment really settles.
+  if (q.get("settle") === "1") {
+    const FUND = 10_000n;
+    if (!(await env.store.lock("tensorgrid-settle-test", 90 * 86_400))) return json({ ...out, error: "This test already ran." }, 409);
+    const payer = idlexPayer(env.secret);
+    const wallet = createWalletClient({ account: payer, chain: robinhood, transport: http(PUBLIC_RPC) });
+    const bal = (a: Address) => client.readContract({ address: USDG, abi: erc20Abi, functionName: "balanceOf", args: [a] });
+    const inputs = { prompt: "a small blue square on a white background" };
+    try {
+      if ((await bal(throwaway.address)) < 3_300n) {
+        const fund = await wallet.writeContract({ address: USDG, abi: erc20Abi, functionName: "transfer", args: [throwaway.address, FUND] });
+        const r = await client.waitForTransactionReceipt({ hash: fund, timeout: 60_000 });
+        out.fundTx = { hash: fund, status: r.status };
+      }
+      const qr = await call("/api/v1/x402/flux-schnell", { method: "POST", body: { payer: throwaway.address, ...inputs } });
+      const offer = (qr.body as { accepts?: { scheme?: string; network?: string; asset?: string; maxAmountRequired?: string; extra?: { quote_id?: string; quote_token?: string; typed_data?: { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: Record<string, unknown> } } }[] })?.accepts?.find(
+        (a) => a.scheme === "exact" && String(a.asset ?? "").toLowerCase() === USDG.toLowerCase() && a.extra?.typed_data
+      );
+      if (!offer?.extra?.typed_data) throw new Error(`no exact quote (${qr.status})`);
+      if (BigInt(offer.maxAmountRequired ?? "0") > 5_000n) throw new Error(`price ${offer.maxAmountRequired} is above the approved 0.0033 USDG`);
+      const td = offer.extra.typed_data;
+      const { EIP712Domain: _drop, ...types } = td.types as Record<string, unknown>;
+      const m = td.message;
+      const signature = await throwaway.signTypedData({
+        domain: { ...td.domain, chainId: Number(td.domain.chainId) },
+        types,
+        primaryType: td.primaryType,
+        message: { ...m, value: BigInt(String(m.value)), validAfter: BigInt(String(m.validAfter)), validBefore: BigInt(String(m.validBefore)) }
+      } as never);
+      const payment = Buffer.from(JSON.stringify({ x402Version: 1, scheme: "exact", network: offer.network, payload: { authorization: m, signature, quote_token: offer.extra.quote_token } })).toString("base64");
+      out.paymentSent = true;
+      const r = await fetch(`${TG}/api/v1/x402/flux-schnell`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "X-PAYMENT": payment, "Idempotency-Key": `nomad-settle-${offer.extra.quote_id ?? Date.now()}` },
+        body: JSON.stringify({ payer: throwaway.address, ...inputs }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(90_000)
+      });
+      const settledHeader = r.headers.get("x-payment-response");
+      const job = (await r.json().catch(() => null)) as { status?: string; job_id?: string; receipt?: { leaf?: string; anchor_tx?: string }; error?: string; message?: string } | null;
+      out.run = {
+        status: r.status,
+        jobStatus: job?.status,
+        jobId: job?.job_id,
+        receiptLeaf: job?.receipt?.leaf,
+        error: job?.error,
+        message: job?.message?.slice(0, 300),
+        settlement: settledHeader ? JSON.parse(Buffer.from(settledHeader, "base64").toString()) : null
+      };
+      out.throwawayUsdgAfter = String(await bal(throwaway.address));
+    } catch (e) {
+      out.error = (e as Error).message.slice(0, 300);
+      // Only before a signed payment went out: never risk paying twice.
+      if (!out.paymentSent) await env.store.unlock("tensorgrid-settle-test");
+    }
+    return json(out);
+  }
+
   if (q.get("pay") === "1") {
     const model = q.get("model") ?? "flux-schnell";
     const inputs = model === "market-scan" ? {} : { prompt: "a small blue square" };
