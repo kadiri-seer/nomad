@@ -398,6 +398,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
           <li key={i}>
             <span className="acct-small">{ago(m.at)}</span>
             <span style={m.report ? { whiteSpace: "pre-line" } : undefined}>{m.text}</span>
+            {m.viaNomad && <span className="acct-small">AI: Nomad&apos;s, not Raeto</span>}
             {m.tx && (
               <a href={`https://robinhoodchain.blockscout.com/tx/${m.tx as Hex}`} target="_blank" rel="noopener noreferrer" className="acct-small">
                 Transaction

@@ -1367,6 +1367,15 @@ describe("an agent's AI through Raeto", () => {
       throw new Error("Raeto is not connected. Connect it on your account page.");
     };
     const lines = await runAgent(h2.d, agent({ raeto: { model: "raeto/auto" } } as Partial<AgentRecord>));
-    expect(lines[0]).toBe("Its AI could not run through Raeto (Raeto is not connected. Connect it on your account page.), so Nomad's AI ran it, charged to your credits.");
+    expect(lines[0]).toBe("This run's AI went through Nomad, not Raeto (Raeto is not connected. Connect it on your account page.), and was charged to your credits.");
+    // Each such run says so, its moves are marked, and its record names the AI that ran it.
+    const again = await runAgent(h2.d, (await h2.store.get("7"))!);
+    expect(again[0]).toMatch(/^This run's AI went through Nomad, not Raeto/);
+    const moves = await h2.store.moves("7", 20);
+    expect(moves.length).toBeGreaterThan(0);
+    expect(moves.every((m) => m.viaNomad)).toBe(true);
+    expect((await h2.store.runs("7", 1))[0].ai).toEqual({ via: "nomad", model: "raeto/auto", why: "Raeto is not connected. Connect it on your account page." });
+    expect((await h.store.runs("7", 1))[0].ai).toEqual({ via: "raeto", model: "raeto/auto" });
+    expect((await h.store.moves("7", 20)).some((m) => m.viaNomad)).toBe(false);
   });
 });

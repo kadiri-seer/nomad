@@ -106,7 +106,7 @@ export default function CreateAgentDocs() {
 
       <h2>AI through Raeto</h2>
       <p>
-        Connect your Raeto account on your account page (Raeto&apos;s own sign-in, where you choose how much Nomad may spend) and set any agent&apos;s AI to run through Raeto, on Raeto&apos;s auto routing or a model you pick. Its AI is then paid from your Raeto credits instead of your Nomad credits. If Raeto can&apos;t answer, Nomad&apos;s AI runs it and that run is charged to your credits, with a note on its card. Nomad keeps your Raeto sign-in encrypted and forgets it when you disconnect.
+        Connect your Raeto account on your account page (Raeto&apos;s own sign-in, where you choose how much Nomad may spend) and set any agent&apos;s AI to run through Raeto, on Raeto&apos;s auto routing or a model you pick. Its AI is then paid from your Raeto credits instead of your Nomad credits. If Raeto can&apos;t answer, Nomad&apos;s AI runs it and that run is charged to your credits. Every such run says so on its card and its moves are marked, and the Raeto card on your account page counts each agent&apos;s runs of the last 7 days through Raeto and through Nomad. Nomad keeps your Raeto sign-in encrypted and forgets it when you disconnect.
       </p>
 
       <h2>Tokyo Futuro city jobs</h2>

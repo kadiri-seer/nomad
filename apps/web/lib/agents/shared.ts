@@ -141,7 +141,16 @@ export type LoanRecord = {
 export type Position = { token: Address; symbol: string; decimals: number; amount: string; costMicros: string; boughtAt: number };
 
 /** One thing an agent did. `trade` marks a trade made off Robinhood Chain (Hyperliquid), `link` where to see it. */
-export type Move = { at: number; text: string; tx?: Hex; report?: boolean; trade?: boolean; link?: string };
+export type Move = {
+  at: number;
+  text: string;
+  tx?: Hex;
+  report?: boolean;
+  trade?: boolean;
+  link?: string;
+  /** Written by a run of an agent set to Raeto whose AI went through Nomad's instead (Raeto could not be used). */
+  viaNomad?: boolean;
+};
 
 /**
  * One call a run made to an outside service: which service and tool, when, whether it answered, and a fingerprint
@@ -165,6 +174,8 @@ export type RunRecord = {
   bounty?: string;
   /** What the AI's answers cost this run, charged to the creator's credits (micro-USD). */
   aiCostMicros?: number;
+  /** For an agent set to Raeto: whether this run's AI went through Raeto, or fell back to Nomad's and why. */
+  ai?: { via: "raeto" | "nomad"; model: string; why?: string };
 };
 export const RUNS_KEPT = 50;
 

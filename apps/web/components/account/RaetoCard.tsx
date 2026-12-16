@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { raetoMessage, RAETO_MODELS, type RaetoAction } from "@/lib/raeto/shared";
 import type { Client } from "./types";
 
-type Status = { ready: boolean; open?: boolean; linked?: boolean; broken?: boolean; balanceUsd?: number | null; agents?: { id: string; name: string; model: string }[] };
+type Status = { ready: boolean; open?: boolean; linked?: boolean; broken?: boolean; balanceUsd?: number | null; agents?: { id: string; name: string; model: string; runs: number; viaNomad: number }[] };
 const modelLabel = (id: string) => RAETO_MODELS.find((m) => m.id === id)?.label ?? id;
 
 export function RaetoCard({ client, account }: { client: Client; account: string }) {
@@ -79,12 +79,22 @@ export function RaetoCard({ client, account }: { client: Client; account: string
             </div>
           )}
           {(s.agents ?? []).length ? (
-            (s.agents ?? []).map((a) => (
-              <div className="acct-between" key={a.id}>
-                <span className="acct-small">{a.name}</span>
-                <span className="acct-small">{modelLabel(a.model)}</span>
-              </div>
-            ))
+            <>
+              {(s.agents ?? []).map((a) => (
+                <div key={a.id}>
+                  <div className="acct-between">
+                    <span className="acct-small">{a.name}</span>
+                    <span className="acct-small">{modelLabel(a.model)}</span>
+                  </div>
+                  {a.runs > 0 && (
+                    <p className="acct-small">
+                      Last 7 days: {a.runs - a.viaNomad} of {a.runs} {a.runs === 1 ? "run" : "runs"} through Raeto
+                      {a.viaNomad ? `, ${a.viaNomad} through Nomad's AI (charged to your credits)` : ""}.
+                    </p>
+                  )}
+                </div>
+              ))}
+            </>
           ) : (
             <p className="acct-small">No agent uses it yet. Pick it under AI on an agent&apos;s card.</p>
           )}

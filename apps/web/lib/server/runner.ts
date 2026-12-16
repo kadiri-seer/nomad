@@ -329,12 +329,15 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   const lines: string[] = [];
   const aiAtStart = d.ai?.spentMicros?.() ?? 0;
   const rec: RunRecord = { id: `${agent.id}-${now}`, agentId: agent.id, startedAt: now, endedAt: now, calls: [], lines, txs: [] };
+  if (agent.raeto) rec.ai = raetoProblem ? { via: "nomad", model: agent.raeto.model, why: raetoProblem } : { via: "raeto", model: agent.raeto.model };
+  // Every move of a run that fell back to Nomad's AI says so, so its creator sees which runs Nomad paid for.
+  const viaNomad = rec.ai?.via === "nomad";
   const note = async (text: string, tx?: Hex) => {
     lines.push(text);
     if (tx) rec.txs.push(tx);
-    await d.store.addMove(agent.id, { at: now, text, ...(tx ? { tx } : {}) });
+    await d.store.addMove(agent.id, { at: now, text, ...(tx ? { tx } : {}), ...(viaNomad ? { viaNomad: true } : {}) });
   };
-  if (raetoProblem && (await d.store.lock(`raeto-off:${agent.id}:${new Date(now).toISOString().slice(0, 10)}`, 86_400))) await note(`Its AI could not run through Raeto (${raetoProblem}), so Nomad's AI ran it, charged to your credits.`);
+  if (raetoProblem) await note(`This run's AI went through Nomad, not Raeto (${raetoProblem}), and was charged to your credits.`);
   /** Adds an AI answer's tool calls and model to the run's record. */
   const track = (r: { calls?: ToolCallRecord[]; model?: string | null } | null) => {
     if (!r) return;

@@ -17,7 +17,7 @@ This follows Raeto's documentation (raeto.cc/developers), read Dec 15, 2026. Rae
 
 ## Nomad's hosted agents
 
-A creator can connect their Raeto account on their Nomad account page (Raeto's own sign-in, where they choose how much Nomad may spend) and set any of their agents to run its AI through Raeto, on Raeto's auto routing or a model they pick. That agent's AI is then paid from their Raeto credits instead of their Nomad credits. If Raeto can't answer (not connected, out of credits, or over the limit), Nomad's own AI runs the agent and that run is charged to their Nomad credits, with a note on its card. Disconnecting puts every agent back on Nomad's AI.
+A creator can connect their Raeto account on their Nomad account page (Raeto's own sign-in, where they choose how much Nomad may spend) and set any of their agents to run its AI through Raeto, on Raeto's auto routing or a model they pick. That agent's AI is then paid from their Raeto credits instead of their Nomad credits. If Raeto can't answer (not connected, out of credits, or over the limit), Nomad's own AI runs the agent and that run is charged to their Nomad credits. Every such run says so on its card, each of its moves is marked "AI: Nomad's, not Raeto", its run record names the AI that ran it, and the Raeto card on the account page counts, for each agent, how many of its runs in the last 7 days went through Raeto and how many through Nomad. Disconnecting puts every agent back on Nomad's AI.
 
 ## Checked
 

@@ -23,7 +23,17 @@ export async function GET(req: Request) {
   const owner = getAddress(account);
   const raeto = raetoAccounts({ redis: env.redis, secret: env.secret });
   const [status, agents, client] = await Promise.all([raeto.status(owner), env.store.ofOwner(owner), raeto.client(raeto.redirectFor(process.env.NOMAD_SITE_URL?.trim() || WEBSITE))]);
-  return json({ ready: true, open: client.ok, ...(client.ok ? {} : { closedWhy: client.error }), ...status, agents: agents.filter((a) => a.raeto).map((a) => ({ id: a.id, name: a.name, model: a.raeto!.model })) });
+  // For each agent on Raeto: its runs in the last 7 days, and how many of them went through Nomad's AI instead.
+  const weekAgo = Date.now() - 7 * 86_400_000;
+  const onRaeto = await Promise.all(
+    agents
+      .filter((a) => a.raeto)
+      .map(async (a) => {
+        const runs = (await env.store.runs(a.id, 50).catch(() => [])).filter((r) => r.startedAt >= weekAgo && r.ai);
+        return { id: a.id, name: a.name, model: a.raeto!.model, runs: runs.length, viaNomad: runs.filter((r) => r.ai!.via === "nomad").length };
+      })
+  );
+  return json({ ready: true, open: client.ok, ...(client.ok ? {} : { closedWhy: client.error }), ...status, agents: onRaeto });
 }
 
 export async function POST(req: Request) {
