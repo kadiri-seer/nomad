@@ -121,6 +121,19 @@ export class MemoryRedis implements RedisLike {
         const l = this.lists.get(key) ?? [];
         return l.slice(Number(rest[0]), Number(rest[1]) + 1);
       }
+      case "SCAN": {
+        // One pass over every key: cursor "0" in, "0" out. MATCH supports * only.
+        const at = rest.findIndex((x) => x.toUpperCase() === "MATCH");
+        const re = at >= 0 ? new RegExp(`^${rest[at + 1].replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`) : null;
+        const keys = [...new Set([...this.strings.keys(), ...this.hashes.keys(), ...this.sets.keys(), ...this.zsets.keys(), ...this.lists.keys()])];
+        return ["0", keys.filter((k) => !re || re.test(k))];
+      }
+      case "SCARD":
+        return this.sets.get(key)?.size ?? 0;
+      case "ZCARD":
+        return this.zsets.get(key)?.size ?? 0;
+      case "MGET":
+        return [key, ...rest].map((k) => this.strings.get(k) ?? null);
       default:
         throw new Error(`MemoryRedis does not implement ${op}`);
     }
