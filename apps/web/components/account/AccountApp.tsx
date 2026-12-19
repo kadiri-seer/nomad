@@ -20,6 +20,7 @@ import { BountySponsor } from "./BountySponsor";
 import { BountyEntries } from "./BountyEntries";
 import { TelegramCard } from "./TelegramCard";
 import { FeedbackCard } from "./FeedbackCard";
+import { StatsCard } from "./StatsCard";
 import { HyperliquidCard } from "./HyperliquidCard";
 import { PolymarketCard } from "./PolymarketCard";
 import { RobinhoodCard } from "./RobinhoodCard";
@@ -110,6 +111,10 @@ function Account({ placeholder, autoLogin }: { placeholder?: React.ReactNode; au
         const owner = ownerFromProvider(embedded.address as Address, provider as never);
         const c = await accountClient(owner, 0n, getAccessToken);
         if (!off) setClient({ ...c, owner, signer: embedded.address as Address });
+        // Counted once per visit as a signed-in person (see lib/server/stats.ts); never blocks the page.
+        getAccessToken()
+          .then((t) => (t ? fetch("/api/account/hello", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${t}` }, body: JSON.stringify({ account: c.account.address }) }) : null))
+          .catch(() => undefined);
       } catch {
         if (!off) setError("Your account could not be opened. Reload the page to try again.");
       }
@@ -349,6 +354,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
           <RaetoCard client={client} account={address} />
 
           <FeedbackCard client={client} />
+          <StatsCard client={client} />
 
           <TelegramCard client={client} account={address} />
 

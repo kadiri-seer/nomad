@@ -61,9 +61,9 @@ export class MemoryRedis implements RedisLike {
       case "SADD": {
         const s = this.sets.get(key) ?? new Set<string>();
         this.sets.set(key, s);
-        if (s.has(rest[0])) return 0;
-        s.add(rest[0]);
-        return 1;
+        let added = 0;
+        for (const m of rest) if (!s.has(m)) (s.add(m), added++);
+        return added;
       }
       case "INCR": {
         const v = Number(this.strings.get(key) ?? "0") + 1;
@@ -91,8 +91,12 @@ export class MemoryRedis implements RedisLike {
       case "ZADD": {
         const z = this.zsets.get(key) ?? new Map<string, number>();
         this.zsets.set(key, z);
-        z.set(rest[1], Number(rest[0]));
-        return 1;
+        const nx = rest[0]?.toUpperCase() === "NX";
+        const [score, member] = nx ? rest.slice(1) : rest;
+        if (nx && z.has(member)) return 0;
+        const had = z.has(member);
+        z.set(member, Number(score));
+        return had ? 0 : 1;
       }
       case "ZREM":
         return this.zsets.get(key)?.delete(rest[0]) ? 1 : 0;

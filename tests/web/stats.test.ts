@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { MemoryRedis } from "../../apps/web/lib/redis";
-import { nomadStats } from "../../apps/web/lib/server/stats";
+import { nomadStats, recordSignIn } from "../../apps/web/lib/server/stats";
+import { countSponsoredAccounts } from "../../apps/web/lib/server/sponsored-accounts";
+import { statsLines } from "../../apps/web/lib/stats/shared";
 
 const NOW = Date.parse("2026-12-19T21:00:00Z");
 const H = 3_600_000;
@@ -24,5 +26,39 @@ describe("Nomad's stats", () => {
     expect(s.creators).toEqual({ total: 2, new24h: 0, new7d: 1 });
     expect(s.accounts).toMatchObject({ usedCredits: 1, activeToday: 1, activeYesterday: 1, peopleToday: 1, telegramLinked: 1 });
     expect(JSON.stringify(s)).not.toMatch(/0x[0-9a-f]{6}|privy/i);
+  });
+
+  it("counts every account Nomad has seen once, plus people who signed in", async () => {
+    const r = new MemoryRedis();
+    const a = `0x${"a".repeat(40)}`;
+    const b = `0x${"b".repeat(40)}`;
+    const c = `0x${"c".repeat(40)}`;
+    await r.cmd(["SET", "nomad:agent:1", agent("1", a)]);
+    await r.cmd(["HSET", `nomad:credits:${a}`, "balance", "1"]);
+    await r.cmd(["HSET", "nomad:bounty:b1:entries", b, "{}"]);
+    await r.cmd(["SADD", "nomad:users:on-chain", c, a]);
+    await recordSignIn(r, "did:privy:1", c.toUpperCase().replace("0X", "0x"), NOW - H);
+    await recordSignIn(r, "did:privy:1", c, NOW);
+    await recordSignIn(r, "did:privy:2", "", NOW - 10 * 24 * H);
+    const s = await nomadStats(r, NOW);
+    expect(s.users).toEqual({ total: 3, usedGasSponsorOnChain: 2, signedInSinceDec19: 2, signedInLast7d: 1 });
+    expect(statsLines(s)[0]).toBe("Users: 3 accounts in total (2 have made an action on chain)");
+  });
+
+  it("reads the accounts Nomad's gas sponsor paid for, a page at a time, and remembers how far it got", async () => {
+    const r = new MemoryRedis();
+    const paymaster = `0x${"9".repeat(40)}`;
+    const log = (sender: string, block: number) => ({ blockNumber: `0x${block.toString(16)}`, topics: ["0x49", "0xhash", `0x${"0".repeat(24)}${sender}`, `0x${"0".repeat(24)}${"9".repeat(40)}`] });
+    const asked: string[] = [];
+    const f = (async (url: string) => {
+      asked.push(url);
+      const from = Number(new URL(url).searchParams.get("fromBlock"));
+      if (from === 0) return Response.json({ status: "1", result: Array.from({ length: 1000 }, (_, i) => log(i % 2 ? "a".repeat(40) : "b".repeat(40), 10 + Math.floor(i / 10))) });
+      return Response.json({ status: "1", result: [log("c".repeat(40), 200)] });
+    }) as typeof fetch;
+    expect(await countSponsoredAccounts(r, { fetch: f, paymaster })).toEqual({ done: true });
+    expect(new URL(asked[0]).searchParams.get("topic3")).toBe(`0x${"0".repeat(24)}${"9".repeat(40)}`);
+    expect(await r.cmd(["SCARD", "nomad:users:on-chain"])).toBe(3);
+    expect(await r.cmd(["GET", "nomad:users:on-chain:from"])).toBe("200");
   });
 });

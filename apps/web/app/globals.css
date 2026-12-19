@@ -2581,3 +2581,4 @@ a.acct-quiet { display: inline-flex; align-items: center; text-decoration: none;
 .review-read {
   font-weight: 500;
 }
+.acct-list { margin: 12px 0 0; padding-left: 18px; line-height: 1.7; color: var(--acct-ink); }

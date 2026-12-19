@@ -1,9 +1,55 @@
 /**
- * Nomad's numbers, from its own store: agents, the people who made them, and the accounts that used Nomad. Totals
- * only: no address, name or id leaves here. Sign-ups themselves live with Privy, not in this store.
+ * Nomad's numbers, for the team only (POST /api/stats and the Telegram bot's /stats): users, agents and what they
+ * use. Totals only: no address, name or id leaves here.
+ *
+ * Users: every Nomad account the site has seen anywhere in its store (credits, agents, bounty entries, Telegram,
+ * Robinhood, Raeto, feedback, gasless actions), plus every account that ever had an action paid by Nomad's gas sponsor
+ * on chain (USERS_ON_CHAIN, filled by countSponsoredAccounts), plus, since Dec 19, 2026, every person who opens their
+ * account page signed in (SIGNED_IN, by Privy user, so it is people, not wallets).
  */
 import type { RedisLike } from "../redis";
 import type { AgentRecord } from "../agents/shared";
+
+export const SIGNED_IN = "nomad:users:signed-in";
+export const ACCOUNTS_SEEN = "nomad:users:accounts";
+export const USERS_ON_CHAIN = "nomad:users:on-chain";
+export const ON_CHAIN_FROM = "nomad:users:on-chain:from";
+
+/** Records a person opening their account page signed in (first time only), and their account. */
+export async function recordSignIn(redis: RedisLike, user: string, account: string, now: number) {
+  await redis.cmd(["ZADD", SIGNED_IN, "NX", now, user]);
+  if (/^0x[0-9a-fA-F]{40}$/.test(account)) await redis.cmd(["ZADD", ACCOUNTS_SEEN, "NX", now, account.toLowerCase()]);
+}
+
+/** Every Nomad account address the store knows about, lowercased. */
+async function accountsKnown(redis: RedisLike): Promise<Set<string>> {
+  const out = new Set<string>();
+  const addr = (s: string | undefined) => {
+    const m = s?.match(/0x[0-9a-fA-F]{40}/);
+    if (m) out.add(m[0].toLowerCase());
+  };
+  const [credits, owners, free, raeto, fb, entries, links, tg, rh, seen, chain] = await Promise.all([
+    scan(redis, "nomad:credits:0x*"),
+    scan(redis, "nomad:agents:owner:*"),
+    scan(redis, "nomad:free:0x*"),
+    scan(redis, "nomad:raeto:cred:*"),
+    scan(redis, "nomad:fb:of:*"),
+    scan(redis, "nomad:bounty:*:entries"),
+    scan(redis, "nomad:bounty-links:*"),
+    redis.cmd(["SMEMBERS", "nomad:tg:linked"]),
+    redis.cmd(["SMEMBERS", "nomad:rh:linked"]),
+    redis.cmd(["ZRANGEBYSCORE", ACCOUNTS_SEEN, "-inf", "+inf"]),
+    redis.cmd(["SMEMBERS", USERS_ON_CHAIN])
+  ]);
+  for (const k of [...credits, ...owners, ...free, ...raeto, ...fb, ...links]) addr(k);
+  for (const a of [...((tg as string[]) ?? []), ...((rh as string[]) ?? []), ...((seen as string[]) ?? []), ...((chain as string[]) ?? [])]) addr(a);
+  for (const k of entries) {
+    const h = (await redis.cmd(["HGETALL", k])) as string[] | Record<string, string> | null;
+    const fields = Array.isArray(h) ? h.filter((_, i) => i % 2 === 0) : Object.keys(h ?? {});
+    for (const f of fields) addr(f);
+  }
+  return out;
+}
 
 const DAY = 86_400_000;
 
@@ -36,7 +82,11 @@ async function agents(redis: RedisLike): Promise<AgentRecord[]> {
 
 export async function nomadStats(redis: RedisLike, now: number) {
   const day = (t: number) => new Date(t).toISOString().slice(0, 10);
-  const [all, creditKeys, today, yesterday, todayUsers, yesterdayUsers, telegram, robinhood, raeto, feedback] = await Promise.all([
+  const [known, onChain, signedIn, signedIn7d, all, creditKeys, today, yesterday, todayUsers, yesterdayUsers, telegram, robinhood, raeto, feedback] = await Promise.all([
+    accountsKnown(redis),
+    redis.cmd(["SCARD", USERS_ON_CHAIN]),
+    redis.cmd(["ZCARD", SIGNED_IN]),
+    redis.cmd(["ZRANGEBYSCORE", SIGNED_IN, now - 7 * DAY, "+inf"]),
     agents(redis),
     scan(redis, "nomad:credits:0x*"),
     scan(redis, `nomad:free:0x*:${day(now)}`),
@@ -58,8 +108,17 @@ export async function nomadStats(redis: RedisLike, now: number) {
     return [...first.values()].filter(since(ms)).length;
   };
   const count = (f: (a: AgentRecord) => boolean) => all.filter(f).length;
+  for (const a of all) known.add(a.owner.toLowerCase());
   return {
     at: new Date(now).toISOString(),
+    users: {
+      // Every Nomad account seen in the store or paid for by Nomad's gas sponsor on chain.
+      total: known.size,
+      usedGasSponsorOnChain: Number(onChain) || 0,
+      // People who opened their account page signed in, counted since Dec 19, 2026.
+      signedInSinceDec19: Number(signedIn) || 0,
+      signedInLast7d: ((signedIn7d as string[] | null) ?? []).length
+    },
     agents: {
       total: all.length,
       active: count((a) => a.status === "active"),

@@ -1,4 +1,6 @@
 /** Nomad's Telegram bot wired to this deployment: the token from NOMAD_TELEGRAM_BOT_TOKEN, Redis, Stoa and the chain. */
+import { teamStats } from "./team-stats";
+import { statsLines } from "../stats/shared";
 import { createHash } from "node:crypto";
 import { erc20Abi, type Address } from "viem";
 import { USDG } from "../accounts/chain";
@@ -123,6 +125,7 @@ export async function botDeps(redis: RedisLike, api: ReturnType<typeof telegramA
     limited: async (chat) => (await store.count(`tg:${chat}:${Math.floor(Date.now() / 60_000)}`, 120)) > 20,
     agents: store,
     ask: asker(redis),
+    stats: async () => statsLines(await teamStats(redis)),
     feedback: async (account, text) => {
       try {
         await feedback({ redis, now: () => Date.now(), team: REVIEWERS, notify: (a, t) => tellAccount({ redis, send: (c, m) => api.send(c, m) }, a, t) }).send(account, text, "telegram");

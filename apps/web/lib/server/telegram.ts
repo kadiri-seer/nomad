@@ -8,6 +8,7 @@
  * Messages are plain text (no markup), so a token's or an agent's name can't change how a message looks, and link
  * previews are off. Commands about a person's agents work only in their private chat with the bot, never in a group.
  */
+import { REVIEWERS } from "../bounties/list";
 import { createHmac, randomBytes } from "node:crypto";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import type { RedisLike } from "../redis";
@@ -188,6 +189,8 @@ export type BotDeps = {
   } | null;
   /** Sends a question or feedback to the Nomad team; returns the reply to show. */
   feedback: ((account: Address, text: string) => Promise<string>) | null;
+  /** Nomad's stats as plain lines, for chats linked to a team account only (/stats). */
+  stats?: (() => Promise<string[]>) | null;
   /** One short AI answer from an agent's own record, charged to its creator's credits. Null when the AI is off. */
   ask: ((agent: AgentRecord, question: string, record: string) => Promise<{ text: string } | { error: string }>) | null;
   /** Available credits, as shown on the site ("$4.20"). */
@@ -301,6 +304,13 @@ async function answer(d: BotDeps, chat: number, priv: boolean, cmd: string, arg:
       return bounties(d);
     case "nomadai":
       return nomadAi(d);
+    case "stats": {
+      // Not listed in /help: only a private chat linked to a team account gets an answer.
+      if (!priv || !d.stats) return null;
+      const account = await accountOf(d.redis, chat);
+      if (!account || !REVIEWERS.some((r) => r.toLowerCase() === account.toLowerCase())) return null;
+      return `Nomad stats\n\n${(await d.stats()).join("\n")}`;
+    }
     case "agents":
     case "ask":
     case "holdings":

@@ -64,6 +64,21 @@ function setup(over: Partial<BotDeps> = {}) {
 }
 
 describe("Telegram bot", () => {
+  it("answers /stats only in a private chat linked to a team account", async () => {
+    const t = setup({ stats: async () => ["Users: 3 accounts in total (2 have made an action on chain)"] });
+    await t.say("/stats");
+    expect(t.sent).toHaveLength(0);
+    await t.say(`/start ${await newLinkCode(t.redis, ACCOUNT)}`);
+    await t.say("/stats");
+    expect(t.last()).not.toMatch(/Users:/);
+    const team = setup({ stats: async () => ["Users: 3 accounts in total (2 have made an action on chain)"] });
+    await team.say(`/start ${await newLinkCode(team.redis, "0x742e2cB0D250c22D71a1df00Cf9D2c40214544a4")}`);
+    await team.say("/stats", 7, "group");
+    expect(team.last()).not.toMatch(/Users:/);
+    await team.say("/stats");
+    expect(team.last()).toBe("Nomad stats\n\nUsers: 3 accounts in total (2 have made an action on chain)");
+  });
+
   it("links a chat with a one-use code, and unlinks", async () => {
     const t = setup();
     await t.say("/agents");
