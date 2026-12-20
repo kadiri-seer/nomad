@@ -89,6 +89,26 @@ export function toIncrement(amount: number, increment: string | undefined): stri
   return v.toFixed(places);
 }
 
+type Amount = { value?: string; currency?: string };
+/**
+ * Stock holdings, from the key's portfolio breakdown: Coinbase lists them there, not with the crypto and cash
+ * balances. Each position's ticker is the currency of its equity amounts.
+ */
+export async function stockHoldings(api: CbApi): Promise<{ symbol: string; shares: number; valueUsd: number | null }[]> {
+  const perm = (await api.get("/api/v3/brokerage/key_permissions")) as { portfolio_uuid?: string };
+  if (!perm.portfolio_uuid) return [];
+  const r = (await api.get(`/api/v3/brokerage/portfolios/${encodeURIComponent(perm.portfolio_uuid)}`)) as {
+    breakdown?: { equity_positions?: { available_to_trade_equity?: Amount; total_balance_equity?: Amount; total_balance_fiat?: Amount }[] };
+  };
+  return (r.breakdown?.equity_positions ?? [])
+    .map((p) => ({
+      symbol: clean(p.available_to_trade_equity?.currency ?? p.total_balance_equity?.currency),
+      shares: num(p.available_to_trade_equity?.value) ?? 0,
+      valueUsd: num(p.total_balance_fiat?.value)
+    }))
+    .filter((p) => p.symbol && p.shares > 0);
+}
+
 export type CbToolDeps = {
   api: CbApi;
   agent: AgentRecord;
@@ -162,8 +182,11 @@ export async function coinbaseTools(d: CbToolDeps): Promise<{ line: string; tool
   const tools: ExtraTool[] = [
     {
       service: SERVICE,
-      declaration: { name: "coinbase_balances", description: "Coinbase (your creator's portfolio): what it holds, available and on hold, by currency, including USD and USDC to buy with." },
-      run: async () => JSON.stringify({ balances: (await balances()).slice(0, 60) })
+      declaration: { name: "coinbase_balances", description: "Coinbase (your creator's portfolio): what it holds: crypto and cash (USD and USDC to buy with), available and on hold, and any US stocks." },
+      run: async () => {
+        const [cash, stocks] = await Promise.all([balances(), lim.markets.includes("stocks") ? stockHoldings(d.api).catch(() => null) : Promise.resolve([])]);
+        return JSON.stringify({ balances: cash.slice(0, 60), ...(lim.markets.includes("stocks") ? { stocks: stocks ?? "Coinbase didn't list the stock holdings just now." } : {}) });
+      }
     },
     {
       service: SERVICE,
@@ -277,10 +300,11 @@ export async function coinbaseTools(d: CbToolDeps): Promise<{ line: string; tool
           const p = await product(id);
           const why = refusal(p, lim.markets, "SELL", clock());
           if (why) return `Not placed: ${why}`;
-          const base = clean(p.base_currency_id ?? p.base_display_symbol ?? p.equity_product_details?.ticker ?? id.split("-")[0]);
-          const held = (await balances()).find((b) => b.currency === base || b.currency === clean(p.equity_product_details?.ticker));
-          if (!held || !(held.available > 0)) return `The portfolio holds no ${base} it can sell.`;
-          const size = toIncrement(held.available * portion, p.base_increment);
+          const stock = marketOf(p) === "stocks";
+          const base = clean(stock ? (p.equity_product_details?.ticker ?? p.base_display_symbol ?? id.split("-")[0]) : (p.base_currency_id ?? p.base_display_symbol ?? id.split("-")[0]));
+          const available = stock ? ((await stockHoldings(d.api)).find((h) => h.symbol === base)?.shares ?? 0) : ((await balances()).find((b) => b.currency === base)?.available ?? 0);
+          if (!(available > 0)) return `The portfolio holds no ${base} it can sell.`;
+          const size = toIncrement(available * portion, p.base_increment);
           if (!(Number(size) > 0) || (num(p.base_min_size) !== null && Number(size) < num(p.base_min_size)!)) return "That is less than the smallest amount Coinbase sells.";
           const o = await place(p, "SELL", { base_size: size });
           const line = `Coinbase: placed an order to sell ${size} ${base} (${portion === 1 ? "all of it" : `${Math.round(portion * 100)}%`}) in its creator's portfolio.${placedText(o)} Reason (its own choice): ${String(a.reason ?? "").slice(0, 300)}`;

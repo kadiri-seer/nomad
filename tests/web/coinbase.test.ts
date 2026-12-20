@@ -132,6 +132,8 @@ describe("an agent's Coinbase tools", () => {
         if (path === "/api/v3/brokerage/products/BTC-USD") return BTC;
         if (path === "/api/v3/brokerage/products/AAPL-USD") return AAPL;
         if (path === "/api/v3/brokerage/products/BTC-PERP-INTX") return PERP;
+        if (path === "/api/v3/brokerage/key_permissions") return { portfolio_uuid: "pf-1" };
+        if (path === "/api/v3/brokerage/portfolios/pf-1") return { breakdown: { equity_positions: [{ available_to_trade_equity: { value: "0.4", currency: "AAPL" }, total_balance_equity: { value: "0.4", currency: "AAPL" }, total_balance_fiat: { value: "100", currency: "USD" } }] } };
         if (path === "/api/v3/brokerage/accounts") return { accounts: [{ currency: "USD", available_balance: { value: "40" } }, { currency: "BTC", available_balance: { value: o.holding ?? "0.000123456789" } }] };
         throw new Error(`unexpected ${path}`);
       },
@@ -191,6 +193,13 @@ describe("an agent's Coinbase tools", () => {
     expect(h.posts[1].body).toMatchObject({ side: "SELL", order_configuration: { market_market_ioc: { base_size: "0.00006172" } } });
     expect(out).toMatch(/sell 0\.00006172 BTC \(50%\)/);
     expect(await harness({ holding: "0" }).tool("coinbase_sell", { product_id: "BTC-USD", reason: "x" })).toMatch(/holds no BTC/);
+  });
+
+  it("finds stock holdings in the portfolio breakdown, to show and to sell", async () => {
+    const h = harness();
+    expect(JSON.parse(await h.tool("coinbase_balances", {}))).toMatchObject({ balances: [{ currency: "USD", available: 40 }, { currency: "BTC" }], stocks: [{ symbol: "AAPL", shares: 0.4, valueUsd: 100 }] });
+    await h.tool("coinbase_sell", { product_id: "AAPL-USD", reason: "trim" });
+    expect(h.posts[1].body).toMatchObject({ side: "SELL", order_configuration: { market_market_ioc: { base_size: "0.400000" } }, equity_order_metadata: { displayed_order_config: "MARKET_GFD" } });
   });
 
   it("tells the agent its limits and what it may trade", async () => {

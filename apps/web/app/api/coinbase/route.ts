@@ -9,6 +9,7 @@ import { json, rateLimited } from "@/lib/server/account-routes";
 import { agentEnv } from "@/lib/server/agent-api";
 import { mainAccountOf } from "@/lib/server/agent-exec";
 import { parseKey } from "@/lib/server/coinbase";
+import { stockHoldings } from "@/lib/server/coinbase-tools";
 import { CbNotLinked, coinbaseAccounts } from "@/lib/server/coinbase-account";
 import { coinbaseKeyHash, coinbaseMessage, type CbAction } from "@/lib/coinbase/shared";
 
@@ -93,6 +94,8 @@ export async function POST(req: Request) {
       .map((a) => ({ currency: String(a.currency ?? "").toUpperCase(), amount: Number(a.available_balance?.value ?? 0) + Number(a.hold?.value ?? 0) }))
       .filter((a) => a.currency && a.amount > 0)
       .slice(0, 30);
+    const stocks = await stockHoldings(api).catch(() => []);
+    for (const h of stocks) balances.push({ currency: h.symbol, amount: h.shares });
     return json({ linked: true, balances, fills: (fills.fills ?? []).map((f) => ({ product: f.product_id, side: f.side, size: f.size, price: f.price, at: f.trade_time })) });
   } catch (e) {
     if (e instanceof CbNotLinked) return json({ error: e.message, linked: false }, 409);
