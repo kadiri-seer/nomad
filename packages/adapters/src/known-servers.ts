@@ -1168,6 +1168,52 @@ const RAETO: ServerProfile = {
   }
 };
 
+/** Coinbase for Agents' hosted server: exactly https://agents.coinbase.com/mcp on the default port, no user name or password. */
+const isCoinbaseHost = (url: string | undefined) => {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "agents.coinbase.com" && !u.port && !u.username && !u.password && /^\/mcp\/?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+const isCoinbaseCli = (command: string, args: string[]) => {
+  const base = command.split(/[\\/]/).pop()!.replace(/\.(cmd|exe)$/i, "");
+  if (base === "coinbase") return args[0] === "mcp";
+  return args.some(isPackageArg("@coinbase/coinbase-cli")) && args.includes("mcp");
+};
+
+/**
+ * Coinbase for Agents, trading a person's Coinbase Advanced Trade account (docs.cdp.coinbase.com, read Dec 20, 2026):
+ * the hosted server https://agents.coinbase.com/mcp, which the person signs in to with Coinbase (OAuth), or the
+ * Coinbase CLI's `coinbase mcp`, which uses a CDP API key the CLI keeps in its own settings. Neither the sign-in nor the
+ * key is copied. Coinbase enforces spend limits and an automatic stop on its servers, whatever the agent asks.
+ */
+const COINBASE: ServerProfile = {
+  id: "coinbase",
+  vendor: "Coinbase",
+  label: "Coinbase for Agents (trading a Coinbase Advanced Trade account)",
+  matches: (t) => !!t.mcp && (t.mcp.transport === "stdio" ? isCoinbaseCli(t.mcp.command ?? "", t.mcp.args) : isCoinbaseHost(t.mcp.url)),
+  keyVars: [],
+  emptyOkEnv: [],
+  limitVars: [],
+  looserDefaults: {},
+  apply(t, out, platform) {
+    const mcp = t.mcp!;
+    out.notes.push({
+      level: "warning",
+      category: "tools",
+      message: `"${t.name}" is Coinbase for Agents: it can place real orders in a Coinbase account. Coinbase keeps its spend limits and automatic stop on its own servers (coinbase.com/settings/agents), so they still apply on ${platform}.`
+    });
+    if (mcp.transport === "stdio") {
+      out.manualSteps.push(`"${t.name}" runs the Coinbase CLI (npm i -g @coinbase/coinbase-cli, Node.js 22 or newer). Its API key lives in the CLI's own settings and isn't copied: on ${platform}'s computer run coinbase env live --key-file <your key file>.`);
+    } else {
+      out.manualSteps.push(`"${t.name}" signs in with Coinbase, and the sign-in isn't copied: connect Coinbase again on ${platform} and pick the portfolios it may use. Coinbase approves which apps can connect; if ${platform} isn't one of them, use the Coinbase CLI instead.`);
+    }
+  }
+};
+
 /** TensorGrid's hosted server: exactly https://mcp.tensorgrid.run/mcp on the default port, no user name or password. */
 const isTensorGridHost = (url: string | undefined) => {
   if (!url) return false;
@@ -1752,7 +1798,7 @@ const KUDO: ServerProfile = {
   }
 };
 
-const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
+const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, COINBASE, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
 
 /** Apply the profile of a known server, if any. Returns a copy; the input is not changed. */
 export function applyKnownServerProfile(tool: Tool, platformName = "the destination"): KnownServerProfileResult {

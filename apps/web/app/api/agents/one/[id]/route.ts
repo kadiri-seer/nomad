@@ -3,6 +3,8 @@
  * wallet, which owns the agent's wallet): see its moves, reports and holdings; pause, resume or set how often it runs;
  * read or change its instructions; let it pay Stoa services from its own wallet (a new grant that adds signing).
  */
+import { CB_STOP_ACTION, cbTradeAction, validCbLimits, type CbLimits } from "@/lib/coinbase/shared";
+import { coinbaseAccounts } from "@/lib/server/coinbase-account";
 import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
@@ -54,6 +56,7 @@ export async function POST(req: Request, ctx: Ctx) {
     on?: unknown;
     pct?: unknown;
     perOrderUsd?: unknown;
+    markets?: unknown;
     ordersPerDay?: unknown;
     maxUsd?: unknown;
     model?: unknown;
@@ -81,6 +84,15 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ error: (e as Error).message }, 400);
     }
   }
+  // Trading its creator's Coinbase portfolio: the limits and markets are part of what they sign.
+  let cb: CbLimits | null = null;
+  if (b.action === "coinbase" && b.on === true) {
+    try {
+      cb = validCbLimits(b.perOrderUsd, b.ordersPerDay, b.markets);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+  }
   let limits: AgentLimits | null = null;
   if (b.action === "limits") {
     try {
@@ -102,6 +114,10 @@ export async function POST(req: Request, ctx: Ctx) {
       ? idleCashAction(idlePct)
       : b.action === "idlecash" && b.on === false
       ? IDLE_CASH_OFF
+      : cb
+      ? cbTradeAction(cb)
+      : b.action === "coinbase" && b.on === false
+      ? CB_STOP_ACTION
       : rh
       ? rhTradeAction(rh.perOrderUsd, rh.ordersPerDay)
       : b.action === "robinhood" && b.on === false
@@ -251,6 +267,24 @@ export async function POST(req: Request, ctx: Ctx) {
       await env.store.save(a);
       await env.store.addMove(id, { at: Date.now(), text: `Its creator let it borrow USDG on Longbow against a stock token it holds, up to ${borrowCap} USDG owed in all, only to a health factor of 2 or more. Nomad checks any loan every 15 minutes and pays it down below 1.5.` });
     }
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "coinbase") {
+    if (!cb) {
+      delete a.cbAccount;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator stopped it trading their Coinbase portfolio. Anything it bought there stays in the portfolio." });
+      return json({ agent: ownerAgent(a) });
+    }
+    if (a.template !== "blank") return json({ error: "Only an agent with its own instructions can trade your Coinbase portfolio." }, 400);
+    const link = await coinbaseAccounts({ redis: env.redis, secret: env.secret }).status(a.owner);
+    if (!link.linked || link.broken) return json({ error: "Connect Coinbase first, on your account page." }, 409);
+    const others = (await env.store.ofOwner(a.owner)).filter((x) => x.id !== a.id && x.cbAccount);
+    if (others.length) return json({ error: `${others[0].name} already trades your Coinbase portfolio. One agent at a time keeps its orders apart: stop it first.` }, 409);
+    a.cbAccount = cb;
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: `Its creator let it trade their Coinbase portfolio: up to $${cb.perOrderUsd} an order, ${cb.ordersPerDay} order${cb.ordersPerDay > 1 ? "s" : ""} a day, ${cb.markets.join(" and ")}, market orders only.` });
+    if (a.status === "active") await env.store.schedule(id, Date.now());
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "robinhood") {

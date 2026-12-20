@@ -7,6 +7,7 @@
  * signature the creator gives once when creating the agent, that can only approve tokens and swap on Stoa.
  */
 import type { TgReceipt } from "../tensorgrid/shared";
+import type { CbLimits } from "../coinbase/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import type { TokyoRecord } from "../tokyo/shared";
 
@@ -200,6 +201,11 @@ export type AgentRecord = {
    * instructions only; one agent per Robinhood account.
    */
   rhAccount?: { perOrderUsd: string; ordersPerDay: number };
+  /**
+   * Trading its creator's Coinbase portfolio through the trade-only key they connected (lib/server/coinbase-account.ts),
+   * within these limits: crypto, US stocks or both, market orders only. One agent per Coinbase connection.
+   */
+  cbAccount?: CbLimits;
   /**
    * Keeping part of the USDG it isn't using in Longbow's USDG vault (lib/server/longbow-vault.ts): at most this share
    * of its cash, set by its creator. Turned off, the next run takes it all back.

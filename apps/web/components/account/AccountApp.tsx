@@ -24,6 +24,7 @@ import { StatsCard } from "./StatsCard";
 import { HyperliquidCard } from "./HyperliquidCard";
 import { PolymarketCard } from "./PolymarketCard";
 import { RobinhoodCard } from "./RobinhoodCard";
+import { CoinbaseCard } from "./CoinbaseCard";
 import { RaetoCard } from "./RaetoCard";
 import { CopyButton } from "../CopyButton";
 import { Sheet } from "./Sheet";
@@ -351,6 +352,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
           <PolymarketCard client={client} account={address} />
 
           <RobinhoodCard client={client} account={address} />
+          <CoinbaseCard client={client} account={address} />
           <RaetoCard client={client} account={address} />
 
           <FeedbackCard client={client} />

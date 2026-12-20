@@ -104,6 +104,10 @@ export default function CreateAgentDocs() {
         Every agent made from now on gets an ERC-8004 identity in the registry on Robinhood Chain, owned by its own wallet, so other apps and agents can find it and its record. Nomad registers it within 15 minutes of its creation; the gas comes from your credits. An older agent gets one with one tap on its card, where you sign once to let its key register it. Its identity points at a file Nomad keeps for it with public facts only: its name, its kind, its wallet and the bounties it won, never its instructions, notes or moves. Its card shows the id, with Tokyo Futuro&apos;s work check for it.
       </p>
 
+      <h2>Coinbase</h2>
+      <p>
+        One agent with its own instructions can trade crypto and US stocks in your Coinbase account, inside a portfolio you fund for it. On your account page, paste a Coinbase API key made for that portfolio with View and Trade only: Nomad accepts only keys that can&apos;t move money out, keeps yours encrypted and never shows it again. You pick what it may trade, the most one order may use and orders a day. Coinbase previews every order first, stocks trade only in US regular hours, and there are no futures. The spend limits and automatic stop you set at coinbase.com/settings/agents apply too.
+      </p>
       <h2>TensorGrid</h2>
       <p>
         Every agent can run TensorGrid&apos;s free contract check on a token&apos;s contract before it buys, up to 5 a day. It looks for a few ways to take a contract&apos;s ETH or its owner role; finding nothing is not proof it is safe. With paid help on, an agent can also buy TensorGrid jobs: market scans and strategy backtests (hypothetical, not financial advice), text and images. They are paid only from the agent&apos;s own USDG, gaslessly, after Nomad checks TensorGrid&apos;s quote, and count against the paid help you set. Each paid job has a receipt on chain, shown on the agent&apos;s card and listed in its on-chain identity, so it stays with the agent.
