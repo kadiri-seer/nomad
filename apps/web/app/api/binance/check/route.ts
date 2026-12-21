@@ -26,5 +26,10 @@ export async function GET(req: Request) {
   } catch (e) {
     out.toolsError = (e as Error).message.slice(0, 300);
   }
+  for (const u of ["https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT", "https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT"]) {
+    const r = await fetch(u, { cache: "no-store", signal: AbortSignal.timeout(10_000) }).catch((e: Error) => ({ status: 0, text: async () => e.message }) as unknown as Response);
+    out[u] = { status: r.status, body: (await r.text()).slice(0, 200) };
+  }
+  out.region = process.env.VERCEL_REGION ?? null;
   return json(out);
 }
