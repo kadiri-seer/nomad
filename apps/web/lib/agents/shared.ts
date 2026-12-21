@@ -8,6 +8,7 @@
  */
 import type { TgReceipt } from "../tensorgrid/shared";
 import type { CbLimits } from "../coinbase/shared";
+import type { BnLimits } from "../binance/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import type { TokyoRecord } from "../tokyo/shared";
 
@@ -206,6 +207,11 @@ export type AgentRecord = {
    * within these limits: crypto, US stocks or both, market orders only. One agent per Coinbase connection.
    */
   cbAccount?: CbLimits;
+  /**
+   * Trading spot in its creator's Binance Agentic sub-account through their Binance sign-in
+   * (lib/server/binance-account.ts), within these limits. One agent per Binance connection.
+   */
+  bnAccount?: BnLimits;
   /**
    * Keeping part of the USDG it isn't using in Longbow's USDG vault (lib/server/longbow-vault.ts): at most this share
    * of its cash, set by its creator. Turned off, the next run takes it all back.

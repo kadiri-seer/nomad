@@ -3,6 +3,8 @@
  * wallet, which owns the agent's wallet): see its moves, reports and holdings; pause, resume or set how often it runs;
  * read or change its instructions; let it pay Stoa services from its own wallet (a new grant that adds signing).
  */
+import { BN_STOP_ACTION, bnTradeAction, validBnLimits, type BnLimits } from "@/lib/binance/shared";
+import { binanceAccounts } from "@/lib/server/binance-account";
 import { CB_STOP_ACTION, cbTradeAction, validCbLimits, type CbLimits } from "@/lib/coinbase/shared";
 import { coinbaseAccounts } from "@/lib/server/coinbase-account";
 import { keccak256, toHex, verifyMessage, type Hex } from "viem";
@@ -93,6 +95,15 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ error: (e as Error).message }, 400);
     }
   }
+  // Trading its creator's Binance Agentic sub-account: the limits are part of what they sign.
+  let bn: BnLimits | null = null;
+  if (b.action === "binance" && b.on === true) {
+    try {
+      bn = validBnLimits(b.perOrderUsd, b.ordersPerDay);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+  }
   let limits: AgentLimits | null = null;
   if (b.action === "limits") {
     try {
@@ -114,6 +125,10 @@ export async function POST(req: Request, ctx: Ctx) {
       ? idleCashAction(idlePct)
       : b.action === "idlecash" && b.on === false
       ? IDLE_CASH_OFF
+      : bn
+      ? bnTradeAction(bn)
+      : b.action === "binance" && b.on === false
+      ? BN_STOP_ACTION
       : cb
       ? cbTradeAction(cb)
       : b.action === "coinbase" && b.on === false
@@ -267,6 +282,24 @@ export async function POST(req: Request, ctx: Ctx) {
       await env.store.save(a);
       await env.store.addMove(id, { at: Date.now(), text: `Its creator let it borrow USDG on Longbow against a stock token it holds, up to ${borrowCap} USDG owed in all, only to a health factor of 2 or more. Nomad checks any loan every 15 minutes and pays it down below 1.5.` });
     }
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "binance") {
+    if (!bn) {
+      delete a.bnAccount;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator stopped it trading their Binance Agentic sub-account. Anything it bought there stays in the sub-account." });
+      return json({ agent: ownerAgent(a) });
+    }
+    if (a.template !== "blank") return json({ error: "Only an agent with its own instructions can trade your Binance sub-account." }, 400);
+    const link = await binanceAccounts({ redis: env.redis, secret: env.secret }).status(a.owner);
+    if (!link.linked || link.expired) return json({ error: "Connect Binance first, on your account page." }, 409);
+    const others = (await env.store.ofOwner(a.owner)).filter((x) => x.id !== a.id && x.bnAccount);
+    if (others.length) return json({ error: `${others[0].name} already trades your Binance sub-account. One agent at a time keeps its orders apart: stop it first.` }, 409);
+    a.bnAccount = bn;
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: `Its creator let it trade spot in their Binance Agentic sub-account: up to $${bn.perOrderUsd} an order, ${bn.ordersPerDay} order${bn.ordersPerDay > 1 ? "s" : ""} a day, market orders only.` });
+    if (a.status === "active") await env.store.schedule(id, Date.now());
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "coinbase") {

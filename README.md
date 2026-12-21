@@ -70,6 +70,8 @@ TensorGrid setups move too: its hosted server (`https://mcp.tensorgrid.run/mcp`)
 
 Coinbase for Agents setups move too, with the sign-in and key left behind. Hosted agents can trade crypto and US stocks in a creator's Coinbase portfolio through a trade-only key, within the creator's limits and Coinbase's own. See [docs/guides/coinbase-setups.md](docs/guides/coinbase-setups.md).
 
+Binance Agent OS setups move too, with the sign-in left behind. Hosted agents can trade spot in a creator's Binance Agentic sub-account, which the creator funds and agents can't withdraw from, within the creator's limits. See [docs/guides/binance-setups.md](docs/guides/binance-setups.md).
+
 Stoa setups move too: Stoa's hosted, keyless swap router (`https://stoadex.com/mcp`) and its `stoa` skill arrive in each destination's format, with the preview naming the router to check before signing. Stoa quotes, checks tokens and builds unsigned swaps on Robinhood Chain and Elysium for the user's wallet to sign. See [docs/guides/stoa-setups.md](docs/guides/stoa-setups.md).
 
 Zolva setups move too: Zolva's hosted server (`https://zolvaagent.app/mcp`) arrives in each destination's format. Without a key it is read-only; an optional API key is never copied: the destination reads it from `ZOLVA_KEY` (`bearer_token_env_var` in Codex, `Bearer ${ZOLVA_KEY}` elsewhere), and the preview names what the key's scopes allow. Zolva is open trading-agent infrastructure on Robinhood Chain. See [docs/guides/zolva-setups.md](docs/guides/zolva-setups.md).

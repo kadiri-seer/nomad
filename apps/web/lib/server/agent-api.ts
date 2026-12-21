@@ -14,6 +14,7 @@ import { alertWorthy } from "./telegram";
 import { hlApi, type HlApi } from "./hyperliquid";
 import { robinhoodAccounts } from "./robinhood-account";
 import { coinbaseAccounts } from "./coinbase-account";
+import { binanceData, bnActSignature } from "./binance";
 import { longbowVault } from "./longbow-vault";
 import { longbowLoans, type LongbowMarket } from "./longbow-loans";
 import { longbowClient } from "./longbow";
@@ -58,6 +59,15 @@ export function agentEnv() {
   if (!redis || !secret || typeof sp === "string" || !bundlerUrl) return null;
   return { redis, secret, sponsor: sp.sponsor, credits: sp.credits, bundlerUrl, store: withAlerts(redis, agentStore(redis)) };
 }
+
+/** Calls the Stockholm Binance route for one agent, signed with the runner's secret. */
+const bnActor = (secret: Hex, agentId: string) => async (op: Record<string, unknown>) => {
+  const body = JSON.stringify({ ...op, agentId, at: Date.now() });
+  const r = await fetch(`${process.env.NOMAD_SITE_URL?.trim() || WEBSITE}/api/binance/act`, { method: "POST", headers: { "content-type": "application/json", "x-nomad-act": bnActSignature(secret, body) }, body, cache: "no-store" });
+  const j = (await r.json().catch(() => ({}))) as { result?: unknown; error?: string };
+  if (!r.ok) throw new Error(j.error ?? `Binance's route answered ${r.status}`);
+  return j.result;
+};
 
 /** Calls the Stockholm executor for one agent, signed with the runner's secret. */
 const pmActor = (secret: Hex, agentId: string) => async (op: PmOp) => {
@@ -170,6 +180,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     rh: process.env.AGENT_ROBINHOOD === "off" ? null : { session: (owner: Address) => robinhoodAccounts({ redis: env.redis, secret: env.secret }).session(owner) },
     // Coinbase, for agents their creators set to trade their portfolio with the trade-only key they connected; AGENT_COINBASE=off turns it off.
     cb: process.env.AGENT_COINBASE === "off" ? null : { api: (owner: Address) => coinbaseAccounts({ redis: env.redis, secret: env.secret }).api(owner) },
+    // Binance, for agents their creators set to trade their Agentic sub-account; account calls go through Stockholm. AGENT_BINANCE=off turns it off.
+    bn: process.env.AGENT_BINANCE === "off" ? null : { act: (agent: AgentRecord) => bnActor(env.secret, agent.id), data: binanceData({ cache: env.store }) },
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
     ai: g ? { name: g.name, ask: g.ask, spentMicros: g.spentMicros, problem: g.problem, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => g.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) } : null,
     ...(b ? { bounties: { tasks: (a: AgentRecord) => b.tasks(a), submit: (a: AgentRecord, id: string, text: string, rec: RunRecord) => b.submitHosted(a, id, text, rec) } } : {}),
@@ -197,7 +209,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
  * it is waiting for, or its moves and reports: those are for its creator (ownerAgent, behind a signature).
  */
 export function publicAgent(a: AgentRecord) {
-  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, ...rest } = a;
+  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ...rest } = a;
   // Whether its runner key may use Longbow, read from its grant itself (a grant naming the wrong contracts does not count).
   return { ...rest, hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction), sessionTokyo: !!a.sessionSigns && grantUsesTokyo(a.deferredAction) };
 }
@@ -205,7 +217,7 @@ export function publicAgent(a: AgentRecord) {
 /** What the agent's creator sees: the public view plus what it is waiting for. */
 export function ownerAgent(a: AgentRecord) {
   const p = a.pendingJob;
-  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
+  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
 }
 
 const TRANSFER_EVENT = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);

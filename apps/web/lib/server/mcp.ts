@@ -59,7 +59,8 @@ export function mcpClient(url: string, opts: { headers?: Record<string, string>;
     if (!expectAnswer) return null;
     const text = await r.text();
     if (text.length > MAX_ANSWER_BYTES) throw new Error("answer too large");
-    if (!r.ok && !text.trim()) throw new Error(`HTTP ${r.status}`);
+    // A refused sign-in says so whatever its body, so callers can ask the person to sign in again.
+    if (r.status === 401 || r.status === 403 || (!r.ok && !text.trim())) throw new Error(`HTTP ${r.status}`);
     const m = parseMcpAnswer(text);
     if (m.error) throw new Error(String(m.error.message ?? "error").slice(0, 160));
     return m.result;

@@ -1168,6 +1168,41 @@ const RAETO: ServerProfile = {
   }
 };
 
+/** Binance's agent server: exactly https://agent.binance.com/mcp/agentic on the default port, no user name or password. */
+const isBinanceHost = (url: string | undefined) => {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "agent.binance.com" && !u.port && !u.username && !u.password && /^\/mcp\/agentic\/?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Binance's agent server (Binance Agent OS, developers.binance.com, read Dec 21, 2026): an agent trades inside a
+ * Binance Agentic sub-account that the person funds, with the permissions they grant on Binance's own sign-in page, and
+ * Binance offers no way to withdraw from it. The sign-in isn't copied.
+ */
+const BINANCE: ServerProfile = {
+  id: "binance",
+  vendor: "Binance",
+  label: "Binance MCP Server (trading a Binance Agentic sub-account)",
+  matches: (t) => !!t.mcp && t.mcp.transport !== "stdio" && isBinanceHost(t.mcp.url),
+  keyVars: [],
+  emptyOkEnv: [],
+  limitVars: [],
+  looserDefaults: {},
+  apply(t, out, platform) {
+    out.notes.push({
+      level: "warning",
+      category: "tools",
+      message: `"${t.name}" is Binance's agent server: it can place real orders in a Binance Agentic sub-account, which holds only what was moved into it and has no withdrawal permission.`
+    });
+    out.manualSteps.push(`"${t.name}" signs in with Binance, and the sign-in isn't copied: connect Binance again on ${platform} (it opens Binance's own page, where you pick the permissions). Binance's agent features depend on your region and account.`);
+  }
+};
+
 /** Coinbase for Agents' hosted server: exactly https://agents.coinbase.com/mcp on the default port, no user name or password. */
 const isCoinbaseHost = (url: string | undefined) => {
   if (!url) return false;
@@ -1798,7 +1833,7 @@ const KUDO: ServerProfile = {
   }
 };
 
-const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, COINBASE, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
+const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, COINBASE, BINANCE, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
 
 /** Apply the profile of a known server, if any. Returns a copy; the input is not changed. */
 export function applyKnownServerProfile(tool: Tool, platformName = "the destination"): KnownServerProfileResult {
