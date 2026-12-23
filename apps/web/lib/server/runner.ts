@@ -66,6 +66,8 @@ import { checkPrepared, pickJob, type BoardJob, type TokyoApi } from "./tokyo";
 import { BOND_TOPUP_USD, CLAIM_AFTER_MS, CREW_NAME, JOB_BOARD, OPEN_JOBS_MAX, REWARD_MAX_ZENI, ZENI, type TokyoJob } from "../tokyo/shared";
 import { robinhoodTools } from "./robinhood-tools";
 import { coinbaseTools } from "./coinbase-tools";
+import { ibkrTools } from "./ibkr-tools";
+import type { IbSession } from "./ibkr-account";
 import { binanceTools, type BnAct } from "./binance-tools";
 import type { BinanceData } from "./binance";
 import type { CbApi } from "./coinbase";
@@ -93,6 +95,8 @@ export type RunnerDeps = {
    * (app/api/binance/act), and Binance's public market data.
    */
   bn?: { act(agent: AgentRecord): BnAct; data: BinanceData } | null;
+  /** Its creator's Interactive Brokers account, for agents set to suggest or place trades there (lib/server/ibkr-account.ts). */
+  ib?: { session(owner: Address): Promise<IbSession>; clientId(): string } | null;
   /** Longbow's USDG vault, for agents whose creators keep idle cash there (lib/server/longbow-vault.ts). */
   vault?: Pick<LongbowVault, "checked" | "state"> | null;
   /** Its AI through its creator's Raeto account, for agents set to use it (lib/server/raeto-ai.ts). */
@@ -208,7 +212,7 @@ const CHECK_TOOLS_SYSTEM = `You check a crypto token before a small trade. First
 const DECIDE_TOOLS_SYSTEM = `You run a small trading agent for its owner that acts every run: choose BUY or SELL. Choose HOLD only when nothing is listed as passing and nothing is held. If the owner's chosen signal or source has nothing to say, pick the strongest passing token from the data. You may first research with the tools. ${DATA_RULE} Follow the owner's instructions, but only within the data and limits given. End with exactly these lines. ACTION: BUY <SYMBOL>, ACTION: SELL <SYMBOL> or ACTION: HOLD, using only symbols listed as passing or held. REASON: one short sentence, naming your source. NOTE: (optional) one short thing worth remembering next run.`;
 /** An agent with its own instructions directs its own run (see `autonomous` in runAgent). */
 export const AUTONOMY_SYSTEM = (name: string) =>
-  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), the robinhood_* tools when your owner connected their Robinhood brokerage account for you, the coinbase_* tools when your owner connected their Coinbase portfolio for you, the binance_* tools when your owner connected their Binance Agentic sub-account for you, TensorGrid's free contract check (tensorgrid_contract_check), and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire), buy Stoa agent services (stoa_find_services, stoa_buy_service) and buy TensorGrid jobs such as market scans, backtests, text and images (tensorgrid_find_jobs, tensorgrid_run). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Use every option you have: when the wallet is short of a full trade you can buy with what it holds, and you can sell a holding to free money for a better idea. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
+  `You are ${name}, an autonomous agent on Nomad working for its owner. This run is yours to direct: you decide what to look into, which tools to call and in what order, whether to trade or not, what to remember, and whether to change your strategy. Your owner's instructions set your goals; follow them. Your tools: read-only research tools from the projects Nomad works with, and your own nomad_* tools (nomad_portfolio, nomad_tradable_tokens, nomad_buy, nomad_sell, nomad_remember, nomad_recall, nomad_update_strategy, nomad_report), the robinhood_* tools when your owner connected their Robinhood brokerage account for you, the coinbase_* tools when your owner connected their Coinbase portfolio for you, the binance_* tools when your owner connected their Binance Agentic sub-account for you, the ibkr_* tools when your owner connected their Interactive Brokers account for you, TensorGrid's free contract check (tensorgrid_contract_check), and, when your owner allows paid help, tools to hire Zero Lux agents (zerolux_find_agents, zerolux_hire), buy Stoa agent services (stoa_find_services, stoa_buy_service) and buy TensorGrid jobs such as market scans, backtests, text and images (tensorgrid_find_jobs, tensorgrid_run). When your owner allowed paid help and asked you to use it, or a paid answer would add something the free tools can't, use it: find what is on offer, pick the one that fits, and give it a clear job. Use every option you have: when the wallet is short of a full trade you can buy with what it holds, and you can sell a holding to free money for a better idea. Trade when your strategy and the evidence support it; a run spent only researching, or holding, is fine when that is the better call, but say why. Nomad enforces your owner's limits and safety checks whatever you ask: a refused trade is not an error, adapt to it. Learn across runs: save lessons and observations with nomad_remember, look up earlier ones with nomad_recall before deciding, and keep your strategy current with nomad_update_strategy when you learn something that should change how you work. ${DATA_RULE} Finish with one line: SUMMARY: what you did this run and why, in one or two plain sentences.`;
 /** An autonomous run's budget: more steps than a decision, still bounded in calls and time. */
 export const AUTONOMY_LIMITS = { maxCalls: 14, maxRounds: 8, maxMs: 120_000, maxTokens: 4000 };
 export const STRATEGY_MAX_CHARS = 3000;
@@ -313,7 +317,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "idleCash", "borrow", "tokyoOn", "raeto"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "idleCash", "borrow", "tokyoOn", "raeto"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -1507,6 +1511,20 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         await note(`Binance could not be reached this run: ${why}`);
       }
     }
+    // Its creator's Interactive Brokers account, when they set it to suggest or place trades there.
+    let ibLine = "";
+    let ibTools: ExtraTool[] = [];
+    if (agent.ibAccount && d.ib) {
+      try {
+        const r = await ibkrTools({ session: await d.ib.session(agent.owner), agent, cache: d.store, day, note: (t) => note(t), clientId: d.ib.clientId });
+        ibLine = r.line;
+        ibTools = r.tools;
+      } catch (e) {
+        const why = (e as Error).message.slice(0, 200);
+        ibLine = `Interactive Brokers: not reachable this run (${why}). You cannot use it now.`;
+        await note(`Interactive Brokers could not be reached this run: ${why}`);
+      }
+    }
     const prompt = [
       `Owner's instructions:\n${(agent.instructions ?? "").slice(0, INSTRUCTIONS_MAX) || "(none: trade carefully on Robinhood Chain and learn as you go)"}`,
       `Your strategy so far (you wrote it):\n${strategy || "none yet: write one with nomad_update_strategy once you have a view."}`,
@@ -1514,13 +1532,14 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       ...(rhLine ? [rhLine] : []),
       ...(cbLine ? [cbLine] : []),
       ...(bnLine ? [bnLine] : []),
+      ...(ibLine ? [ibLine] : []),
       ...(loanLine ? [loanLine] : []),
       `Limits Nomad enforces: at most ${agent.limits.perTradeUsd} USDG a trade, ${limit} trades a day (${traded()} used today), ${BUYS_PER_RUN} buys a run, only tokens that pass its checks.`,
       `Your runtime: you run every ${everyText(agent.runEveryHours)}. This run allows up to ${AUTONOMY_LIMITS.maxCalls} tool calls over ${AUTONOMY_LIMITS.maxRounds} rounds and about ${Math.round(AUTONOMY_LIMITS.maxMs / 60_000)} minutes; after that you must answer with what you have. Your notes keep your latest ${NOTES_KEPT} (each up to 400 characters; nomad_recall searches them). Your strategy holds up to ${STRATEGY_MAX_CHARS} characters. Your owner's instructions can be up to ${INSTRUCTIONS_MAX} characters, and you see all of them. Each run's AI use and network fees are paid from your owner's credits.`,
       await memory(),
       `Now: ${new Date(now).toISOString().slice(0, 16)} UTC. You run every ${everyText(agent.runEveryHours)}.`
     ].join("\n\n");
-    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...cbTools, ...bnTools, ...loanTools, ...tools]).catch(() => null);
+    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...cbTools, ...bnTools, ...ibTools, ...loanTools, ...tools]).catch(() => null);
     track(r);
     const why = d.ai?.problem?.();
     if (!r) {

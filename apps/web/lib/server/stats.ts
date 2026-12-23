@@ -28,7 +28,7 @@ async function accountsKnown(redis: RedisLike): Promise<Set<string>> {
     const m = s?.match(/0x[0-9a-fA-F]{40}/);
     if (m) out.add(m[0].toLowerCase());
   };
-  const [credits, owners, free, raeto, fb, entries, links, tg, rh, cb, bnl, seen, chain] = await Promise.all([
+  const [credits, owners, free, raeto, fb, entries, links, tg, rh, cb, bnl, ibl, seen, chain] = await Promise.all([
     scan(redis, "nomad:credits:0x*"),
     scan(redis, "nomad:agents:owner:*"),
     scan(redis, "nomad:free:0x*"),
@@ -40,11 +40,12 @@ async function accountsKnown(redis: RedisLike): Promise<Set<string>> {
     redis.cmd(["SMEMBERS", "nomad:rh:linked"]),
     redis.cmd(["SMEMBERS", "nomad:cb:linked"]),
     redis.cmd(["SMEMBERS", "nomad:bn:linked"]),
+    redis.cmd(["SMEMBERS", "nomad:ib:linked"]),
     redis.cmd(["ZRANGEBYSCORE", ACCOUNTS_SEEN, "-inf", "+inf"]),
     redis.cmd(["SMEMBERS", USERS_ON_CHAIN])
   ]);
   for (const k of [...credits, ...owners, ...free, ...raeto, ...fb, ...links]) addr(k);
-  for (const a of [...((tg as string[]) ?? []), ...((rh as string[]) ?? []), ...((cb as string[]) ?? []), ...((bnl as string[]) ?? []), ...((seen as string[]) ?? []), ...((chain as string[]) ?? [])]) addr(a);
+  for (const a of [...((tg as string[]) ?? []), ...((rh as string[]) ?? []), ...((cb as string[]) ?? []), ...((bnl as string[]) ?? []), ...((ibl as string[]) ?? []), ...((seen as string[]) ?? []), ...((chain as string[]) ?? [])]) addr(a);
   for (const k of entries) {
     const h = (await redis.cmd(["HGETALL", k])) as string[] | Record<string, string> | null;
     const fields = Array.isArray(h) ? h.filter((_, i) => i % 2 === 0) : Object.keys(h ?? {});
@@ -84,7 +85,7 @@ async function agents(redis: RedisLike): Promise<AgentRecord[]> {
 
 export async function nomadStats(redis: RedisLike, now: number) {
   const day = (t: number) => new Date(t).toISOString().slice(0, 10);
-  const [known, onChain, signedIn, signedIn7d, all, creditKeys, today, yesterday, todayUsers, yesterdayUsers, telegram, robinhood, coinbase, binance, raeto, feedback] = await Promise.all([
+  const [known, onChain, signedIn, signedIn7d, all, creditKeys, today, yesterday, todayUsers, yesterdayUsers, telegram, robinhood, coinbase, binance, ibkr, raeto, feedback] = await Promise.all([
     accountsKnown(redis),
     redis.cmd(["SCARD", USERS_ON_CHAIN]),
     redis.cmd(["ZCARD", SIGNED_IN]),
@@ -99,6 +100,7 @@ export async function nomadStats(redis: RedisLike, now: number) {
     redis.cmd(["SCARD", "nomad:rh:linked"]),
     redis.cmd(["SCARD", "nomad:cb:linked"]),
     redis.cmd(["SCARD", "nomad:bn:linked"]),
+    redis.cmd(["SCARD", "nomad:ib:linked"]),
     scan(redis, "nomad:raeto:cred:*"),
     redis.cmd(["ZCARD", "nomad:fb:all"])
   ]);
@@ -139,6 +141,7 @@ export async function nomadStats(redis: RedisLike, now: number) {
       tokyoJobsOn: count((a) => !!a.tokyoOn),
       tradingCoinbase: count((a) => !!a.cbAccount),
       tradingBinance: count((a) => !!a.bnAccount),
+      workingIbkr: count((a) => !!a.ibAccount),
       onChainIdentity: count((a) => !!a.passport),
       tensorGridJobsPaid: all.reduce((n, a) => n + (a.tgReceipts?.length ?? 0), 0)
     },
@@ -155,6 +158,7 @@ export async function nomadStats(redis: RedisLike, now: number) {
       robinhoodLinked: Number(robinhood) || 0,
       coinbaseLinked: Number(coinbase) || 0,
       binanceLinked: Number(binance) || 0,
+      ibkrLinked: Number(ibkr) || 0,
       raetoLinked: raeto.length
     },
     feedbackThreads: Number(feedback) || 0

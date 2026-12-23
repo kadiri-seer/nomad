@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { MemoryRedis } from "../../apps/web/lib/redis";
 import type { AgentRecord } from "../../apps/web/lib/agents/shared";
 import { bnTradeAction, validBnLimits } from "../../apps/web/lib/binance/shared";
-import { binanceAccounts, bnClientDocument, BnNotLinked, BN_AUTHORIZE_URL, BN_TOKEN_URL } from "../../apps/web/lib/server/binance-account";
-import { bnActSignature, mapArgs, minNotional, runBinanceOp, toStep, type BnSession, type BnSymbol } from "../../apps/web/lib/server/binance";
+import { binanceAccounts, bnClientDocument, BnNotLinked, BN_AUTHORIZE_URL, BN_TOKEN_URL, type BnSession } from "../../apps/web/lib/server/binance-account";
+import { bnActSignature, mapArgs, minNotional, runBinanceOp, toStep, type BnSymbol } from "../../apps/web/lib/server/binance";
 import { binanceTools, refusal } from "../../apps/web/lib/server/binance-tools";
 
 const SECRET = `0x${"cd".repeat(32)}` as const;

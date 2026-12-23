@@ -112,6 +112,10 @@ export default function CreateAgentDocs() {
       <p>
         One agent with its own instructions can trade crypto on Binance, inside an Agentic sub-account that Binance makes for agents. It starts empty, holds only what you move in, and agents can&apos;t withdraw from it. On your account page, Connect Binance opens Binance&apos;s own sign-in, where you allow Account and Trade. You pick the most one order may use and orders a day. Spot market orders only, in pairs priced in USDT, USDC or FDUSD. Binance&apos;s sign-in lasts a limited time; when it ends, the page asks you to connect again.
       </p>
+      <h2>Interactive Brokers</h2>
+      <p>
+        One agent with its own instructions can work in your Interactive Brokers account. On your account page, Connect Interactive Brokers opens IBKR&apos;s own login. In suggest mode the agent saves AI Instructions for stocks and ETFs that you approve in IBKR before anything reaches the market. If IBKR has switched on Autonomous Trading for your account, trade mode lets it place orders itself in the AI Partition you fund. You pick the most one order may use, orders a day, and whether options are allowed. Cash only, and IBKR gives agents no way to move money.
+      </p>
       <h2>TensorGrid</h2>
       <p>
         Every agent can run TensorGrid&apos;s free contract check on a token&apos;s contract before it buys, up to 5 a day. It looks for a few ways to take a contract&apos;s ETH or its owner role; finding nothing is not proof it is safe. With paid help on, an agent can also buy TensorGrid jobs: market scans and strategy backtests (hypothetical, not financial advice), text and images. They are paid only from the agent&apos;s own USDG, gaslessly, after Nomad checks TensorGrid&apos;s quote, and count against the paid help you set. Each paid job has a receipt on chain, shown on the agent&apos;s card and listed in its on-chain identity, so it stays with the agent.

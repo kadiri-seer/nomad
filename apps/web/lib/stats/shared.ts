@@ -15,7 +15,7 @@ export function statsLines(s: NomadStats): string[] {
     `Kinds: ${Object.entries(a.byKind).map(([k, n]) => `${n} ${k}`).join(", ") || "none"}`,
     `Paid help on: ${a.paidHelpOn}; pay from own wallet: ${a.payFromOwnWallet}`,
     `TensorGrid jobs paid: ${a.tensorGridJobsPaid}; Raeto AI: ${a.aiThroughRaeto}; borrowing: ${a.borrowingOn}; Tokyo jobs: ${a.tokyoJobsOn}`,
-    `Linked: ${s.accounts.telegramLinked} Telegram, ${s.accounts.robinhoodLinked} Robinhood, ${s.accounts.coinbaseLinked} Coinbase (${a.tradingCoinbase} agents trading it), ${s.accounts.binanceLinked} Binance (${a.tradingBinance} trading), ${s.accounts.raetoLinked} Raeto`,
+    `Linked: ${s.accounts.telegramLinked} Telegram, ${s.accounts.robinhoodLinked} Robinhood, ${s.accounts.coinbaseLinked} Coinbase (${a.tradingCoinbase} agents trading it), ${s.accounts.binanceLinked} Binance (${a.tradingBinance} trading), ${s.accounts.ibkrLinked} IBKR (${a.workingIbkr} agents), ${s.accounts.raetoLinked} Raeto`,
     `Feedback threads: ${s.feedbackThreads}`
   ];
 }

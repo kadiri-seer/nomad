@@ -3,6 +3,8 @@
  * wallet, which owns the agent's wallet): see its moves, reports and holdings; pause, resume or set how often it runs;
  * read or change its instructions; let it pay Stoa services from its own wallet (a new grant that adds signing).
  */
+import { IB_STOP_ACTION, ibTradeAction, validIbLimits, type IbLimits } from "@/lib/ibkr/shared";
+import { ibkrAccounts } from "@/lib/server/ibkr-account";
 import { BN_STOP_ACTION, bnTradeAction, validBnLimits, type BnLimits } from "@/lib/binance/shared";
 import { binanceAccounts } from "@/lib/server/binance-account";
 import { CB_STOP_ACTION, cbTradeAction, validCbLimits, type CbLimits } from "@/lib/coinbase/shared";
@@ -59,6 +61,8 @@ export async function POST(req: Request, ctx: Ctx) {
     pct?: unknown;
     perOrderUsd?: unknown;
     markets?: unknown;
+    mode?: unknown;
+    options?: unknown;
     ordersPerDay?: unknown;
     maxUsd?: unknown;
     model?: unknown;
@@ -95,6 +99,15 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ error: (e as Error).message }, 400);
     }
   }
+  // Working in its creator's Interactive Brokers account: the mode and limits are part of what they sign.
+  let ib: IbLimits | null = null;
+  if (b.action === "ibkr" && b.on === true) {
+    try {
+      ib = validIbLimits(b.mode, b.perOrderUsd, b.ordersPerDay, b.options);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+  }
   // Trading its creator's Binance Agentic sub-account: the limits are part of what they sign.
   let bn: BnLimits | null = null;
   if (b.action === "binance" && b.on === true) {
@@ -125,6 +138,10 @@ export async function POST(req: Request, ctx: Ctx) {
       ? idleCashAction(idlePct)
       : b.action === "idlecash" && b.on === false
       ? IDLE_CASH_OFF
+      : ib
+      ? ibTradeAction(ib)
+      : b.action === "ibkr" && b.on === false
+      ? IB_STOP_ACTION
       : bn
       ? bnTradeAction(bn)
       : b.action === "binance" && b.on === false
@@ -282,6 +299,24 @@ export async function POST(req: Request, ctx: Ctx) {
       await env.store.save(a);
       await env.store.addMove(id, { at: Date.now(), text: `Its creator let it borrow USDG on Longbow against a stock token it holds, up to ${borrowCap} USDG owed in all, only to a health factor of 2 or more. Nomad checks any loan every 15 minutes and pays it down below 1.5.` });
     }
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "ibkr") {
+    if (!ib) {
+      delete a.ibAccount;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator stopped it working in their Interactive Brokers account. Orders and positions there stay as they are: check open orders in IBKR." });
+      return json({ agent: ownerAgent(a) });
+    }
+    if (a.template !== "blank") return json({ error: "Only an agent with its own instructions can work in your IBKR account." }, 400);
+    const link = await ibkrAccounts({ redis: env.redis, secret: env.secret }).status(a.owner);
+    if (!link.linked || link.expired) return json({ error: "Connect Interactive Brokers first, on your account page." }, 409);
+    const others = (await env.store.ofOwner(a.owner)).filter((x) => x.id !== a.id && x.ibAccount);
+    if (others.length) return json({ error: `${others[0].name} already works in your IBKR account. One agent at a time keeps its orders apart: stop it first.` }, 409);
+    a.ibAccount = ib;
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: ib.mode === "trade" ? `Its creator let it place orders in their IBKR AI Partition: up to $${ib.perOrderUsd} an order, ${ib.ordersPerDay} a day, ${ib.options ? "stocks, ETFs and equity options" : "stocks and ETFs"}, cash only.` : `Its creator let it suggest trades in their IBKR account, saved as AI Instructions they approve in IBKR: up to $${ib.perOrderUsd} an order, ${ib.ordersPerDay} a day.` });
+    if (a.status === "active") await env.store.schedule(id, Date.now());
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "binance") {

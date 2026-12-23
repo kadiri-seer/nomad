@@ -6,6 +6,7 @@
  * Nomad account), so the creator can always withdraw. Nomad's runner holds a session key for it, installed by a
  * signature the creator gives once when creating the agent, that can only approve tokens and swap on Stoa.
  */
+import type { IbLimits } from "../ibkr/shared";
 import type { TgReceipt } from "../tensorgrid/shared";
 import type { CbLimits } from "../coinbase/shared";
 import type { BnLimits } from "../binance/shared";
@@ -212,6 +213,8 @@ export type AgentRecord = {
    * (lib/server/binance-account.ts), within these limits. One agent per Binance connection.
    */
   bnAccount?: BnLimits;
+  /** Its creator's Interactive Brokers account, for an agent set to suggest or place trades there (lib/server/ibkr-tools.ts). */
+  ibAccount?: IbLimits;
   /**
    * Keeping part of the USDG it isn't using in Longbow's USDG vault (lib/server/longbow-vault.ts): at most this share
    * of its cash, set by its creator. Turned off, the next run takes it all back.

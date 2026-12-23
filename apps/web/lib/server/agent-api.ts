@@ -14,6 +14,8 @@ import { alertWorthy } from "./telegram";
 import { hlApi, type HlApi } from "./hyperliquid";
 import { robinhoodAccounts } from "./robinhood-account";
 import { coinbaseAccounts } from "./coinbase-account";
+import { ibkrAccounts } from "./ibkr-account";
+import { randomBytes } from "node:crypto";
 import { binanceData, bnActSignature } from "./binance";
 import { longbowVault } from "./longbow-vault";
 import { longbowLoans, type LongbowMarket } from "./longbow-loans";
@@ -182,6 +184,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     cb: process.env.AGENT_COINBASE === "off" ? null : { api: (owner: Address) => coinbaseAccounts({ redis: env.redis, secret: env.secret }).api(owner) },
     // Binance, for agents their creators set to trade their Agentic sub-account; account calls go through Stockholm. AGENT_BINANCE=off turns it off.
     bn: process.env.AGENT_BINANCE === "off" ? null : { act: (agent: AgentRecord) => bnActor(env.secret, agent.id), data: binanceData({ cache: env.store }) },
+    // Interactive Brokers, for agents their creators set to suggest or place trades in the IBKR account they connected; AGENT_IBKR=off turns it off.
+    ib: process.env.AGENT_IBKR === "off" ? null : { session: (owner: Address) => ibkrAccounts({ redis: env.redis, secret: env.secret }).session(owner), clientId: () => `nomad${randomBytes(6).toString("hex")}` },
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
     ai: g ? { name: g.name, ask: g.ask, spentMicros: g.spentMicros, problem: g.problem, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => g.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) } : null,
     ...(b ? { bounties: { tasks: (a: AgentRecord) => b.tasks(a), submit: (a: AgentRecord, id: string, text: string, rec: RunRecord) => b.submitHosted(a, id, text, rec) } } : {}),
@@ -209,7 +213,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
  * it is waiting for, or its moves and reports: those are for its creator (ownerAgent, behind a signature).
  */
 export function publicAgent(a: AgentRecord) {
-  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ...rest } = a;
+  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ibAccount: _i, ...rest } = a;
   // Whether its runner key may use Longbow, read from its grant itself (a grant naming the wrong contracts does not count).
   return { ...rest, hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction), sessionTokyo: !!a.sessionSigns && grantUsesTokyo(a.deferredAction) };
 }
@@ -217,7 +221,7 @@ export function publicAgent(a: AgentRecord) {
 /** What the agent's creator sees: the public view plus what it is waiting for. */
 export function ownerAgent(a: AgentRecord) {
   const p = a.pendingJob;
-  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
+  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), ...(a.ibAccount ? { ibAccount: a.ibAccount } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
 }
 
 const TRANSFER_EVENT = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);

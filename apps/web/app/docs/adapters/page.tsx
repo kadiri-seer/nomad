@@ -160,6 +160,10 @@ export default function Adapters() {
       <p>
         Binance Agent OS connects an agent to a Binance Agentic sub-account through Binance&apos;s server (<code>https://agent.binance.com/mcp/agentic</code>). Nomad moves it into the destination&apos;s own format; the sign-in stays behind, so you connect Binance again there. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/binance-setups.md">Binance setups guide</a>.
       </p>
+      <h2>Interactive Brokers setups</h2>
+      <p>
+        IBKR AI Integration connects an agent to an Interactive Brokers account through IBKR&apos;s MCP server (<code>https://api.ibkr.com/v1/api/mcp-public</code>). Nomad moves it into the destination&apos;s own format; the sign-in stays behind, so you log in to IBKR again there. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/ibkr-setups.md">Interactive Brokers setups guide</a>.
+      </p>
       <h2>TensorGrid setups</h2>
       <p>
         TensorGrid runs GPU and pay-per-output jobs in USDG on Robinhood Chain, each with a receipt on chain, through its hosted MCP server (<code>https://mcp.tensorgrid.run/mcp</code>) or the <code>tensorgrid-mcp</code> package. Nomad moves either into the destination&apos;s own format and keeps the key out: make a new key from your TensorGrid account and set <code>TENSORGRID_API_KEY</code> there. A TensorGrid account and its receipts belong to the wallet that paid, so they are the same after the move. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/tensorgrid-setups.md">TensorGrid setups guide</a>.

@@ -1168,6 +1168,41 @@ const RAETO: ServerProfile = {
   }
 };
 
+/** IBKR's MCP server: https://api.ibkr.com/v1/api/mcp-public (or /v1/api/mcp) on the default port, no user name or password. */
+const isIbkrHost = (url: string | undefined) => {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "api.ibkr.com" && !u.port && !u.username && !u.password && /^\/v1\/api\/mcp(-public)?\/?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Interactive Brokers' MCP server (IBKR AI Integration, read Dec 23, 2026): the person logs in on IBKR's own page.
+ * By default the AI saves AI Instructions the person approves in IBKR; accounts approved for IBKR Autonomous Trading
+ * let it place orders in a funded AI Partition. IBKR gives agents no way to move money. The sign-in isn't copied.
+ */
+const IBKR: ServerProfile = {
+  id: "ibkr",
+  vendor: "Interactive Brokers",
+  label: "Interactive Brokers MCP server (IBKR AI Integration)",
+  matches: (t) => !!t.mcp && t.mcp.transport !== "stdio" && isIbkrHost(t.mcp.url),
+  keyVars: [],
+  emptyOkEnv: [],
+  limitVars: [],
+  looserDefaults: {},
+  apply(t, out, platform) {
+    out.notes.push({
+      level: "warning",
+      category: "tools",
+      message: `"${t.name}" is Interactive Brokers' MCP server: it reads the IBKR account, saves AI Instructions for approval, and, where IBKR Autonomous Trading is on, places real orders in the AI Partition.`
+    });
+    out.manualSteps.push(`"${t.name}" signs in with Interactive Brokers, and the sign-in isn't copied: connect IBKR again on ${platform} (it opens IBKR's own login). Autonomous trading also needs IBKR's approval, renewed every 7 days.`);
+  }
+};
+
 /** Binance's agent server: exactly https://agent.binance.com/mcp/agentic on the default port, no user name or password. */
 const isBinanceHost = (url: string | undefined) => {
   if (!url) return false;
@@ -1833,7 +1868,7 @@ const KUDO: ServerProfile = {
   }
 };
 
-const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, COINBASE, BINANCE, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
+const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, COINBASE, BINANCE, IBKR, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
 
 /** Apply the profile of a known server, if any. Returns a copy; the input is not changed. */
 export function applyKnownServerProfile(tool: Tool, platformName = "the destination"): KnownServerProfileResult {
