@@ -27,6 +27,7 @@ import { RobinhoodCard } from "./RobinhoodCard";
 import { CoinbaseCard } from "./CoinbaseCard";
 import { BinanceCard } from "./BinanceCard";
 import { IbkrCard } from "./IbkrCard";
+import { PublicCard } from "./PublicCard";
 import { RaetoCard } from "./RaetoCard";
 import { CopyButton } from "../CopyButton";
 import { Sheet } from "./Sheet";
@@ -357,6 +358,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
           <CoinbaseCard client={client} account={address} />
           <BinanceCard client={client} account={address} />
           <IbkrCard client={client} account={address} />
+          <PublicCard client={client} account={address} />
           <RaetoCard client={client} account={address} />
 
           <FeedbackCard client={client} />

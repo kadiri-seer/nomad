@@ -7,6 +7,7 @@
  * signature the creator gives once when creating the agent, that can only approve tokens and swap on Stoa.
  */
 import type { IbLimits } from "../ibkr/shared";
+import type { PbLimits } from "../public-com/shared";
 import type { TgReceipt } from "../tensorgrid/shared";
 import type { CbLimits } from "../coinbase/shared";
 import type { BnLimits } from "../binance/shared";
@@ -215,6 +216,8 @@ export type AgentRecord = {
   bnAccount?: BnLimits;
   /** Its creator's Interactive Brokers account, for an agent set to suggest or place trades there (lib/server/ibkr-tools.ts). */
   ibAccount?: IbLimits;
+  /** Its creator's Public.com brokerage account, for an agent set to trade there (lib/server/public-tools.ts). */
+  pbAccount?: PbLimits;
   /**
    * Keeping part of the USDG it isn't using in Longbow's USDG vault (lib/server/longbow-vault.ts): at most this share
    * of its cash, set by its creator. Turned off, the next run takes it all back.

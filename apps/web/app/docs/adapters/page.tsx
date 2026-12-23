@@ -164,6 +164,10 @@ export default function Adapters() {
       <p>
         IBKR AI Integration connects an agent to an Interactive Brokers account through IBKR&apos;s MCP server (<code>https://api.ibkr.com/v1/api/mcp-public</code>). Nomad moves it into the destination&apos;s own format; the sign-in stays behind, so you log in to IBKR again there. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/ibkr-setups.md">Interactive Brokers setups guide</a>.
       </p>
+      <h2>Public setups</h2>
+      <p>
+        Public&apos;s MCP server connects an agent to a Public.com brokerage account, through its hosted server (<code>https://mcp.public.com/mcp</code>) or its open-source <code>publicdotcom-mcp-server</code>. Nomad moves either into the destination&apos;s own format; the sign-in and <code>PUBLIC_COM_SECRET</code> stay behind. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/public-setups.md">Public setups guide</a>.
+      </p>
       <h2>TensorGrid setups</h2>
       <p>
         TensorGrid runs GPU and pay-per-output jobs in USDG on Robinhood Chain, each with a receipt on chain, through its hosted MCP server (<code>https://mcp.tensorgrid.run/mcp</code>) or the <code>tensorgrid-mcp</code> package. Nomad moves either into the destination&apos;s own format and keeps the key out: make a new key from your TensorGrid account and set <code>TENSORGRID_API_KEY</code> there. A TensorGrid account and its receipts belong to the wallet that paid, so they are the same after the move. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/tensorgrid-setups.md">TensorGrid setups guide</a>.

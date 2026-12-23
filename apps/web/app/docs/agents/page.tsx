@@ -116,6 +116,10 @@ export default function CreateAgentDocs() {
       <p>
         One agent with its own instructions can work in your Interactive Brokers account. On your account page, Connect Interactive Brokers opens IBKR&apos;s own login. In suggest mode the agent saves AI Instructions for stocks and ETFs that you approve in IBKR before anything reaches the market. If IBKR has switched on Autonomous Trading for your account, trade mode lets it place orders itself in the AI Partition you fund. You pick the most one order may use, orders a day, and whether options are allowed. Cash only, and IBKR gives agents no way to move money.
       </p>
+      <h2>Public</h2>
+      <p>
+        One agent with its own instructions can trade in your Public.com brokerage account. On your account page, Connect Public opens Public&apos;s own login; Nomad asks only to read and trade, never to move money. You pick what it may trade (stocks and ETFs, crypto, options, prediction markets), the most one order may use and orders a day. Public checks every order before it is placed, options are bought to open, sold to close or traded as debit spreads, and nothing is ever sold short.
+      </p>
       <h2>TensorGrid</h2>
       <p>
         Every agent can run TensorGrid&apos;s free contract check on a token&apos;s contract before it buys, up to 5 a day. It looks for a few ways to take a contract&apos;s ETH or its owner role; finding nothing is not proof it is safe. With paid help on, an agent can also buy TensorGrid jobs: market scans and strategy backtests (hypothetical, not financial advice), text and images. They are paid only from the agent&apos;s own USDG, gaslessly, after Nomad checks TensorGrid&apos;s quote, and count against the paid help you set. Each paid job has a receipt on chain, shown on the agent&apos;s card and listed in its on-chain identity, so it stays with the agent.

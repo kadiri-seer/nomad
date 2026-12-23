@@ -19,7 +19,7 @@ type Status = {
 type View = { summary?: string | null; positions?: string | null };
 
 /** IBKR's answer as a few readable lines, whatever shape it comes in. */
-function lines(text: string | null | undefined): string[] {
+export function lines(text: string | null | undefined): string[] {
   if (!text) return [];
   try {
     const j = JSON.parse(text);

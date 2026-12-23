@@ -1168,6 +1168,47 @@ const RAETO: ServerProfile = {
   }
 };
 
+/** Public's hosted server: exactly https://mcp.public.com/mcp on the default port, no user name or password. */
+const isPublicHost = (url: string | undefined) => {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "mcp.public.com" && !u.port && !u.username && !u.password && /^\/mcp\/?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+/** Public's open-source local server, run directly or with uvx / pipx. */
+const isPublicLocal = (command: string, args: string[]) =>
+  /(^|[\\/])publicdotcom-mcp-server(\.exe)?$/.test(command) || (/(^|[\\/])(uvx|pipx)(\.exe)?$/.test(command) && args.some((a) => /^publicdotcom-mcp-server(==[\w.]+|@[\w.]+)?$/.test(a)));
+
+/**
+ * Public.com's MCP server (public.com/api/docs, read Dec 23, 2026): the hosted server https://mcp.public.com/mcp
+ * (sign in with Public, or a Public API key) or the open-source local server publicdotcom-mcp-server, which reads
+ * PUBLIC_COM_SECRET and, optionally, PUBLIC_COM_ACCOUNT_ID. It trades stocks, ETFs, options, crypto, bonds and
+ * prediction markets with real money. Neither the sign-in nor the key is copied.
+ */
+const PUBLIC_COM: ServerProfile = {
+  id: "public-com",
+  vendor: "Public",
+  label: "Public MCP server (trading a Public.com brokerage account)",
+  matches: (t) => !!t.mcp && (t.mcp.transport === "stdio" ? isPublicLocal(t.mcp.command ?? "", t.mcp.args) : isPublicHost(t.mcp.url)),
+  keyVars: ["PUBLIC_COM_SECRET"],
+  emptyOkEnv: [],
+  limitVars: [],
+  looserDefaults: {},
+  apply(t, out, platform) {
+    const mcp = t.mcp!;
+    out.notes.push({
+      level: "warning",
+      category: "tools",
+      message: `"${t.name}" is Public's MCP server: it places real orders in a Public brokerage account (stocks, options, crypto, bonds, prediction markets), and Public warns that agents may trade without asking each time.`
+    });
+    if (mcp.transport === "stdio") out.manualSteps.push(`"${t.name}" runs Public's local server (uvx publicdotcom-mcp-server). Its API key isn't copied: set PUBLIC_COM_SECRET on ${platform}'s computer.`);
+    else out.manualSteps.push(`"${t.name}" signs in with Public, and the sign-in isn't copied: connect Public again on ${platform} (it opens Public's own login), or give it your Public API key there.`);
+  }
+};
+
 /** IBKR's MCP server: https://api.ibkr.com/v1/api/mcp-public (or /v1/api/mcp) on the default port, no user name or password. */
 const isIbkrHost = (url: string | undefined) => {
   if (!url) return false;
@@ -1868,7 +1909,7 @@ const KUDO: ServerProfile = {
   }
 };
 
-const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, COINBASE, BINANCE, IBKR, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
+const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, COINBASE, BINANCE, IBKR, PUBLIC_COM, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
 
 /** Apply the profile of a known server, if any. Returns a copy; the input is not changed. */
 export function applyKnownServerProfile(tool: Tool, platformName = "the destination"): KnownServerProfileResult {

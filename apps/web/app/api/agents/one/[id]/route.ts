@@ -3,6 +3,8 @@
  * wallet, which owns the agent's wallet): see its moves, reports and holdings; pause, resume or set how often it runs;
  * read or change its instructions; let it pay Stoa services from its own wallet (a new grant that adds signing).
  */
+import { PB_MARKET_NAMES, PB_STOP_ACTION, pbTradeAction, validPbLimits, type PbLimits } from "@/lib/public-com/shared";
+import { publicAccounts } from "@/lib/server/public-account";
 import { IB_STOP_ACTION, ibTradeAction, validIbLimits, type IbLimits } from "@/lib/ibkr/shared";
 import { ibkrAccounts } from "@/lib/server/ibkr-account";
 import { BN_STOP_ACTION, bnTradeAction, validBnLimits, type BnLimits } from "@/lib/binance/shared";
@@ -99,6 +101,15 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ error: (e as Error).message }, 400);
     }
   }
+  // Trading its creator's Public.com account: the limits and markets are part of what they sign.
+  let pb: PbLimits | null = null;
+  if (b.action === "public" && b.on === true) {
+    try {
+      pb = validPbLimits(b.perOrderUsd, b.ordersPerDay, b.markets);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+  }
   // Working in its creator's Interactive Brokers account: the mode and limits are part of what they sign.
   let ib: IbLimits | null = null;
   if (b.action === "ibkr" && b.on === true) {
@@ -138,6 +149,10 @@ export async function POST(req: Request, ctx: Ctx) {
       ? idleCashAction(idlePct)
       : b.action === "idlecash" && b.on === false
       ? IDLE_CASH_OFF
+      : pb
+      ? pbTradeAction(pb)
+      : b.action === "public" && b.on === false
+      ? PB_STOP_ACTION
       : ib
       ? ibTradeAction(ib)
       : b.action === "ibkr" && b.on === false
@@ -299,6 +314,24 @@ export async function POST(req: Request, ctx: Ctx) {
       await env.store.save(a);
       await env.store.addMove(id, { at: Date.now(), text: `Its creator let it borrow USDG on Longbow against a stock token it holds, up to ${borrowCap} USDG owed in all, only to a health factor of 2 or more. Nomad checks any loan every 15 minutes and pays it down below 1.5.` });
     }
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "public") {
+    if (!pb) {
+      delete a.pbAccount;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator stopped it trading their Public account. Orders and holdings there stay as they are: check open orders in Public." });
+      return json({ agent: ownerAgent(a) });
+    }
+    if (a.template !== "blank") return json({ error: "Only an agent with its own instructions can trade your Public account." }, 400);
+    const link = await publicAccounts({ redis: env.redis, secret: env.secret }).status(a.owner);
+    if (!link.linked || link.expired) return json({ error: "Connect Public first, on your account page." }, 409);
+    const others = (await env.store.ofOwner(a.owner)).filter((x) => x.id !== a.id && x.pbAccount);
+    if (others.length) return json({ error: `${others[0].name} already trades your Public account. One agent at a time keeps its orders apart: stop it first.` }, 409);
+    a.pbAccount = pb;
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: `Its creator let it trade in their Public account: ${pb.markets.map((m) => PB_MARKET_NAMES[m]).join(", ")}, up to $${pb.perOrderUsd} an order, ${pb.ordersPerDay} order${pb.ordersPerDay > 1 ? "s" : ""} a day, no short selling.` });
+    if (a.status === "active") await env.store.schedule(id, Date.now());
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "ibkr") {
