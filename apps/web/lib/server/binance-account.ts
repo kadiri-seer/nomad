@@ -96,7 +96,7 @@ export function binanceAccounts(d: Deps) {
       const state = randomBytes(24).toString("base64url");
       const verifier = randomBytes(48).toString("base64url");
       const challenge = createHash("sha256").update(verifier).digest("base64url");
-      await d.redis.cmd(["SET", K.state(state), JSON.stringify({ account: account.toLowerCase(), verifier, site }), "EX", SIGN_IN_TTL_S]);
+      await d.redis.cmd(["SET", K.state(state), seal(d.secret, { account: account.toLowerCase(), verifier, site }), "EX", SIGN_IN_TTL_S]);
       const u = new URL(BN_AUTHORIZE_URL);
       const params = { response_type: "code", client_id: bnClientId(site), redirect_uri: bnRedirect(site), state, code_challenge: challenge, code_challenge_method: "S256", resource: BN_MCP_URL };
       for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
@@ -106,9 +106,9 @@ export function binanceAccounts(d: Deps) {
     /** Finishes a sign-in (from Stockholm): swaps the code for the sign-in and keeps it encrypted. */
     async finish(state: string, code: string): Promise<{ account: string }> {
       const raw = (await d.redis.cmd(["GET", K.state(state)])) as string | null;
-      if (!raw) throw new Error("This sign-in expired. Start again from your account page.");
+      const s = raw ? unseal<{ account: string; verifier: string; site: string }>(d.secret, raw) : null;
+      if (!s) throw new Error("This sign-in expired. Start again from your account page.");
       await d.redis.cmd(["DEL", K.state(state)]);
-      const s = JSON.parse(raw) as { account: string; verifier: string; site: string };
       const r = await f(BN_TOKEN_URL, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },

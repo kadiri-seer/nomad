@@ -4,10 +4,12 @@
  * suggests trades (AI Instructions they approve in IBKR) or, for accounts IBKR has approved for Autonomous Trading,
  * places orders in their AI Partition, within the most an order may use and orders a day that they set here.
  */
+import { signInNote } from "@/lib/sign-in/shared";
 import { useCallback, useEffect, useState } from "react";
 import { ownerActionMessage } from "@/lib/agents/shared";
 import { IB_MAX_ORDER_USD, IB_MAX_ORDERS_PER_DAY, IB_MIN_ORDER_USD, IB_STOP_ACTION, ibkrMessage, ibTradeAction, type IbAction, type IbMode } from "@/lib/ibkr/shared";
 import type { Client } from "./types";
+import { viewHeaders } from "./viewHeaders";
 
 type Status = {
   ready: boolean;
@@ -53,15 +55,15 @@ export function IbkrCard({ client, account }: { client: Client; account: string 
   const [options, setOptions] = useState(false);
 
   const read = useCallback(async () => {
-    const r = await fetch(`/api/ibkr?account=${account}`, { cache: "no-store" });
+    const r = await fetch(`/api/ibkr?account=${account}`, { cache: "no-store", headers: await viewHeaders(client).catch(() => ({}) as Record<string, string>) });
     const j = (await r.json().catch(() => null)) as Status | null;
     if (j) setS(j);
-  }, [account]);
+  }, [account, client]);
   useEffect(() => {
     read().catch(() => undefined);
     const q = new URLSearchParams(window.location.search);
     if (q.get("ibkr") === "connected") setNote("Interactive Brokers is connected. Pick the agent that works there below.");
-    else if (q.get("ibkr") === "error") setNote(q.get("why") ?? "Interactive Brokers didn't connect. Try again.");
+    else if (q.get("ibkr") === "error") setNote(signInNote("Interactive Brokers", q.get("why")));
   }, [read]);
 
   const signed = async (action: IbAction) => {

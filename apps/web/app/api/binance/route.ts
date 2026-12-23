@@ -6,6 +6,8 @@
  */
 import { getAddress, isAddress, keccak256, verifyMessage, type Hex } from "viem";
 import { json, rateLimited } from "@/lib/server/account-routes";
+import { viewerAccount } from "@/lib/server/viewer";
+import { bindSignIn } from "@/lib/server/sign-in-guard";
 import { agentEnv } from "@/lib/server/agent-api";
 import { mainAccountOf } from "@/lib/server/agent-exec";
 import { binanceAccounts, BnNotLinked } from "@/lib/server/binance-account";
@@ -23,9 +25,9 @@ export async function GET(req: Request) {
   if (await rateLimited(req, "binance-status", 60)) return json({ error: "Too many requests. Wait a minute." }, 429);
   const env = agentEnv();
   if (!env || !on()) return json({ ready: false });
-  const account = new URL(req.url).searchParams.get("account") ?? "";
-  if (!isAddress(account, { strict: false })) return json({ error: "account is not an address." }, 400);
-  const owner = getAddress(account);
+  // Which brokers someone connected, and their agents' limits there, are only for them.
+  const owner = await viewerAccount(req);
+  if (!owner) return json({ ready: true, signedOut: true });
   const [status, agents] = await Promise.all([binanceAccounts({ redis: env.redis, secret: env.secret }).status(owner), env.store.ofOwner(owner)]);
   const trading = agents.find((a) => a.bnAccount);
   return json({
@@ -58,7 +60,10 @@ export async function POST(req: Request) {
   const account = getAddress(await mainAccountOf(signer));
   const bn = binanceAccounts({ redis: env.redis, secret: env.secret });
 
-  if (action === "connect") return json({ url: await bn.start(account, process.env.NOMAD_SITE_URL?.trim() || WEBSITE) });
+  if (action === "connect") {
+    const url = await bn.start(account, process.env.NOMAD_SITE_URL?.trim() || WEBSITE);
+    return bindSignIn(json({ url }), "binance", url);
+  }
   if (action === "disconnect") {
     await bn.unlink(account);
     for (const a of await env.store.ofOwner(account)) {

@@ -3,7 +3,7 @@ import { MemoryRedis } from "../../apps/web/lib/redis";
 import type { AgentRecord } from "../../apps/web/lib/agents/shared";
 import { ibTradeAction, validIbLimits, type IbLimits } from "../../apps/web/lib/ibkr/shared";
 import { ibkrAccounts, IbNotLinked, IB_AUTHORIZE_URL, IB_REGISTER_URL, IB_TOKEN_URL, type IbSession } from "../../apps/web/lib/server/ibkr-account";
-import { cleanSchema, contractArgs, ibkrTools, mapOrder, orderTool, priceIn, readTools } from "../../apps/web/lib/server/ibkr-tools";
+import { cleanSchema, contractArgs, ibkrTools, mapOrder, orderTool, priceFor, priceIn, readTools } from "../../apps/web/lib/server/ibkr-tools";
 import type { McpTool } from "../../apps/web/lib/server/mcp";
 
 const SECRET = `0x${"ab".repeat(32)}` as const;
@@ -187,5 +187,36 @@ describe("IBKR sign-in", () => {
     await x.ib.unlink(ACCOUNT);
     expect((await x.ib.status(ACCOUNT)).linked).toBe(false);
     expect(x.seen.filter((s) => s.url.endsWith("/token/revoke")).length).toBe(2);
+  });
+});
+
+describe("Security guards", () => {
+  it("offers no tool whose name changes something, even one a broker marks read-only", () => {
+    const marked = (name: string): McpTool => ({ name, annotations: { readOnlyHint: true } });
+    const names = readTools([marked("buy_event_contract"), marked("preflight_order"), marked("flatten_and_go_short"), marked("wait_for_settlement"), marked("get_order_instructions"), marked("get_orders"), marked("get_trades"), marked("list_orders"), marked("get_place_order_form"), marked("search_contracts"), marked("check_setup")]).map((t) => t.name);
+    expect(names).toEqual(["get_order_instructions", "get_orders", "get_trades", "list_orders", "search_contracts", "check_setup"]);
+  });
+
+  it("never prices an order from another symbol's quote", () => {
+    expect(priceFor(JSON.stringify({ quotes: [{ symbol: "MSFT", last: 400 }, { symbol: "AAPL", last: 190 }] }), "AAPL")).toBe(190);
+    expect(priceFor(JSON.stringify({ quotes: [{ symbol: "MSFT", last: 400 }] }), "AAPL")).toBeNull();
+    expect(priceFor(JSON.stringify({ AAPL: { last: 191 } }), "AAPL")).toBe(191);
+    expect(priceFor(JSON.stringify([{ conid: 123, "31": "C2.10" }]), "AAPL", "123")).toBe(2.1);
+    expect(priceFor(JSON.stringify([{ last: 5 }]), "AAPL")).toBe(5);
+  });
+
+  it("takes a contract id only for options, so a stock order can't be priced from an option", async () => {
+    const calls: [string, Record<string, unknown>][] = [];
+    const session: IbSession = {
+      listTools: async () => IB_TOOLS,
+      call: async (name, args) => {
+        calls.push([name, args]);
+        return name === "get_price_snapshot" ? JSON.stringify([{ conid: 999, last: 1 }, { symbol: "AAPL", last: 200 }]) : "{}";
+      }
+    };
+    const agent = { id: "ag9", name: "Scout", ibAccount: validIbLimits("trade", "100", 3, false) } as unknown as AgentRecord;
+    const buy = (await ibkrTools({ session, agent, cache: memCache(), day: "2026-12-23", note: async () => undefined, clientId: () => "c" })).tools.find((t) => t.declaration.name === "ibkr_buy")!;
+    expect(await buy.run({ symbol: "AAPL", conid: "999", quantity: 50, order_type: "market", reason: "x" })).toMatch(/over the \$100/);
+    expect(calls.some(([, a]) => "conid" in a || "conids" in a)).toBe(false);
   });
 });

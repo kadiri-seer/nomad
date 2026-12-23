@@ -110,9 +110,10 @@ export async function binanceTools(d: BnToolDeps): Promise<{ line: string; tools
         if (s!.quoteOrderQtyMarketAllowed === false) return `Not placed: Binance doesn't take dollar-sized market orders for ${symbol}.`;
         const no = await gate();
         if (no) return no;
+        // Counted before it is sent, so an order Binance took but didn't confirm in time still counts.
+        await counted();
         try {
           const o = await d.act({ op: "buy", symbol, quoteUsd: money(dollars), clientId: bnClientOrderId() });
-          await counted();
           const line = `Binance: bought $${money(dollars)} of ${s!.baseAsset} (${symbol}) in its creator's Agentic sub-account.${placed(o)} Reason (its own choice): ${String(a.reason ?? "").slice(0, 300)}`;
           await d.note(line);
           return line;
@@ -146,8 +147,8 @@ export async function binanceTools(d: BnToolDeps): Promise<{ line: string; tools
           if (!(Number(quantity) > 0) || (lot?.minQty && Number(quantity) < Number(lot.minQty))) return "That is less than the smallest amount Binance sells.";
           const price = await d.data.price(symbol).catch(() => 0);
           if (price > 0 && Number(quantity) * price < minNotional(s!)) return `That is worth less than Binance's smallest order for ${symbol}.`;
-          const o = await d.act({ op: "sell", symbol, quantity, clientId: bnClientOrderId() });
           await counted();
+          const o = await d.act({ op: "sell", symbol, quantity, clientId: bnClientOrderId() });
           const line = `Binance: sold ${quantity} ${s!.baseAsset} (${portion === 1 ? "all of it" : `${Math.round(portion * 100)}%`}) for ${s!.quoteAsset} in its creator's Agentic sub-account.${placed(o)} Reason (its own choice): ${String(a.reason ?? "").slice(0, 300)}`;
           await d.note(line);
           return line;

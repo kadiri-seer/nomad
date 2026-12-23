@@ -164,6 +164,8 @@ export async function coinbaseTools(d: CbToolDeps): Promise<{ line: string; tool
     };
     const errs = (preview.errs ?? []).map(String).filter((e) => e && e !== "PREVIEW_NO_ERROR" && !/UNKNOWN/.test(e));
     if (errs.length) throw new Error(`Coinbase's preview refused it (${errs.slice(0, 3).join(", ")}).`);
+    // Counted before it is sent, so an order Coinbase took but didn't confirm in time still counts.
+    await d.cache.cacheSet(usedKey, (await used()) + 1, 2 * 86400);
     const r = (await d.api.post("/api/v3/brokerage/orders", { client_order_id: randomUUID(), product_id: p.product_id, side, order_configuration, ...equity, ...(preview.preview_id ? { preview_id: preview.preview_id } : {}) })) as {
       success?: boolean;
       success_response?: { order_id?: string };
@@ -173,7 +175,6 @@ export async function coinbaseTools(d: CbToolDeps): Promise<{ line: string; tool
       const e = r.error_response ?? {};
       throw new Error(`Coinbase didn't place it (${String(e.error_details ?? e.message ?? e.new_order_failure_reason ?? "no reason given").slice(0, 160)}).`);
     }
-    await d.cache.cacheSet(usedKey, (await used()) + 1, 2 * 86400);
     return { orderId: r.success_response?.order_id ?? null, total: num(preview.order_total), fee: num(preview.commission_total), price: num(preview.est_average_filled_price) };
   };
   const placedText = (o: { orderId: string | null; total: number | null; fee: number | null; price: number | null }) =>

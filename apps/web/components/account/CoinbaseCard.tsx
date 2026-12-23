@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ownerActionMessage } from "@/lib/agents/shared";
 import { CB_MAX_ORDER_USD, CB_MAX_ORDERS_PER_DAY, CB_MIN_ORDER_USD, CB_STOP_ACTION, cbTradeAction, coinbaseKeyHash, coinbaseMessage, type CbAction, type CbMarket } from "@/lib/coinbase/shared";
 import type { Client } from "./types";
+import { viewHeaders } from "./viewHeaders";
 
 type Status = {
   ready: boolean;
@@ -34,11 +35,11 @@ export function CoinbaseCard({ client, account }: { client: Client; account: str
   const [markets, setMarkets] = useState<CbMarket[]>(["crypto"]);
 
   const read = useCallback(async () => {
-    const r = await fetch(`/api/coinbase?account=${account}`, { cache: "no-store" });
+    const r = await fetch(`/api/coinbase?account=${account}`, { cache: "no-store", headers: await viewHeaders(client).catch(() => ({}) as Record<string, string>) });
     const j = (await r.json().catch(() => null)) as Status | null;
     if (j) setS(j);
     return j;
-  }, [account]);
+  }, [account, client]);
   useEffect(() => {
     read().catch(() => undefined);
   }, [read]);

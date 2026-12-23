@@ -4,10 +4,12 @@
  * they fund themselves. One agent with its own instructions can then trade spot there, within the most an order may use
  * and orders a day that the person sets here. Binance gives agents no way to withdraw from the sub-account.
  */
+import { signInNote } from "@/lib/sign-in/shared";
 import { useCallback, useEffect, useState } from "react";
 import { ownerActionMessage } from "@/lib/agents/shared";
 import { BN_MAX_ORDER_USD, BN_MAX_ORDERS_PER_DAY, BN_MIN_ORDER_USD, BN_STOP_ACTION, binanceMessage, bnTradeAction, type BnAction } from "@/lib/binance/shared";
 import type { Client } from "./types";
+import { viewHeaders } from "./viewHeaders";
 
 type Status = {
   ready: boolean;
@@ -30,16 +32,16 @@ export function BinanceCard({ client, account }: { client: Client; account: stri
   const [perDay, setPerDay] = useState(2);
 
   const read = useCallback(async () => {
-    const r = await fetch(`/api/binance?account=${account}`, { cache: "no-store" });
+    const r = await fetch(`/api/binance?account=${account}`, { cache: "no-store", headers: await viewHeaders(client).catch(() => ({}) as Record<string, string>) });
     const j = (await r.json().catch(() => null)) as Status | null;
     if (j) setS(j);
-  }, [account]);
+  }, [account, client]);
   useEffect(() => {
     read().catch(() => undefined);
     // Back from Binance's sign-in page.
     const q = new URLSearchParams(window.location.search);
     if (q.get("binance") === "connected") setNote("Binance is connected. Fund your Agentic sub-account on Binance, then pick the agent that trades it below.");
-    else if (q.get("binance") === "error") setNote(q.get("why") ?? "Binance didn't connect. Try again.");
+    else if (q.get("binance") === "error") setNote(signInNote("Binance", q.get("why")));
   }, [read]);
 
   const signed = async (action: BnAction) => {

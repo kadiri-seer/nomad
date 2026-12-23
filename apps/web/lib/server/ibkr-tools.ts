@@ -29,10 +29,21 @@ const money = (n: number) => n.toFixed(2);
 
 // ---- IBKR's own tools -------------------------------------------------------------------------------------------
 
-const WRITES = /order|instruction|cancel|modify|transfer|withdraw|deposit|setting|alert/i;
-/** IBKR's read-only tools, offered as they are. */
+/** Words that mark a tool that changes something, wherever they sit in its name. */
+const WRITES = /order|instruction|cancel|modify|replace|amend|transfer|withdraw|deposit|setting|alert|buy|sell|place|submit|stage|create|flatten|short|trade|close|exercise|wait/i;
+/**
+ * A broker's read-only tools, offered as they are: named get_, list_, search_ or find_, or marked read-only by the
+ * broker, and in either case with no word in the name that changes something (get_ and list_ may name orders: they
+ * read them).
+ */
 export function readTools(all: McpTool[]): McpTool[] {
-  return all.filter((t) => /^[a-z][a-z0-9_]{2,48}$/.test(t.name) && !t.annotations?.destructiveHint && (/^(get|search|list|find)_/.test(t.name) || t.annotations?.readOnlyHint === true) && !(WRITES.test(t.name) && !/^(get|list)_/.test(t.name)));
+  return all.filter((t) => {
+    if (!/^[a-z][a-z0-9_]{2,48}$/.test(t.name) || t.annotations?.destructiveHint) return false;
+    const reads = /^(get|list)_/.test(t.name);
+    if (!(reads || /^(search|find)_/.test(t.name) || t.annotations?.readOnlyHint === true)) return false;
+    const rest = reads ? t.name.replace(/^(get|list)_/, "").replace(/order_instructions?|orders?|trades?/g, "") : t.name;
+    return !WRITES.test(rest);
+  });
 }
 
 /** IBKR's tool that saves an AI Instruction (suggest) or places an order (trade), if this sign-in has one. */
@@ -194,6 +205,45 @@ export function priceIn(text: string): number | null {
 
 const clip = (s: string) => (s.length > ANSWER_MAX ? `${s.slice(0, ANSWER_MAX)}...` : s);
 
+/**
+ * The price of one symbol in a broker's answer: from the entry naming that symbol (or contract id) when the answer
+ * names any, so a price of something else is never used; from the answer as a whole only when it names nothing.
+ */
+export function priceFor(text: string, symbol: string, conid?: string): number | null {
+  let j: unknown;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    return new RegExp(`\\b${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text) || !/[A-Z]{2,}/.test(text) ? priceIn(text) : null;
+  }
+  const seen: unknown[] = [j];
+  let named = false;
+  for (let i = 0; i < seen.length && i < 2000; i++) {
+    const x = seen[i];
+    if (Array.isArray(x)) seen.push(...x);
+    else if (x && typeof x === "object") {
+      const r = x as Record<string, unknown>;
+      const inst = (r.instrument ?? {}) as Record<string, unknown>;
+      const sym = r.symbol ?? r.ticker ?? inst.symbol;
+      const con = r.conid ?? r.con_id ?? r.contract_id ?? r.conId;
+      if (sym !== undefined || con !== undefined) {
+        named = true;
+        const hit = (sym !== undefined && String(sym).toUpperCase() === symbol.toUpperCase()) || (conid !== undefined && con !== undefined && String(con) === conid);
+        if (hit) return priceIn(JSON.stringify(r));
+        continue;
+      }
+      for (const [k, v] of Object.entries(r)) {
+        if (k.toUpperCase() === symbol.toUpperCase() || (conid && k === conid)) {
+          named = true;
+          return priceIn(JSON.stringify(v));
+        }
+        seen.push(v);
+      }
+    }
+  }
+  return named ? null : priceIn(text);
+}
+
 // ---- The agent's tools --------------------------------------------------------------------------------------------
 
 export type IbToolDeps = { session: IbSession; agent: AgentRecord; cache: Cache; day: string; note(text: string): Promise<void>; clientId(): string };
@@ -237,9 +287,10 @@ export async function ibkrTools(d: IbToolDeps): Promise<{ line: string; tools: E
     run: async (a) => {
       const symbol = String(a.symbol ?? "").trim().toUpperCase();
       if (!SYMBOL.test(symbol)) return "Give a ticker like AAPL.";
-      const conid = a.conid === undefined || a.conid === "" ? undefined : String(a.conid).trim();
-      if (conid !== undefined && !/^\d{1,12}$/.test(conid)) return "conid must be IBKR's numeric contract id.";
       const isOption = a.option === true;
+      // A contract id is taken for options only, so a stock order can't name an option's contract and be priced as a share.
+      const conid = !isOption || a.conid === undefined || a.conid === "" ? undefined : String(a.conid).trim();
+      if (conid !== undefined && !/^\d{1,12}$/.test(conid)) return "conid must be IBKR's numeric contract id.";
       if (isOption && !lim.options) return "Your creator hasn't allowed options.";
       if (isOption && !conid) return "Options need the contract's conid from IBKR's contract search.";
       const qty = Number(a.quantity);
@@ -258,7 +309,7 @@ export async function ibkrTools(d: IbToolDeps): Promise<{ line: string; tools: E
       let price = type === "limit" || type === "stop_limit" ? lp! : type === "stop" ? sp! : 0;
       if (type === "market" || side === "SELL") {
         if (!snapshot) return "Not sent: IBKR's server offers no price snapshot to check the order's value.";
-        const p = priceIn(await d.session.call(snapshot.name, contractArgs(snapshot, symbol, conid)).catch(() => "")) ?? 0;
+        const p = priceFor(await d.session.call(snapshot.name, contractArgs(snapshot, symbol, conid)).catch(() => ""), symbol, conid) ?? 0;
         if (type === "market") price = p;
         else price = Math.max(price, p);
       }
@@ -270,9 +321,10 @@ export async function ibkrTools(d: IbToolDeps): Promise<{ line: string; tools: E
       const o: IbOrder = { symbol, conid, side, quantity: String(qty), orderType: type, limitPrice: lp ? String(lp) : undefined, stopPrice: sp ? String(sp) : undefined, secType: isOption ? "OPT" : "STK", clientId: d.clientId() };
       const args = mapOrder(write, o);
       if ("missing" in args) return `Not sent: IBKR's ${write.name} tool wants ${args.missing}, which Nomad doesn't fill, so nothing was sent.`;
+      // Counted before it is sent, so an order IBKR took but didn't confirm in time still counts.
+      await d.cache.cacheSet(usedKey, (await used()) + 1, 2 * 86400);
       try {
         const answer = await d.session.call(write.name, args);
-        await d.cache.cacheSet(usedKey, (await used()) + 1, 2 * 86400);
         const what = `${side === "BUY" ? "buy" : "sell"} ${qty} ${isOption ? `option contract${qty > 1 ? "s" : ""} (conid ${conid}) on` : `share${qty > 1 ? "s" : ""} of`} ${symbol}, ${type.replace("_", "-")}${lp ? ` at $${lp}` : ""}${sp ? ` stop $${sp}` : ""}, about $${money(value)}`;
         const line = lim.mode === "trade" ? `Interactive Brokers: placed an order to ${what} in its creator's AI Partition. Reason (its own choice): ${String(a.reason ?? "").slice(0, 300)}` : `Interactive Brokers: saved an AI Instruction to ${what}, for its creator to approve in IBKR. Reason (its own choice): ${String(a.reason ?? "").slice(0, 300)}`;
         await d.note(line);

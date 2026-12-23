@@ -136,8 +136,9 @@ export async function robinhoodTools(d: RhToolDeps): Promise<{ line: string; too
     await d.session.call("review_equity_order", { account_number: acct, type: "market", time_in_force: "gfd", market_hours: "regular_hours", ...args }).catch((e) => {
       throw new Error(`Robinhood's review refused it: ${(e as Error).message}`);
     });
-    const placed = await d.session.call("place_equity_order", { account_number: acct, type: "market", time_in_force: "gfd", market_hours: "regular_hours", ...args, ref_id: randomUUID() });
+    // Counted before it is sent, so an order Robinhood took but didn't confirm in time still counts.
     await d.cache.cacheSet(usedKey, (await used()) + 1, 2 * 86400);
+    const placed = await d.session.call("place_equity_order", { account_number: acct, type: "market", time_in_force: "gfd", market_hours: "regular_hours", ...args, ref_id: randomUUID() });
     return orderIn(placed);
   };
   const gate = async (): Promise<string | null> => {

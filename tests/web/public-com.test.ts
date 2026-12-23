@@ -85,7 +85,9 @@ describe("Public agent tools", () => {
     const { calls, deps } = setup(validPbLimits("1000", 5, ["stocks", "options"]), { held: 3, price: 2 });
     const sell = (await tool(deps, "public_sell"))!;
     expect(await sell.run({ market: "stocks", symbol: "AAPL", quantity: 5, order_type: "market", reason: "x" })).toMatch(/holds 3 AAPL, less than 5/);
-    expect(await sell.run({ market: "stocks", symbol: "TSLA", quantity: 1, order_type: "market", reason: "x" })).toMatch(/couldn't confirm/);
+    // A quote for another symbol is never used as TSLA's price.
+    expect(await sell.run({ market: "stocks", symbol: "TSLA", quantity: 1, order_type: "market", reason: "x" })).toMatch(/couldn't get a price for TSLA/);
+    expect(await sell.run({ market: "stocks", symbol: "TSLA", quantity: 1, order_type: "limit", limit_price: 300, reason: "x" })).toMatch(/couldn't confirm/);
     expect(await sell.run({ market: "stocks", symbol: "AAPL", quantity: 3, order_type: "limit", limit_price: 210, reason: "target hit" })).toMatch(/sold 3 AAPL/);
     expect(calls.at(-1)![1]).toMatchObject({ order_side: "SELL", quantity: "3", limit_price: "210", order_type: "LIMIT" });
     const buy = (await tool(deps, "public_buy"))!;

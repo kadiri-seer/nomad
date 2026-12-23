@@ -4,11 +4,13 @@
  * Public brokerage account, in the markets they pick here (stocks and ETFs, crypto, options, prediction markets),
  * within the most an order may use and orders a day. Nomad's sign-in can read and trade, never move money.
  */
+import { signInNote } from "@/lib/sign-in/shared";
 import { useCallback, useEffect, useState } from "react";
 import { ownerActionMessage } from "@/lib/agents/shared";
 import { PB_MARKET_NAMES, PB_MARKETS, PB_MAX_ORDER_USD, PB_MAX_ORDERS_PER_DAY, PB_MIN_ORDER_USD, PB_STOP_ACTION, pbTradeAction, publicMessage, type PbAction, type PbMarket } from "@/lib/public-com/shared";
 import { lines } from "./IbkrCard";
 import type { Client } from "./types";
+import { viewHeaders } from "./viewHeaders";
 
 type Status = {
   ready: boolean;
@@ -30,15 +32,15 @@ export function PublicCard({ client, account }: { client: Client; account: strin
   const [markets, setMarkets] = useState<PbMarket[]>(["stocks"]);
 
   const read = useCallback(async () => {
-    const r = await fetch(`/api/public-com?account=${account}`, { cache: "no-store" });
+    const r = await fetch(`/api/public-com?account=${account}`, { cache: "no-store", headers: await viewHeaders(client).catch(() => ({}) as Record<string, string>) });
     const j = (await r.json().catch(() => null)) as Status | null;
     if (j) setS(j);
-  }, [account]);
+  }, [account, client]);
   useEffect(() => {
     read().catch(() => undefined);
     const q = new URLSearchParams(window.location.search);
     if (q.get("public") === "connected") setNote("Public is connected. Pick the agent that trades there below.");
-    else if (q.get("public") === "error") setNote(q.get("why") ?? "Public didn't connect. Try again.");
+    else if (q.get("public") === "error") setNote(signInNote("Public", q.get("why")));
   }, [read]);
 
   const signed = async (action: PbAction) => {

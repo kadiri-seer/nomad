@@ -6,6 +6,8 @@
  */
 import { getAddress, isAddress, keccak256, verifyMessage, type Hex } from "viem";
 import { json, rateLimited } from "@/lib/server/account-routes";
+import { viewerAccount } from "@/lib/server/viewer";
+import { bindSignIn } from "@/lib/server/sign-in-guard";
 import { agentEnv } from "@/lib/server/agent-api";
 import { mainAccountOf } from "@/lib/server/agent-exec";
 import { publicAccounts, PbNotLinked } from "@/lib/server/public-account";
@@ -22,9 +24,9 @@ export async function GET(req: Request) {
   if (await rateLimited(req, "public-status", 60)) return json({ error: "Too many requests. Wait a minute." }, 429);
   const env = agentEnv();
   if (!env || !on()) return json({ ready: false });
-  const account = new URL(req.url).searchParams.get("account") ?? "";
-  if (!isAddress(account, { strict: false })) return json({ error: "account is not an address." }, 400);
-  const owner = getAddress(account);
+  // Which brokers someone connected, and their agents' limits there, are only for them.
+  const owner = await viewerAccount(req);
+  if (!owner) return json({ ready: true, signedOut: true });
   const [status, agents] = await Promise.all([publicAccounts({ redis: env.redis, secret: env.secret }).status(owner), env.store.ofOwner(owner)]);
   const working = agents.find((a) => a.pbAccount);
   return json({
@@ -59,7 +61,8 @@ export async function POST(req: Request) {
 
   if (action === "connect") {
     try {
-      return json({ url: await pb.start(account, process.env.NOMAD_SITE_URL?.trim() || WEBSITE) });
+      const url = await pb.start(account, process.env.NOMAD_SITE_URL?.trim() || WEBSITE);
+      return bindSignIn(json({ url }), "public", url);
     } catch (e) {
       return json({ error: (e as Error).message.slice(0, 200) }, 502);
     }

@@ -6,6 +6,8 @@
  */
 import { getAddress, isAddress, keccak256, verifyMessage, type Hex } from "viem";
 import { json, rateLimited } from "@/lib/server/account-routes";
+import { viewerAccount } from "@/lib/server/viewer";
+import { bindSignIn } from "@/lib/server/sign-in-guard";
 import { agentEnv } from "@/lib/server/agent-api";
 import { mainAccountOf } from "@/lib/server/agent-exec";
 import { last4, robinhoodAccounts, RhNotLinked } from "@/lib/server/robinhood-account";
@@ -21,17 +23,18 @@ export async function GET(req: Request) {
   if (await rateLimited(req, "robinhood-status", 60)) return json({ error: "Too many requests. Wait a minute." }, 429);
   const env = agentEnv();
   if (!env || !on()) return json({ ready: false });
-  const account = new URL(req.url).searchParams.get("account") ?? "";
-  if (!isAddress(account, { strict: false })) return json({ error: "account is not an address." }, 400);
-  const owner = getAddress(account);
+  // Which brokers someone connected, and their agents' limits there, are only for them.
+  const owner = await viewerAccount(req);
   const rh = robinhoodAccounts({ redis: env.redis, secret: env.secret });
-  const [status, agents, client] = await Promise.all([rh.status(owner), env.store.ofOwner(owner), rh.client(rh.redirectFor(process.env.NOMAD_SITE_URL?.trim() || WEBSITE))]);
+  const client = await rh.client(rh.redirectFor(process.env.NOMAD_SITE_URL?.trim() || WEBSITE));
+  const open = { open: client.ok, ...(client.ok ? { clientId: client.clientId } : { closedWhy: client.error }) };
+  if (!owner) return json({ ready: true, signedOut: true, ...open });
+  const [status, agents] = await Promise.all([rh.status(owner), env.store.ofOwner(owner)]);
   const trading = agents.find((a) => a.rhAccount);
   return json({
     ready: true,
     // Whether Robinhood takes new connections from Nomad right now (its client id is public: it is in every sign-in link).
-    open: client.ok,
-    ...(client.ok ? { clientId: client.clientId } : { closedWhy: client.error }),
+    ...open,
     linked: status.linked,
     agentic: status.agentic,
     broken: status.broken,
@@ -80,7 +83,8 @@ export async function POST(req: Request) {
 
   if (action === "connect") {
     try {
-      return json({ url: await rh.start(account, rh.redirectFor(process.env.NOMAD_SITE_URL?.trim() || WEBSITE)) });
+      const url = await rh.start(account, rh.redirectFor(process.env.NOMAD_SITE_URL?.trim() || WEBSITE));
+      return bindSignIn(json({ url }), "robinhood", url);
     } catch (e) {
       return json({ error: (e as Error).message }, 502);
     }

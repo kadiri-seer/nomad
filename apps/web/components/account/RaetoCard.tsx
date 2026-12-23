@@ -3,6 +3,7 @@
  * Raeto, for your agents' AI. Connecting opens Raeto's own sign-in page, where you choose how much Nomad may spend from
  * your Raeto credits. Then each agent can run its AI through Raeto on a model you pick, from its card.
  */
+import { signInNote } from "@/lib/sign-in/shared";
 import { useCallback, useEffect, useState } from "react";
 import { raetoMessage, RAETO_MODELS, type RaetoAction } from "@/lib/raeto/shared";
 import type { Client } from "./types";
@@ -27,7 +28,7 @@ export function RaetoCard({ client, account }: { client: Client; account: string
     const q = new URLSearchParams(window.location.search);
     const r = q.get("raeto");
     if (!r) return;
-    setNote(r === "connected" ? "Raeto is connected. Pick which agents use it on their cards." : (q.get("why") ?? "Raeto didn't connect. Try again."));
+    setNote(r === "connected" ? "Raeto is connected. Pick which agents use it on their cards." : signInNote("Raeto", q.get("why")));
     q.delete("raeto");
     q.delete("why");
     window.history.replaceState(null, "", `${window.location.pathname}${q.toString() ? `?${q}` : ""}#raeto`);

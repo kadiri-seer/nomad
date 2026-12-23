@@ -4,10 +4,12 @@
  * person's accounts and place orders in their separate Agentic account only. One agent with its own instructions can
  * then trade US stocks and ETFs there, within the most an order may use and orders a day that the person sets here.
  */
+import { signInNote } from "@/lib/sign-in/shared";
 import { useCallback, useEffect, useState } from "react";
 import { ownerActionMessage } from "@/lib/agents/shared";
 import { RH_MAX_ORDER_USD, RH_MAX_ORDERS_PER_DAY, RH_MIN_ORDER_USD, RH_STOP_ACTION, rhTradeAction, robinhoodMessage, type RhAction } from "@/lib/robinhood/shared";
 import type { Client } from "./types";
+import { viewHeaders } from "./viewHeaders";
 
 type Status = {
   ready: boolean;
@@ -36,11 +38,11 @@ export function RobinhoodCard({ client, account }: { client: Client; account: st
   const [perDay, setPerDay] = useState(2);
 
   const read = useCallback(async () => {
-    const r = await fetch(`/api/robinhood?account=${account}`, { cache: "no-store" });
+    const r = await fetch(`/api/robinhood?account=${account}`, { cache: "no-store", headers: await viewHeaders(client).catch(() => ({}) as Record<string, string>) });
     const j = (await r.json().catch(() => null)) as Status | null;
     if (j) setS(j);
     return j;
-  }, [account]);
+  }, [account, client]);
   useEffect(() => {
     read().catch(() => undefined);
   }, [read]);
@@ -50,7 +52,7 @@ export function RobinhoodCard({ client, account }: { client: Client; account: st
     const q = new URLSearchParams(window.location.search);
     const r = q.get("robinhood");
     if (!r) return;
-    setNote(BACK[r] ?? q.get("why") ?? "Robinhood didn't connect. Try again.");
+    setNote(r === "error" ? signInNote("Robinhood", q.get("why")) : (BACK[r] ?? signInNote("Robinhood", null)));
     q.delete("robinhood");
     q.delete("why");
     window.history.replaceState(null, "", `${window.location.pathname}${q.toString() ? `?${q}` : ""}#robinhood`);

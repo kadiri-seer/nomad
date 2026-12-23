@@ -28,6 +28,8 @@ export async function POST(req: Request) {
     return json({ error: "Not JSON." }, 400);
   }
   if (!Number.isFinite(b.at) || Math.abs(Date.now() - Number(b.at)) > 120_000) return json({ error: "Too old." }, 400);
+  // Each signed call works once: a copy sent again within its two minutes is refused.
+  if (!(await env.store.lock(`bn-act:${req.headers.get("x-nomad-act")}`, 180))) return json({ error: "Already used." }, 409);
   const agent = typeof b.agentId === "string" ? await env.store.get(b.agentId) : null;
   if (!agent?.bnAccount) return json({ error: "No such agent trading Binance." }, 404);
   let op: BnOp | null = null;

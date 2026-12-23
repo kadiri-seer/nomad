@@ -5,6 +5,7 @@
  */
 import { getAddress, isAddress, keccak256, verifyMessage, type Hex } from "viem";
 import { json, rateLimited } from "@/lib/server/account-routes";
+import { bindSignIn } from "@/lib/server/sign-in-guard";
 import { agentEnv } from "@/lib/server/agent-api";
 import { mainAccountOf } from "@/lib/server/agent-exec";
 import { raetoAccounts } from "@/lib/server/raeto-account";
@@ -59,7 +60,8 @@ export async function POST(req: Request) {
   const raeto = raetoAccounts({ redis: env.redis, secret: env.secret });
   if (action === "connect") {
     try {
-      return json({ url: await raeto.start(account, raeto.redirectFor(process.env.NOMAD_SITE_URL?.trim() || WEBSITE)) });
+      const url = await raeto.start(account, raeto.redirectFor(process.env.NOMAD_SITE_URL?.trim() || WEBSITE));
+      return bindSignIn(json({ url }), "raeto", url);
     } catch (e) {
       return json({ error: (e as Error).message }, 502);
     }

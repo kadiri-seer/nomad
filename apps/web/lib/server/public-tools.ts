@@ -17,7 +17,7 @@
 import type { AgentRecord } from "../agents/shared";
 import { PB_MIN_ORDER_USD, type PbMarket } from "../public-com/shared";
 import type { ExtraTool } from "./agent-tools";
-import { cleanSchema, priceIn, readTools } from "./ibkr-tools";
+import { cleanSchema, priceFor, readTools } from "./ibkr-tools";
 import type { McpTool } from "./mcp";
 import type { PbSession } from "./public-account";
 
@@ -105,9 +105,10 @@ export async function publicTools(d: PbToolDeps): Promise<{ line: string; tools:
         return `Not sent: Public's preflight refused it: ${(e as Error).message.slice(0, 300)}`;
       }
     }
+    // Counted before it is sent, so an order Public took but didn't confirm in time still counts.
+    await counted();
     try {
       const answer = await d.session.call(go.name, args);
-      await counted();
       await d.note(line);
       return `${line}\nPublic answered: ${clip(answer).slice(0, 1500)}`;
     } catch (e) {
@@ -117,7 +118,7 @@ export async function publicTools(d: PbToolDeps): Promise<{ line: string; tools:
   const quote = async (symbol: string, type: string) => {
     const q = by("get_quotes");
     if (!q) return 0;
-    return priceIn(await d.session.call(q.name, argsFor(q, { symbols: { v: symbol }, instrument_type: { v: type } })).catch(() => "")) ?? 0;
+    return priceFor(await d.session.call(q.name, argsFor(q, { symbols: { v: symbol }, instrument_type: { v: type } })).catch(() => ""), symbol) ?? 0;
   };
   const why = (a: Record<string, unknown>) => String(a.reason ?? "").slice(0, 300);
 
