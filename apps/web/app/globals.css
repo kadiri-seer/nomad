@@ -2901,3 +2901,49 @@ a.acct-quiet { display: inline-flex; align-items: center; text-decoration: none;
 .eco-proof {
   margin: 32px 0 40px;
 }
+
+/* ---- Account page sections ---- */
+.acct-tabs {
+  position: sticky;
+  top: 72px;
+  z-index: 5;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.acct-tab {
+  flex: 1 1 auto;
+  min-height: 42px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  font: 600 15px var(--font);
+  color: var(--acct-soft);
+  cursor: pointer;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.acct-tab:hover {
+  color: var(--acct-ink);
+}
+.acct-tab[aria-selected="true"] {
+  background: var(--acct-card);
+  color: var(--acct-ink);
+  box-shadow: 0 1px 3px rgba(14, 16, 19, 0.1);
+}
+.acct-group {
+  margin: 10px 2px -4px;
+  font: 600 13px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--acct-soft);
+}
+@media (max-width: 420px) {
+  .acct-tab {
+    font-size: 14px;
+    padding: 0 8px;
+  }
+}

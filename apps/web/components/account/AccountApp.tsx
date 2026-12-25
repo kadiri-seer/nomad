@@ -156,6 +156,29 @@ function Account({ placeholder, autoLogin }: { placeholder?: React.ReactNode; au
   );
 }
 
+type AccountTab = "agents" | "connections" | "wallet" | "settings";
+const TABS: { id: AccountTab; label: string }[] = [
+  { id: "agents", label: "Agents" },
+  { id: "connections", label: "Connections" },
+  { id: "wallet", label: "Wallet" },
+  { id: "settings", label: "Settings" }
+];
+/** Which part of the page holds a card, for links to it (#binance, #feedback). */
+const TAB_OF_HASH: Record<string, AccountTab> = {
+  "my-agents": "agents",
+  robinhood: "connections",
+  coinbase: "connections",
+  binance: "connections",
+  ibkr: "connections",
+  public: "connections",
+  hyperliquid: "connections",
+  polymarket: "connections",
+  raeto: "connections",
+  credits: "wallet",
+  telegram: "settings",
+  feedback: "settings"
+};
+
 function Shell({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <main id="main" className="acct-wrap">
@@ -202,6 +225,18 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
   const [others, setOthers] = useState<Holding[]>([]);
   const [sendStart, setSendStart] = useState<Holding["token"] | undefined>(undefined);
   const [agentWallets, setAgentWallets] = useState<Address[]>([]);
+  // The page in four parts. A link to a card (a sign-in coming back, #feedback) opens the part that holds it.
+  const [tab, setTab] = useState<AccountTab>(() => TAB_OF_HASH[window.location.hash.slice(1)] ?? "agents");
+  const pickTab = (t: AccountTab) => {
+    setTab(t);
+    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  };
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (!id || !TAB_OF_HASH[id]) return;
+    const t = setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: "start" }), 400);
+    return () => clearTimeout(t);
+  }, []);
   const { exportWallet } = usePrivy();
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [mintingOpen, setMintingOpen] = useState(false);
@@ -321,63 +356,86 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
           </section>
           <p className="acct-small" style={{ textAlign: "center" }}>Agents on Nomad are created and paid for with $NOMAD.</p>
 
-          <section className="acct-card">
-            <span className="acct-chip">Next step</span>
-            <h2 className="acct-h2">Create your first agent</h2>
-            <p className="acct-body">Name it, pick what it does and set its limits. It runs by itself in Nomad&apos;s cloud.</p>
-            <button type="button" className="acct-primary" onClick={() => setView("create")} disabled={!canCreate}>
-              {canCreate ? "Create agent" : "Creating agents opens soon"}
-            </button>
-          </section>
+          <div className="acct-tabs" role="tablist" aria-label="Account sections">
+            {TABS.map((t) => (
+              <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls={`panel-${t.id}`} className="acct-tab" onClick={() => pickTab(t.id)}>
+                {t.label}
+              </button>
+            ))}
+          </div>
 
-          <MyAgents client={client} onConfirm={setConfirm} version={version} onAgents={setAgentWallets} />
+          {tab === "agents" && (
+            <div className="acct-stack" role="tabpanel" id="panel-agents" aria-labelledby="tab-agents">
+              <section className="acct-card">
+                {agentWallets.length === 0 && <span className="acct-chip">Next step</span>}
+                <h2 className="acct-h2">{agentWallets.length ? "Deploy another agent" : "Deploy your first agent"}</h2>
+                <p className="acct-body">Name it, pick what it does and set its limits. It runs by itself in Nomad&apos;s cloud.</p>
+                <button type="button" className="acct-primary" onClick={() => setView("create")} disabled={!canCreate}>
+                  {canCreate ? "Deploy an Agent" : "Deploying agents opens soon"}
+                </button>
+              </section>
 
-          <BountyEntries client={client} />
+              <MyAgents client={client} onConfirm={setConfirm} version={version} onAgents={setAgentWallets} />
 
-          <BountySponsor client={client} onConfirm={setConfirm} />
-
-          <BountyReview client={client} />
-
-          <OtherTokens
-            holdings={others}
-            account={address}
-            onConfirm={setConfirm}
-            onSend={(h) => {
-              setSendStart(h.token);
-              setSheet("send");
-            }}
-          />
-
-          <section className="acct-card">
-            <div className="acct-between">
-              <h2 className="acct-h3">Credits</h2>
-              <strong>{credits === null ? (snap?.credits ? `$${snap.credits}` : "...") : `$${credits}`}</strong>
+              <BountyEntries client={client} />
+              <BountySponsor client={client} onConfirm={setConfirm} />
+              <BountyReview client={client} />
             </div>
-            <p className="acct-body">Credits pay for your agents&apos; thinking and their network fees.</p>
-            <button type="button" className="acct-secondary" onClick={() => setSheet("credits")}>Add credits</button>
-          </section>
+          )}
 
-          <HyperliquidCard client={client} account={address} />
+          {tab === "connections" && (
+            <div className="acct-stack" role="tabpanel" id="panel-connections" aria-labelledby="tab-connections">
+              <p className="acct-small">Connect a place for one of your agents to work. Each has limits of its own, and you can disconnect at any time.</p>
+              <h2 className="acct-group">Brokers and exchanges</h2>
+              <RobinhoodCard client={client} account={address} />
+              <CoinbaseCard client={client} account={address} />
+              <BinanceCard client={client} account={address} />
+              <IbkrCard client={client} account={address} />
+              <PublicCard client={client} account={address} />
+              <h2 className="acct-group">On-chain markets</h2>
+              <HyperliquidCard client={client} account={address} />
+              <PolymarketCard client={client} account={address} />
+              <h2 className="acct-group">AI</h2>
+              <RaetoCard client={client} account={address} />
+            </div>
+          )}
 
-          <PolymarketCard client={client} account={address} />
+          {tab === "wallet" && (
+            <div className="acct-stack" role="tabpanel" id="panel-wallet" aria-labelledby="tab-wallet">
+              <section className="acct-card" id="credits">
+                <div className="acct-between">
+                  <h2 className="acct-h3">Credits</h2>
+                  <strong>{credits === null ? (snap?.credits ? `$${snap.credits}` : "...") : `$${credits}`}</strong>
+                </div>
+                <p className="acct-body">Credits pay for your agents&apos; thinking and their network fees.</p>
+                <button type="button" className="acct-secondary" onClick={() => setSheet("credits")}>Add credits</button>
+              </section>
 
-          <RobinhoodCard client={client} account={address} />
-          <CoinbaseCard client={client} account={address} />
-          <BinanceCard client={client} account={address} />
-          <IbkrCard client={client} account={address} />
-          <PublicCard client={client} account={address} />
-          <RaetoCard client={client} account={address} />
+              <OtherTokens
+                holdings={others}
+                account={address}
+                onConfirm={setConfirm}
+                onSend={(h) => {
+                  setSendStart(h.token);
+                  setSheet("send");
+                }}
+              />
 
-          <FeedbackCard client={client} />
-          <StatsCard client={client} />
+              <section className="acct-card">
+                <h2 className="acct-h3">Your account</h2>
+                <p className="acct-body">Only you control it, through the key Privy keeps for your Google sign-in. Nomad&apos;s runner has no key to it: its keys reach only your agents&apos; wallets, where it trades within your limits.</p>
+                <button type="button" className="acct-secondary" onClick={() => setSheet("key")}>Back up your key</button>
+              </section>
+            </div>
+          )}
 
-          <TelegramCard client={client} account={address} />
-
-          <section className="acct-card">
-            <h2 className="acct-h3">Your account</h2>
-            <p className="acct-body">Only you control it, through the key Privy keeps for your Google sign-in. Nomad&apos;s runner has no key to it: its keys reach only your agents&apos; wallets, where it trades within your limits.</p>
-            <button type="button" className="acct-secondary" onClick={() => setSheet("key")}>Back up your key</button>
-          </section>
+          {tab === "settings" && (
+            <div className="acct-stack" role="tabpanel" id="panel-settings" aria-labelledby="tab-settings">
+              <TelegramCard client={client} account={address} />
+              <FeedbackCard client={client} />
+              <StatsCard client={client} />
+            </div>
+          )}
         </div>
       )}
 
@@ -614,7 +672,7 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
         <button type="button" className="acct-back" aria-label="Back to home" onClick={onBack}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
         </button>
-        <h1 className="acct-h1" style={{ margin: 0 }}>Create agent</h1>
+        <h1 className="acct-h1" style={{ margin: 0 }}>Deploy an agent</h1>
       </div>
       {draft && (
         <section className="acct-card">
@@ -700,7 +758,7 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
         {fee !== null && bal && short === 0n && <p className="acct-ok">You have {fmtNomad(bal.nomad)} $NOMAD. Enough to create it.</p>}
       </section>
       <button type="button" className="acct-primary" disabled={!ok} onClick={() => go().catch((e) => alertSoft(e))}>
-        {fee === null ? "Create agent" : `Create agent · ${fmtNomad(fee)} $NOMAD`}
+        {fee === null ? "Deploy agent" : `Deploy agent · ${fmtNomad(fee)} $NOMAD`}
       </button>
       <p className="acct-small" style={{ textAlign: "center" }}>One approval. Nothing else to sign.</p>
     </div>

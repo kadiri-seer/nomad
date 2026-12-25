@@ -67,6 +67,13 @@ function QuickView({ enabled, snap, waiting, onLogin }: { enabled: boolean; snap
             </div>
           </section>
           <p className="acct-small" style={{ textAlign: "center" }}>Opening your account…</p>
+          <div className="acct-tabs" aria-hidden="true">
+            {["Agents", "Connections", "Wallet", "Settings"].map((t, i) => (
+              <button key={t} type="button" className="acct-tab" aria-selected={i === 0} disabled tabIndex={-1}>
+                {t}
+              </button>
+            ))}
+          </div>
           {snap.agents.length > 0 && (
             <section className="acct-card">
               <h2 className="acct-h3">Your agents</h2>
@@ -78,12 +85,6 @@ function QuickView({ enabled, snap, waiting, onLogin }: { enabled: boolean; snap
               ))}
             </section>
           )}
-          <section className="acct-card">
-            <div className="acct-between">
-              <h2 className="acct-h3">Credits</h2>
-              <strong>{snap.credits === null ? "..." : `$${snap.credits}`}</strong>
-            </div>
-          </section>
         </div>
       ) : (
         <div className="acct-card">
