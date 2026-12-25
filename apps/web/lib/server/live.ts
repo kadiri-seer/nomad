@@ -92,7 +92,7 @@ export function scoreOf(a: AgentRecord, runs: RunRecord[]): LiveAgent {
 }
 
 /** Nomad's running totals, filled in once from the runs already kept when there are none yet. */
-export async function proofTotals(store: AgentStore, agents: AgentRecord[], all: () => Promise<AgentRecord[]>): Promise<Omit<LiveTotals, "nomad">> {
+export async function proofTotals(store: AgentStore, all: () => Promise<AgentRecord[]>): Promise<Omit<LiveTotals, "nomad">> {
   let t = await store.totals();
   if (!t.since && (await store.lock("proof-backfill", 600))) {
     // First read: count the runs every agent still keeps, then carry on from there.
@@ -126,7 +126,8 @@ export async function proofTotals(store: AgentStore, agents: AgentRecord[], all:
   byService.sort((a, b) => b.count - a.count);
   return {
     since: Number(t.since) || null,
-    activeAgents: agents.filter((a) => a.status === "active").length,
+    // Every agent on Nomad that is running, not only those on Live.
+    activeAgents: (await all().catch(() => [] as AgentRecord[])).filter((a) => a.status === "active").length,
     runs: Number(t.runs) || 0,
     actions: Number(t.actions) || 0,
     trades: Number(t.trades) || 0,
@@ -140,7 +141,7 @@ export async function proofTotals(store: AgentStore, agents: AgentRecord[], all:
 
 /** $NOMAD paid to create agents (burned, to the treasury and to creators) and every $NOMAD burned, from the chain. */
 export async function nomadFlows(): Promise<LiveTotals["nomad"]> {
-  const [agents, burned] = await Promise.all([readAgents(AbortSignal.timeout(20_000)).catch(() => null), balanceOf(TOKEN_CA, BURN_ADDRESS, AbortSignal.timeout(20_000)).catch(() => null)]);
+  const [agents, burned] = await Promise.all([readAgents(AbortSignal.timeout(45_000)).catch(() => null), balanceOf(TOKEN_CA, BURN_ADDRESS, AbortSignal.timeout(20_000)).catch(() => null)]);
   return {
     spentOnAgents: agents ? agents.burned + agents.toTreasury + agents.toCreators : null,
     burned: burned === null ? null : Number(burned / 10n ** 12n) / 1e6
@@ -154,6 +155,21 @@ export async function nomadAiFeed(): Promise<LiveSnapshot["nomadAi"]> {
   const j = (await r.json().catch(() => null)) as { services?: unknown } | null;
   const services = Array.isArray(j?.services) ? j!.services.filter((s): s is string => typeof s === "string" && /^[A-Za-z0-9 ()-]{2,40}$/.test(s)).slice(0, 16) : [];
   return { moves: parseMoves(j), services };
+}
+
+/**
+ * $NOMAD flows, read from the chain at most every ten minutes. A figure that doesn't answer keeps its last reading
+ * (for up to a week), so the page doesn't flicker to nothing when the explorer is slow.
+ */
+async function cachedFlows(store: AgentStore, read: () => Promise<LiveTotals["nomad"]>): Promise<LiveTotals["nomad"]> {
+  const hit = await store.cacheGet<LiveTotals["nomad"]>("live-nomad-flows");
+  if (hit) return hit;
+  const last = (await store.cacheGet<LiveTotals["nomad"]>("live-nomad-flows-last")) ?? { spentOnAgents: null, burned: null };
+  const now = await read().catch(() => ({ spentOnAgents: null, burned: null }));
+  const out = { spentOnAgents: now.spentOnAgents ?? last.spentOnAgents, burned: now.burned ?? last.burned };
+  await store.cacheSet("live-nomad-flows", out, 600).catch(() => undefined);
+  if (now.spentOnAgents !== null || now.burned !== null) await store.cacheSet("live-nomad-flows-last", out, 7 * 86400).catch(() => undefined);
+  return out;
 }
 
 export type LiveDeps = { store: AgentStore; redis: RedisLike; allAgents: () => Promise<AgentRecord[]>; flows?: () => Promise<LiveTotals["nomad"]>; nomadAi?: () => Promise<LiveSnapshot["nomadAi"]>; now?: () => number };
@@ -173,8 +189,8 @@ export async function liveSnapshot(d: LiveDeps): Promise<LiveSnapshot> {
     .sort((x, y) => y.at - x.at)
     .slice(0, FEED_RUNS);
   const [totals, nomad, nomadAi] = await Promise.all([
-    proofTotals(d.store, agents, d.allAgents),
-    (d.flows ?? nomadFlows)().catch(() => ({ spentOnAgents: null, burned: null })),
+    proofTotals(d.store, d.allAgents),
+    cachedFlows(d.store, d.flows ?? nomadFlows),
     (d.nomadAi ?? nomadAiFeed)().catch(() => null)
   ]);
   const snap: LiveSnapshot = { agents: board, runs, totals: { ...totals, nomad }, nomadAi, at: (d.now ?? Date.now)() };

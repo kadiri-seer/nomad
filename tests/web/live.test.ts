@@ -117,7 +117,8 @@ describe("Nomad Live", () => {
   it("fills the totals once from the runs already kept, from every agent", async () => {
     const { deps, store } = await setup();
     const snap = await liveSnapshot(deps);
-    expect(snap.totals).toMatchObject({ since: 1000, activeAgents: 2, runs: 3, actions: 12, trades: 9, blocked: 6, checks: 6, nomad: { spentOnAgents: 25, burned: 7 } });
+    // Active agents counts every agent on Nomad, the private one too.
+    expect(snap.totals).toMatchObject({ since: 1000, activeAgents: 3, runs: 3, actions: 12, trades: 9, blocked: 6, checks: 6, nomad: { spentOnAgents: 25, burned: 7 } });
     expect(snap.totals.byService[0]).toEqual({ service: "Stoa", kind: "check", count: 3 });
     // A run after that adds to them; the backfill doesn't run again.
     await store.tally(runTally(run("1", 9000)));
