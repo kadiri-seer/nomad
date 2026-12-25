@@ -65,6 +65,10 @@ export async function GET(req: Request) {
     return { status: r.status, body: (await r.text()).slice(0, 2500) };
   };
   out.status = await api("/v1/status");
-  out.quoteAssets = await api("/v1/quote-assets");
+  const full = await fetch("https://launchapi.ponsfamily.com/v1/quote-assets", { headers: { "user-agent": "nomad-check/1.0" }, cache: "no-store" }).then((r) => r.json()).catch(() => null);
+  const list = (Array.isArray(full) ? full : (full?.assets ?? full?.quote_assets ?? full?.data ?? [])) as { symbol?: string; pair_token?: string }[];
+  out.quoteKeys = full && !Array.isArray(full) ? Object.keys(full) : null;
+  out.quoteSymbols = list.map((a) => a.symbol).join(" ");
+  out.stable = list.filter((a) => /USD/i.test(a.symbol ?? "")).map((a) => `${a.symbol} ${a.pair_token}`);
   return json(out);
 }
