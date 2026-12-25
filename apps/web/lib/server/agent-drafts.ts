@@ -7,7 +7,20 @@ import { randomBytes } from "node:crypto";
 import { scanText } from "@nomad/security";
 import type { RedisLike } from "../redis";
 
-export type AgentDraft = { v: 1; name: string; template: "blank" | "researcher"; instructions: string; trimmed: boolean; from: string; cloud: string[]; local: string[]; at: number };
+export type AgentDraft = {
+  v: 1;
+  name: string;
+  template: "blank" | "researcher" | "trader" | "stocks";
+  instructions: string;
+  trimmed: boolean;
+  from: string;
+  cloud: string[];
+  local: string[];
+  at: number;
+  /** From Nomad Live: the cloned agent's limits and the services it uses, for the person cloning it to check. */
+  limits?: { perTradeUsd: string; tradesPerDay: number; runEveryHours?: number };
+  stack?: string[];
+};
 
 export const DRAFT_TTL_SECONDS = 24 * 3600;
 const KEY = (id: string) => `nomad:agent-draft:${id}`;

@@ -216,15 +216,15 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
  * it is waiting for, or its moves and reports: those are for its creator (ownerAgent, behind a signature).
  */
 export function publicAgent(a: AgentRecord) {
-  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ibAccount: _i, pbAccount: _pb, ...rest } = a;
+  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ibAccount: _i, pbAccount: _pb, closed, ...rest } = a;
   // Whether its runner key may use Longbow, read from its grant itself (a grant naming the wrong contracts does not count).
-  return { ...rest, hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction), sessionTokyo: !!a.sessionSigns && grantUsesTokyo(a.deferredAction) };
+  return { ...rest, ...(a.live && closed ? { closed } : {}), hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction), sessionTokyo: !!a.sessionSigns && grantUsesTokyo(a.deferredAction) };
 }
 
 /** What the agent's creator sees: the public view plus what it is waiting for. */
 export function ownerAgent(a: AgentRecord) {
   const p = a.pendingJob;
-  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), ...(a.ibAccount ? { ibAccount: a.ibAccount } : {}), ...(a.pbAccount ? { pbAccount: a.pbAccount } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
+  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), ...(a.ibAccount ? { ibAccount: a.ibAccount } : {}), ...(a.pbAccount ? { pbAccount: a.pbAccount } : {}), ...(a.closed ? { closed: a.closed } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
 }
 
 const TRANSFER_EVENT = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);

@@ -2582,3 +2582,245 @@ a.acct-quiet { display: inline-flex; align-items: center; text-decoration: none;
   font-weight: 500;
 }
 .acct-list { margin: 12px 0 0; padding-left: 18px; line-height: 1.7; color: var(--acct-ink); }
+
+/* ---- Home hero (Autonomous Agents with Guardrails) ---- */
+.home-hero {
+  padding-top: 72px;
+  padding-bottom: 72px;
+  max-width: 900px;
+}
+.home-hero h1 {
+  font-size: clamp(2.4rem, 6vw, 4.2rem);
+  line-height: 1.04;
+  margin: 0;
+}
+.home-hero .lede {
+  margin-top: 20px;
+  max-width: 46ch;
+}
+.home-fee {
+  margin: 16px 0 0;
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+.home-proof {
+  padding-top: 40px;
+  padding-bottom: 8px;
+}
+
+/* ---- Live totals ---- */
+.proof-line strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.proof-k {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.proof-services {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 14px 0 0;
+  font-size: 0.88rem;
+  color: var(--ink-2);
+}
+.proof-services b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.proof-note {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+}
+
+/* ---- The integrated stack ---- */
+.stack-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+.stack-group {
+  border-top: 1px solid var(--line-strong);
+  padding-top: 14px;
+}
+.stack-group h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.stack-does {
+  margin: 6px 0 12px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.stack-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.stack-group li {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.stack-group li:last-child {
+  border-bottom: 0;
+}
+.stack-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.94rem;
+}
+.stack-item-does {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 0.85rem;
+}
+.stack-soon {
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-weight: 500;
+}
+@media (max-width: 960px) {
+  .stack-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .stack-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- Nomad Live ---- */
+.live-h {
+  margin: 44px 0 6px;
+  font-size: 1.35rem;
+}
+.live-intro {
+  margin: 0 0 14px;
+  font-size: 0.9rem;
+}
+.live-section {
+  margin-top: 8px;
+}
+.live-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.live-house {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--blue-ink);
+  background: var(--blue-soft);
+  border-radius: 3px;
+  padding: 2px 6px;
+}
+.live-board td {
+  white-space: nowrap;
+}
+.live-board td:first-child {
+  white-space: normal;
+  min-width: 180px;
+}
+.live-feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.live-run {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 18px;
+}
+.live-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 0.92rem;
+}
+.live-trades {
+  font-size: 0.8rem;
+  color: var(--ok);
+  font-weight: 600;
+}
+.live-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+.live-step {
+  font-size: 0.76rem;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink-2);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-check {
+  border-color: var(--blue);
+  color: var(--blue-ink);
+}
+.live-trade {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.live-blocked {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.live-fail {
+  opacity: 0.6;
+}
+.live-lines {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  font-size: 0.9rem;
+}
+.live-lines li + li {
+  margin-top: 4px;
+}
+.live-txs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 10px 0 0;
+  font-size: 0.82rem;
+}
+.live-err {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: var(--bad);
+  white-space: normal;
+}
+.eco-proof {
+  margin: 32px 0 40px;
+}

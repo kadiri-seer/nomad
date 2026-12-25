@@ -179,6 +179,13 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
   // A draft from `nomad deploy` (an agent from another app) opens Create agent filled in.
   const [draft, setDraft] = useState<DeployDraft | null>(null);
   useEffect(() => {
+    // "Deploy an Agent" anywhere on the site opens Create agent straight away.
+    if (new URLSearchParams(window.location.search).get("create") === "1") {
+      setView("create");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
+  useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("deploy");
     if (!id || !/^[A-Za-z0-9_-]{16,64}$/.test(id)) return;
     fetch(`/api/agents/draft/${id}`, { cache: "no-store" })
@@ -475,7 +482,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
   );
 }
 
-type DeployDraft = { name: string; template: "blank" | "researcher"; instructions: string; trimmed: boolean; from: string; cloud: string[]; local: string[] };
+type DeployDraft = { name: string; template: Template; instructions: string; trimmed: boolean; from: string; cloud: string[]; local: string[]; limits?: { perTradeUsd: string; tradesPerDay: number; runEveryHours?: number }; stack?: string[] };
 
 function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: { client: Client; bal: { nomad: bigint; usdg: bigint } | null; usdOf: (n: bigint) => string; draft: DeployDraft | null; mintingOpen: boolean; onBack: () => void; onConfirm: (c: Confirm) => void }) {
   const [name, setName] = useState(draft?.name ?? "");
@@ -484,9 +491,9 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
   const stocks = template === "stocks";
   const [stocksOk, setStocksOk] = useState(false);
   const [instructions, setInstructions] = useState(draft?.instructions ?? "");
-  const [perTrade, setPerTrade] = useState("0.30");
-  const [perDay, setPerDay] = useState(3);
-  const [every, setEvery] = useState<number>(DEFAULT_RUN_EVERY_HOURS);
+  const [perTrade, setPerTrade] = useState(draft?.limits?.perTradeUsd ?? "0.30");
+  const [perDay, setPerDay] = useState(draft?.limits?.tradesPerDay ?? 3);
+  const [every, setEvery] = useState<number>(draft?.limits?.runEveryHours ?? DEFAULT_RUN_EVERY_HOURS);
   const [burnBps, setBurnBps] = useState<bigint | null>(null);
   // 15 minutes is only for an agent with its own instructions: another kind falls back to the default.
   const schedule = runEveryOptions(template).includes(every) ? every : DEFAULT_RUN_EVERY_HOURS;
@@ -611,7 +618,12 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
       </div>
       {draft && (
         <section className="acct-card">
-          <p className="acct-body">From your {draft.from} agent. Check its type and instructions, then set its limits.</p>
+          {draft.from.startsWith("Nomad Live: ") ? (
+            <p className="acct-body">A clone of {draft.from.slice(12)} from Nomad Live, with its type, instructions and limits filled in. Check them, then create it.</p>
+          ) : (
+            <p className="acct-body">From your {draft.from} agent. Check its type and instructions, then set its limits.</p>
+          )}
+          {draft.stack && draft.stack.length > 0 && <p className="acct-small">It runs with {draft.stack.join(", ")}.</p>}
           {draft.cloud.length > 0 && <p className="acct-small">It can still use {draft.cloud.join(", ")} here.</p>}
           {draft.local.length > 0 && <p className="acct-small">Not in the cloud: {draft.local.join(", ")}. Those stay on your computer.</p>}
           {draft.trimmed && <p className="acct-warn">Its instructions were shortened to fit 4,000 characters.</p>}

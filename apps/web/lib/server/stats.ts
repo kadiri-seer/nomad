@@ -70,7 +70,7 @@ async function scan(redis: RedisLike, pattern: string): Promise<string[]> {
   return [...new Set(out)];
 }
 
-async function agents(redis: RedisLike): Promise<AgentRecord[]> {
+export async function allAgentRecords(redis: RedisLike): Promise<AgentRecord[]> {
   const keys = (await scan(redis, "nomad:agent:*")).filter((k) => /^nomad:agent:[^:]+$/.test(k));
   const out: AgentRecord[] = [];
   for (let i = 0; i < keys.length; i += 100) {
@@ -91,7 +91,7 @@ export async function nomadStats(redis: RedisLike, now: number) {
     redis.cmd(["SCARD", USERS_ON_CHAIN]),
     redis.cmd(["ZCARD", SIGNED_IN]),
     redis.cmd(["ZRANGEBYSCORE", SIGNED_IN, now - 7 * DAY, "+inf"]),
-    agents(redis),
+    allAgentRecords(redis),
     scan(redis, "nomad:credits:0x*"),
     scan(redis, `nomad:free:0x*:${day(now)}`),
     scan(redis, `nomad:free:0x*:${day(now - DAY)}`),

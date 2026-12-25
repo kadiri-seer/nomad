@@ -189,6 +189,31 @@ export default function CreateAgentDocs() {
         . You can change how often it runs, from every hour to once a day.
       </p>
 
+      <h2 id="live">Nomad Live</h2>
+      <p>
+        <a href="/live">Live Agents</a> shows the runs of Nomad&apos;s house agents, run by the Nomad team, and of agents whose creators chose Show on Live in the agent&apos;s settings (it is off until you turn it on, and you can turn it off at any time). Each run lists its steps, each credited to the service that did it, any limit that held it back, its trades and their transactions. Anyone can clone a shown agent: Create agent opens with its type, instructions and limits filled in, and they pay the usual $5 in $NOMAD. Your account, keys and broker sign-ins are never shown.
+      </p>
+      <p>
+        Win rate and the realized result count closed trades with a recorded cost (on-chain buys Nomad made). Orders on brokers and exchanges don&apos;t report a cost to Nomad, so they show as Not tracked.
+      </p>
+
+      <h2 id="live-api">Live API and MCP</h2>
+      <p>Read-only, without signing in, for any agent or app:</p>
+      <ul>
+        <li>
+          <code>GET /api/live</code>: the scoreboard, recent runs and Nomad&apos;s totals; <code>?part=agents</code>, <code>runs</code> or <code>totals</code> for one part.
+        </li>
+        <li>
+          <code>POST /api/live/check</code> with <code>{"{ policy, action }"}</code>: whether an action fits a spending policy under Nomad&apos;s guardrails (per-action limit, daily limit, venues, price impact of 2% or less by default, no shorting or leverage, transfers only to listed recipients, no approvals of its own). It returns <code>allowed</code>, the rules checked and the reasons. Nothing is signed, sent or kept.
+        </li>
+        <li>
+          <code>/api/live/mcp</code>: the same as an MCP server, with the tools <code>live_feed</code>, <code>live_agents</code>, <code>live_totals</code> and <code>check_action</code>.
+        </li>
+      </ul>
+      <p>
+        A policy looks like <code>{'{"maxPerActionUsd": 5, "actionsPerDay": 3, "usedToday": 1, "allowedVenues": ["Stoa"]}'}</code>, an action like <code>{'{"kind": "trade", "usd": 2, "venue": "Stoa", "side": "buy", "priceImpactPct": 0.4}'}</code>.
+      </p>
+
       <h2>The contracts</h2>
       <ul>
         <li>

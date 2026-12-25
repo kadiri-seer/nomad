@@ -161,7 +161,15 @@ export type Move = {
  * One call a run made to an outside service: which service and tool, when, whether it answered, and a fingerprint
  * (keccak-256) of what it answered, so the answer can later be matched without storing it.
  */
-export type ToolCallRecord = { service: string; tool: string; at: number; ok: boolean; fingerprint?: Hex };
+export type ToolCallRecord = {
+  service: string;
+  tool: string;
+  at: number;
+  ok: boolean;
+  fingerprint?: Hex;
+  /** Set when a limit stopped the action: the reason, as the run gave it (shown on Nomad Live as a blocked check). */
+  blocked?: string;
+};
 
 /** What Nomad records of every hosted run: the proof behind anything the run produced. */
 export type RunRecord = {
@@ -218,6 +226,10 @@ export type AgentRecord = {
   ibAccount?: IbLimits;
   /** Its creator's Public.com brokerage account, for an agent set to trade there (lib/server/public-tools.ts). */
   pbAccount?: PbLimits;
+  /** Shown on Nomad Live by its creator's choice (signed), which also lets others clone its setup. */
+  live?: boolean;
+  /** Its closed trades that had a recorded cost: how many, how many sold for more, and totals in micro-USD. */
+  closed?: { n: number; wins: number; costMicros: string; outMicros: string };
   /**
    * Keeping part of the USDG it isn't using in Longbow's USDG vault (lib/server/longbow-vault.ts): at most this share
    * of its cash, set by its creator. Turned off, the next run takes it all back.

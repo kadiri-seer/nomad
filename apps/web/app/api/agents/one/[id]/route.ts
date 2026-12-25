@@ -3,6 +3,8 @@
  * wallet, which owns the agent's wallet): see its moves, reports and holdings; pause, resume or set how often it runs;
  * read or change its instructions; let it pay Stoa services from its own wallet (a new grant that adds signing).
  */
+import { HIDE_FROM_LIVE_ACTION, SHOW_ON_LIVE_ACTION } from "@/lib/live/shared";
+import { liveIndex } from "@/lib/server/live";
 import { PB_MARKET_NAMES, PB_STOP_ACTION, pbTradeAction, validPbLimits, type PbLimits } from "@/lib/public-com/shared";
 import { publicAccounts } from "@/lib/server/public-account";
 import { IB_STOP_ACTION, ibTradeAction, validIbLimits, type IbLimits } from "@/lib/ibkr/shared";
@@ -141,7 +143,11 @@ export async function POST(req: Request, ctx: Ctx) {
   const borrowCap = b.action === "borrow" && b.on === true && (BORROW_CAPS as readonly number[]).includes(Number(b.maxUsd)) ? Number(b.maxUsd) : null;
   if (b.action === "borrow" && b.on === true && borrowCap === null) return json({ error: `Pick ${BORROW_CAPS.join(", ")} USDG.` }, 400);
   const action =
-    borrowCap !== null
+    b.action === "live" && typeof b.on === "boolean"
+      ? b.on
+        ? SHOW_ON_LIVE_ACTION
+        : HIDE_FROM_LIVE_ACTION
+      : borrowCap !== null
       ? borrowAction(borrowCap)
       : b.action === "borrow" && b.on === false
       ? BORROW_OFF
@@ -314,6 +320,15 @@ export async function POST(req: Request, ctx: Ctx) {
       await env.store.save(a);
       await env.store.addMove(id, { at: Date.now(), text: `Its creator let it borrow USDG on Longbow against a stock token it holds, up to ${borrowCap} USDG owed in all, only to a health factor of 2 or more. Nomad checks any loan every 15 minutes and pays it down below 1.5.` });
     }
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "live") {
+    // Shown on Nomad Live (and its setup cloneable) only by its creator's choice.
+    if (b.on) a.live = true;
+    else delete a.live;
+    await env.store.save(a);
+    await liveIndex(env.redis).show(a.id, !!b.on);
+    await env.store.addMove(id, { at: Date.now(), text: b.on ? "Its creator showed it on Nomad Live: its runs appear there, and others can clone its setup." : "Its creator took it off Nomad Live." });
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "public") {

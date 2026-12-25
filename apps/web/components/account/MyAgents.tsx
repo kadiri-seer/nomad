@@ -4,6 +4,7 @@
  * A person's agents on their account page: each one's status and latest move, and for each agent its wallet,
  * holdings and moves, with Fund, Withdraw, Pause or Resume, and how often it runs.
  */
+import { HIDE_FROM_LIVE_ACTION, SHOW_ON_LIVE_ACTION } from "@/lib/live/shared";
 import { useCallback, useEffect, useState } from "react";
 import { encodeFunctionData, erc20Abi, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
 import { USDG } from "@/lib/accounts/chain";
@@ -49,6 +50,7 @@ type AgentView = {
   raeto?: { model: string };
   /** Tokyo Futuro city jobs: on or off, whether its key may work the board, and its jobs so far. */
   tokyoOn?: boolean;
+  live?: boolean;
   sessionTokyo?: boolean;
   tokyo?: TokyoRecord;
   /** Its ERC-8004 identity, once registered; its key may register one; tries that failed. */
@@ -354,6 +356,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       {!agent.venue && agent.template === "blank" && <BorrowEditor client={client} agent={agent} onChanged={onChanged} />}
       <TokyoEditor client={client} agent={agent} onChanged={onChanged} />
       <RaetoEditor client={client} agent={agent} onChanged={onChanged} />
+      <LiveEditor client={client} agent={agent} onChanged={onChanged} />
       <label className="acct-field">
         <span>Paid help</span>
         <select
@@ -748,6 +751,46 @@ function RaetoEditor({ client, agent, onChanged }: { client: Client; agent: Agen
         ))}
       </select>
       {model && <p className="acct-small">Paid from your Raeto credits, within the limit you set for Nomad on Raeto. If Raeto can&apos;t answer, Nomad&apos;s AI runs it and that run is charged to your credits.</p>}
+      {(dirty || saved) && (
+        <button type="button" className="acct-secondary" onClick={save} disabled={busy || saved}>
+          {saved ? "Saved" : busy ? "Saving..." : "Save"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Nomad Live, signed by its creator: off (the default), or shown there with its setup cloneable by others. */
+function LiveEditor({ client, agent, onChanged }: { client: Client; agent: AgentView; onChanged: (a: AgentView) => void }) {
+  const [on, setOn] = useState(!!agent.live);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const dirty = on !== !!agent.live;
+  const save = async () => {
+    setBusy(true);
+    try {
+      const at = Date.now();
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, on ? SHOW_ON_LIVE_ACTION : HIDE_FROM_LIVE_ACTION, at) });
+      const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "live", on, at, signature }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+      onChanged({ ...agent, ...j.agent, ...(on ? { live: true } : { live: undefined }) });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="acct-field">
+      <span>Nomad Live</span>
+      <select aria-label="Nomad Live" value={on ? "on" : "off"} disabled={busy} onChange={(e) => setOn(e.target.value === "on")}>
+        <option value="off">Private</option>
+        <option value="on">Show on Live</option>
+      </select>
+      <p className="acct-small">On Live, anyone can watch its runs (what it checked, paid and traded, with transaction links) and its results, and clone its setup: its kind, instructions and limits. Your account and keys are never shown.</p>
       {(dirty || saved) && (
         <button type="button" className="acct-secondary" onClick={save} disabled={busy || saved}>
           {saved ? "Saved" : busy ? "Saving..." : "Save"}

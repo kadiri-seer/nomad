@@ -10,16 +10,19 @@ import { webOnly } from "@/lib/site";
 
 /** The few links people look for first. Everything else sits under More, so the bar stays calm. */
 const LINKS = [
-  { href: "/#how", label: "How it works" },
-  { href: "/ai", label: "Nomad AI" },
+  { href: "/account?create=1", label: "Deploy" },
+  { href: "/live", label: "Live Agents" },
   { href: "/economy", label: "Economy" },
   { href: webOnly("/bounties"), label: "Bounties" },
-  { href: "/docs", label: "Docs" }
+  { href: "/import", label: "Import" }
 ];
 const MORE = [
+  { href: "/ai", label: "Nomad AI" },
+  { href: "/docs", label: "Docs" },
   { href: "/docs/adapters", label: "Platforms" },
+  { href: "/inspect", label: "Inspector" },
   { href: "/docs/security", label: "Security" },
-  { href: "/inspect", label: "Inspector" }
+  { href: "/app", label: "Local app" }
 ];
 
 export function SiteHeader() {
@@ -82,9 +85,6 @@ export function SiteHeader() {
               </svg>
             </button>
             <div id="nav-more-list" className="nav-more-list" data-open={more}>
-              <Link href="/account" aria-current={pathname === "/account" ? "page" : undefined}>
-                {account ? "Your account" : "Sign in"}
-              </Link>
               {MORE.map((l) => (
                 <Link key={l.href} href={l.href} aria-current={pathname === l.href ? "page" : undefined}>
                   {l.label}
@@ -93,8 +93,8 @@ export function SiteHeader() {
               <XLink />
             </div>
           </div>
-          <Link href="/app" className="btn nav-cta">
-            Open the app
+          <Link href="/account" className="btn nav-cta">
+            {account ? "Your account" : "Sign in"}
           </Link>
         </nav>
         <ThemeToggle />
@@ -125,11 +125,11 @@ export function SiteHeader() {
             </Link>
           ))}
           <XLink className="mobile-menu-small" />
-          <Link href="/account" className="btn btn-lime">
-            Create an agent
+          <Link href="/account?create=1" className="btn btn-lime">
+            Deploy an Agent
           </Link>
-          <Link href="/app" className="btn">
-            Open the app
+          <Link href="/live" className="btn">
+            Watch Live Agents
           </Link>
         </nav>
       </div>

@@ -12,6 +12,7 @@ const MOVES = (id: string) => `nomad:agent:${id}:moves`;
 const NOTES = (id: string) => `nomad:agent:${id}:notes`;
 const POSITIONS = (id: string) => `nomad:agent:${id}:positions`;
 const RUNS = (id: string) => `nomad:agent:${id}:runs`;
+const PROOF = "nomad:proof:totals";
 
 export function agentStore(redis: RedisLike) {
   const get = async (id: string): Promise<AgentRecord | null> => {
@@ -90,6 +91,22 @@ export function agentStore(redis: RedisLike) {
       await redis.cmd(["HDEL", POSITIONS(id), token.toLowerCase()]);
     },
     /** A short lock so two runner calls never run the same agents at once. */
+    /** Adds to Nomad's running totals (runs, actions, trades, checks by service), shown on Nomad Live and Economy. */
+    async tally(fields: Record<string, number>) {
+      for (const [k, v] of Object.entries(fields)) if (v) await redis.cmd(["HINCRBY", PROOF, k, v]);
+      await redis.cmd(["HSETNX", PROOF, "since", String(Date.now())]);
+    },
+    async setSince(at: number) {
+      await redis.cmd(["HSET", PROOF, "since", String(at)]);
+    },
+    async totals(): Promise<Record<string, string>> {
+      const raw = (await redis.cmd(["HGETALL", PROOF])) as string[] | Record<string, string> | null;
+      if (!raw) return {};
+      if (!Array.isArray(raw)) return raw;
+      const out: Record<string, string> = {};
+      for (let i = 0; i + 1 < raw.length; i += 2) out[raw[i]] = raw[i + 1];
+      return out;
+    },
     async lock(name: string, seconds: number) {
       return (await redis.cmd(["SET", `nomad:lock:${name}`, String(Date.now()), "NX", "EX", seconds])) === "OK";
     },

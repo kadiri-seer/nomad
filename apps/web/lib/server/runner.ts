@@ -67,6 +67,7 @@ import { BOND_TOPUP_USD, CLAIM_AFTER_MS, CREW_NAME, JOB_BOARD, OPEN_JOBS_MAX, RE
 import { robinhoodTools } from "./robinhood-tools";
 import { coinbaseTools } from "./coinbase-tools";
 import { ibkrTools } from "./ibkr-tools";
+import { runTally } from "./live";
 import { publicTools } from "./public-tools";
 import type { PbSession } from "./public-account";
 import type { IbSession } from "./ibkr-account";
@@ -321,7 +322,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto", "live"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -371,6 +372,15 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     if (!r) return;
     rec.calls.push(...(r.calls ?? []));
     if (r.model) rec.model = r.model;
+  };
+  /** A limit stopped an action: recorded as a blocked check (shown on Nomad Live). */
+  const blockedBy = (why: string) => void rec.calls.push({ service: "Nomad", tool: "limits", at: d.now(), ok: true, blocked: why.slice(0, 160) });
+  /** A sale of a holding with a recorded cost: counted toward its win rate and realized result. */
+  const settle = (p: Position, outMicros: bigint) => {
+    const cost = BigInt(p.costMicros || "0");
+    if (cost <= 0n) return;
+    const c = agent.closed ?? { n: 0, wins: 0, costMicros: "0", outMicros: "0" };
+    agent.closed = { n: c.n + 1, wins: c.wins + (outMicros > cost ? 1 : 0), costMicros: String(BigInt(c.costMicros) + cost), outMicros: String(BigInt(c.outMicros) + outMicros) };
   };
   const day = new Date(now).toISOString().slice(0, 10);
   if (agent.tradesDay !== day) {
@@ -687,6 +697,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     }
     rec.endedAt = Math.max(now, d.now());
     await d.store.addRun(agent.id, rec).catch(() => undefined);
+    await d.store.tally?.(runTally(rec)).catch(() => undefined);
     agent.lastRunAt = now;
     const merged = mergeAfterRun(agent, await d.store.get(agent.id).catch(() => null), grantAtStart);
     for (const k of [...OWNER_FIELDS, ...GRANT_FIELDS]) if (!(k in merged)) delete (agent as unknown as Record<string, unknown>)[k];
@@ -1040,6 +1051,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     }
     const tx = await send(calls);
     agent.tradesToday = traded() + 1;
+    settle(p, q.amountOut);
     await d.store.removePosition(agent.id, p.token);
     held.splice(held.indexOf(p), 1);
     await note(`Sold all its ${p.symbol} (${why}) for ${usdgText(q.amountOut)} USDG.`, tx);
@@ -1161,8 +1173,8 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
    * "stop" when no buy can happen this run (trades used up, or not enough USDG).
    */
   const buy = async (c: Candidate, why: string, size: bigint = per): Promise<"bought" | "skipped" | "stop"> => {
-    const skip = async (text: string) => (await note(text), "skipped" as const);
-    if (!canBuy) return (await note(`Would buy ${cleanSymbol(c.symbol)}, but today's trades are used up.`), "stop");
+    const skip = async (text: string) => (blockedBy(text), await note(text), "skipped" as const);
+    if (!canBuy) return (blockedBy(`today's trades are used up`), await note(`Would buy ${cleanSymbol(c.symbol)}, but today's trades are used up.`), "stop");
     // No looping: it never buys the token it has posted as collateral on Longbow while that loan is open.
     if (agent.loan && lc(c.address) === lc(agent.loan.collateral)) return skip(`Did not buy ${cleanSymbol(c.symbol)}: it is posted as collateral for its Longbow loan, and Nomad does not buy more of it while the loan is open.`);
     let usdg = await d.balanceOf(USDG, agent.account);
@@ -1297,7 +1309,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     } else if (dec.action === "sell") {
       const p = held.find((x) => x.symbol.toUpperCase() === (dec.symbol ?? "").toUpperCase());
       if (!p) await (passing.length && canBuy ? actAnyway(`${by} chose to sell ${dec.symbol ?? "a token"}, which it does not hold`) : note(`${by} chose to sell ${dec.symbol ?? "a token"}, which it does not hold. Held.`));
-      else if (traded() >= limit) await note(`${by} chose to sell ${p.symbol}, but today's trades are used up.`);
+      else if (traded() >= limit) (blockedBy(`today's trades are used up`), await note(`${by} chose to sell ${p.symbol}, but today's trades are used up.`));
       else {
         const amount = BigInt(p.amount);
         const q = await d.quote(p.token, USDG, amount, agent.account);
@@ -1305,6 +1317,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         else {
           const tx = await send(swapCalls(q, p.token, USDG, amount, agent.account));
           agent.tradesToday = traded() + 1;
+          settle(p, q.amountOut);
           await d.store.removePosition(agent.id, p.token);
           await note(`Sold all its ${p.symbol} for ${usdgText(q.amountOut)} USDG.${dec.reason ? ` Reason (${by}): ${dec.reason}` : ""}`, tx);
         }
@@ -1354,6 +1367,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         if (q.priceImpactPct > MAX_PRICE_IMPACT_PCT) return `Selling ${p.symbol} now would move its price ${q.priceImpactPct.toFixed(1)}%, more than ${MAX_PRICE_IMPACT_PCT}%. Not sold.`;
         const tx = await send(swapCalls(q, p.token, USDG, amount, agent.account));
         agent.tradesToday = traded() + 1;
+        settle(p, q.amountOut);
         await d.store.removePosition(agent.id, p.token);
         held.splice(held.indexOf(p), 1);
         await note(`Sold all its ${p.symbol} for ${usdgText(q.amountOut)} USDG. Reason (its own choice): ${String(a.reason ?? "").slice(0, 300)}`, tx);

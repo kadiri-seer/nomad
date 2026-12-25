@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ProofTotals } from "@/components/ProofTotals";
 import { EconomyLive } from "@/components/EconomyLive";
 import { SiteFooter } from "@/components/SiteFooter";
 
@@ -34,6 +35,12 @@ export default function EconomyPage() {
             </li>
           ))}
         </ol>
+
+        <section className="eco-proof" aria-labelledby="eco-proof-h">
+          <h2 id="eco-proof-h" className="live-h" style={{ marginTop: 8 }}>Agents at work</h2>
+          <p className="muted live-intro">Runs, trades and checks by every hosted agent, credited to the service that did each one.</p>
+          <ProofTotals />
+        </section>
 
         <EconomyLive />
 

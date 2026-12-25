@@ -1,158 +1,48 @@
 import Link from "next/link";
-import { ALL_INFOS } from "@nomad/adapters/catalog";
-import { CompatDemo } from "@/components/CompatDemo";
-import { InstallNomad } from "@/components/InstallNomad";
+import { LiveArena } from "@/components/LiveArena";
+import { ProofTotals } from "@/components/ProofTotals";
 import { SiteFooter } from "@/components/SiteFooter";
+import { StackGrid } from "@/components/StackGrid";
 
-const STEPS = [
-  { t: "Read the agent", d: "Nomad finds your agent and reads everything that makes it who it is into one portable format." },
-  { t: "Preview the move", d: "See what moves as is, what gets converted and what has no match, before any file changes." },
-  { t: "Choose how it lands", d: "Merge, copy or replace. Nothing is overwritten without your approval." },
-  { t: "Apply and verify", d: "Backed up first, checked after, and undone in one step if you change your mind." }
+const LOOP = [
+  { t: "Research", d: "It reads the market and the services it is allowed to use, then picks at most one idea." },
+  { t: "Check", d: "Stoa, Rushr and OddsEngine check the token before anything is signed. A warning rules it out." },
+  { t: "Act inside limits", d: "Nomad's runner refuses any trade, payment or order past the limits you set, and logs that it did." },
+  { t: "Record", d: "Every step is logged with the service that did it and its transaction, on your account and on Live." }
 ];
 
-const HOME = [
-  { t: "Show", d: "Ask \u201cNomad, show my agents\u201d to see every agent you have, the apps it lives in, and any copy that is behind." },
-  { t: "Borrow", d: "Use an agent in the chat you are in. Nothing is written anywhere, and secrets are never included." },
-  { t: "Bring", d: "Install an agent in this app for good, with its tools and skills, after a preview you approve." },
-  { t: "Send back", d: "Save what an agent learned to the home as a new version, ready for its other copies." }
-];
-
-const AGENT_STEPS = [
+const DEPLOY = [
   { t: "Sign in", d: "Sign in with Google. Privy makes the key that owns your account and keeps it for your sign-in; Nomad never holds it, and you can export it. No wallet app, no ETH." },
-  { t: "Create", d: "A Trader, a Stocks agent, a Researcher, or your own instructions. A one-time fee of $5 in $NOMAD: $1 is burned, the rest goes to Nomad's treasury." },
-  { t: "Fund", d: "Give it USDG to trade with and credits for its AI and network fees. Take everything back whenever you like." },
-  { t: "Watch", d: "Every move it makes is listed with its transaction, on your account page and on-chain." }
-];
-
-const SAFETY = [
-  "Local first. Nothing is uploaded, and there is no account.",
-  "Secrets are found and removed before anything moves.",
-  "The source agent is never changed.",
-  "Every move has a backup and a one-step undo."
+  { t: "Deploy", d: "A Trader, a Stocks agent, a Researcher, or your own instructions. A one-time fee of $5 in $NOMAD: $1 is burned, the rest goes to Nomad's treasury." },
+  { t: "Set limits", d: "The most one trade may use and how many a day. Connect a broker or exchange if you like, each with limits of its own." },
+  { t: "Watch", d: "Every move it makes is listed with its transaction. Show it on Live if you want others to see it and clone it." }
 ];
 
 export default function Home() {
-  const direct = ALL_INFOS.filter((a) => a.support !== "GUIDED");
-  const guided = ALL_INFOS.filter((a) => a.support === "GUIDED");
   return (
     <>
       <main id="main">
         <section className="hero">
           <div className="hero-panel on-blue">
-            <div className="wrap hero-grid">
-              <div>
-                <p className="label">Agent portability</p>
-                <h1 style={{ marginTop: 18 }}>Move your agents without losing who they are.</h1>
-                <p className="lede">Take an agent&apos;s instructions, memory, skills and tools to another platform. See what transfers first, keep a backup after.</p>
-                <div className="hero-actions">
-                  <Link href="/docs" className="btn btn-lime">
-                    Get started
-                  </Link>
-                  <Link href="/inspect" className="btn btn-ghost">
-                    Inspect a package
-                  </Link>
-                </div>
-              </div>
-              <CompatDemo />
-            </div>
-          </div>
-        </section>
-
-        <div className="wrap">
-          <div className="platform-strip" aria-label="Supported platforms">
-            {direct.slice(0, 9).map((a) => (
-              <span key={a.id}>{a.displayName}</span>
-            ))}
-            <Link href="/docs/adapters">and {direct.length - 9 + guided.length} more</Link>
-          </div>
-        </div>
-
-        <section className="section" id="agents">
-          <div className="wrap split">
-            <div>
-              <p className="label">Agents on Robinhood Chain</p>
-              <h2 style={{ marginTop: 12 }}>Create an agent that trades on its own.</h2>
-              <p className="lede" style={{ marginTop: 18 }}>
-                It runs in Nomad&apos;s cloud and buys only tokens that pass Stoa&apos;s, Rushr&apos;s and OddsEngine&apos;s checks. Nomad&apos;s runner refuses any trade past your limits, and you can take everything back at any time.
-              </p>
-              <div className="row" style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 24 }}>
-                <Link href="/account" className="btn">
-                  Create an agent
+            <div className="wrap home-hero">
+              <h1>Autonomous Agents with Guardrails</h1>
+              <p className="lede">Deploy AI agents that trade, research, pay, and earn across 35+ apps and markets, inside hard spending limits you control.</p>
+              <div className="hero-actions">
+                <Link href="/account?create=1" className="btn btn-lime">
+                  Deploy an Agent
                 </Link>
-                <Link href="/docs/agents" className="btn btn-quiet">
-                  How it works
+                <Link href="/live" className="btn btn-ghost">
+                  Watch Live Agents
                 </Link>
               </div>
-              <p className="muted" style={{ marginTop: 16, fontSize: "0.92rem" }}>
-                Agents trade real money and can lose it. Nothing here is financial advice.
-              </p>
+              <p className="home-fee">$5 in $NOMAD to deploy, $1 of it burned.</p>
             </div>
-            <dl style={{ margin: 0 }}>
-              {AGENT_STEPS.map((c) => (
-                <div key={c.t} style={{ display: "grid", gridTemplateColumns: "110px 1fr", gap: 16, padding: "16px 0", borderBottom: "1px solid var(--line)" }}>
-                  <dt style={{ fontWeight: 600 }}>{c.t}</dt>
-                  <dd style={{ margin: 0, color: "var(--ink-2)" }}>{c.d}</dd>
-                </div>
-              ))}
-            </dl>
           </div>
         </section>
 
-        <section className="section" id="download">
-          <div className="wrap split">
-            <div>
-              <p className="label">Download</p>
-              <h2 style={{ marginTop: 12 }}>Install Nomad in one line.</h2>
-              <p className="lede" style={{ marginTop: 18 }}>
-                Paste one line once and Nomad is on your computer like any other app. No setup, no admin rights.
-              </p>
-              <p className="muted" style={{ marginTop: 14 }}>
-                Developers: <code>npx thenomad</code>
-              </p>
-            </div>
-            <InstallNomad />
-          </div>
-        </section>
-
-        <section className="section" id="your-nomad">
-          <div className="wrap split">
-            <div>
-              <p className="label">Your Nomad</p>
-              <h2 style={{ marginTop: 12 }}>Every agent you have, in one home.</h2>
-              <p className="lede" style={{ marginTop: 18 }}>
-                Run <code>nomad connect</code> once, then ask for any agent from the app you are in.
-              </p>
-              <div className="yn-chat" aria-label="Example: asking for your agents inside an app">
-                <p className="yn-you">Nomad, show my agents</p>
-                <div className="yn-reply">
-                  <p>You have 3 agents:</p>
-                  <ul>
-                    <li>
-                      <strong>Kestrel</strong>, research. In Claude Code and OpenClaw.
-                    </li>
-                    <li>
-                      <strong>Ledger</strong>, bookkeeping. In Codex, one version behind.
-                    </li>
-                    <li>
-                      <strong>Scout</strong>, trading. Not in any app yet.
-                    </li>
-                  </ul>
-                </div>
-                <p className="yn-note">An example. Your list shows your own agents.</p>
-              </div>
-              <Link href="/docs/your-nomad" className="btn btn-quiet" style={{ marginTop: 24 }}>
-                How Your Nomad works
-              </Link>
-            </div>
-            <dl style={{ margin: 0 }}>
-              {HOME.map((c) => (
-                <div key={c.t} style={{ display: "grid", gridTemplateColumns: "140px 1fr", gap: 16, padding: "16px 0", borderBottom: "1px solid var(--line)" }}>
-                  <dt style={{ fontWeight: 600 }}>{c.t}</dt>
-                  <dd style={{ margin: 0, color: "var(--ink-2)" }}>{c.d}</dd>
-                </div>
-              ))}
-            </dl>
+        <section className="section home-proof" aria-label="Live totals">
+          <div className="wrap">
+            <ProofTotals />
           </div>
         </section>
 
@@ -160,13 +50,15 @@ export default function Home() {
           <div className="wrap">
             <div className="section-head">
               <div>
-                <p className="label">How it works</p>
-                <h2 style={{ marginTop: 12 }}>A migration you can read before you run it.</h2>
+                <p className="label">Every agent loop</p>
+                <h2 style={{ marginTop: 12 }}>Research, check, act, record. Every run.</h2>
               </div>
-              <p>Nomad writes the closest faithful version at the destination and tells you exactly where it could not. <Link href="/docs/format">See what travels</Link>.</p>
+              <p>
+                Agents run in Nomad&apos;s cloud with the integrated stack below. They trade real money and can lose it; the limits are enforced by Nomad&apos;s runner, not left to the AI. <Link href="/docs/agents">How agents work</Link>.
+              </p>
             </div>
             <ol className="steps steps-grid">
-              {STEPS.map((s, i) => (
+              {LOOP.map((s, i) => (
                 <li key={s.t}>
                   <span className="num">{String(i + 1).padStart(2, "0")}</span>
                   <h3>{s.t}</h3>
@@ -177,22 +69,84 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="section" id="security">
+        <section className="section" id="stack">
+          <div className="wrap">
+            <div className="section-head">
+              <div>
+                <p className="label">The integrated stack</p>
+                <h2 style={{ marginTop: 12 }}>What powers every agent.</h2>
+              </div>
+              <p>
+                Grouped by what each part does inside a Nomad agent. Each step on <Link href="/live">Live</Link> is credited to the service that did it.
+              </p>
+            </div>
+            <StackGrid />
+          </div>
+        </section>
+
+        <section className="section" id="live">
+          <div className="wrap">
+            <div className="section-head">
+              <div>
+                <p className="label">Live now</p>
+                <h2 style={{ marginTop: 12 }}>The latest agent runs.</h2>
+              </div>
+              <p>
+                <Link href="/live">See the scoreboard and every run</Link>, then clone the agent you like.
+              </p>
+            </div>
+            <LiveArena preview={3} />
+          </div>
+        </section>
+
+        <section className="section" id="deploy">
           <div className="wrap split">
             <div>
-              <p className="label">Safety</p>
-              <h2 style={{ marginTop: 12 }}>Built so a migration cannot quietly go wrong.</h2>
+              <p className="label">Deploy</p>
+              <h2 style={{ marginTop: 12 }}>An agent of your own in a few minutes.</h2>
               <p className="lede" style={{ marginTop: 18 }}>
-                Moving an agent touches its keys, its permissions and your files. Nomad guards each one.
+                No server, no wallet app, no setup on your computer. Take everything back at any time.
               </p>
-              <Link href="/docs/security" className="btn btn-quiet" style={{ marginTop: 24 }}>
-                Security model
+              <div className="row" style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 24 }}>
+                <Link href="/account?create=1" className="btn">
+                  Deploy an Agent
+                </Link>
+                <Link href="/live" className="btn btn-quiet">
+                  Watch Live Agents
+                </Link>
+              </div>
+              <p className="muted" style={{ marginTop: 16, fontSize: "0.92rem" }}>
+                Agents trade real money and can lose it. Nothing here is financial advice.
+              </p>
+            </div>
+            <dl style={{ margin: 0 }}>
+              {DEPLOY.map((c) => (
+                <div key={c.t} style={{ display: "grid", gridTemplateColumns: "110px 1fr", gap: 16, padding: "16px 0", borderBottom: "1px solid var(--line)" }}>
+                  <dt style={{ fontWeight: 600 }}>{c.t}</dt>
+                  <dd style={{ margin: 0, color: "var(--ink-2)" }}>{c.d}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+
+        <section className="section" id="import">
+          <div className="wrap split">
+            <div>
+              <p className="label">Import</p>
+              <h2 style={{ marginTop: 12 }}>Already built an agent?</h2>
+              <p className="lede" style={{ marginTop: 18 }}>
+                Already built an agent in Claude Code, Cursor, or OpenClaw? Import it into Nomad to give it live market rails, the integrated stack, and hard spend limits.
+              </p>
+              <Link href="/import" className="btn btn-quiet" style={{ marginTop: 24 }}>
+                Import an agent
               </Link>
             </div>
             <ul className="marks">
-              {SAFETY.map((s) => (
-                <li key={s}>{s}</li>
-              ))}
+              <li>Its instructions, memory, skills and tools come with it.</li>
+              <li>You see what transfers before anything moves.</li>
+              <li>Secrets are found and removed first.</li>
+              <li>Then deploy it with limits of your own.</li>
             </ul>
           </div>
         </section>
@@ -200,10 +154,13 @@ export default function Home() {
         <section style={{ padding: "64px 0" }}>
           <div className="wrap">
             <div className="cta-band">
-              <h2>Your agent, wherever you work next.</h2>
+              <h2>Watch the proof, then deploy your own.</h2>
               <div className="row">
-                <Link href="/docs" className="btn btn-lime">
-                  Get started
+                <Link href="/account?create=1" className="btn btn-lime">
+                  Deploy an Agent
+                </Link>
+                <Link href="/live" className="btn btn-ghost">
+                  Watch Live Agents
                 </Link>
               </div>
             </div>

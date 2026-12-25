@@ -10,6 +10,9 @@ import { veninCheck, type VeninVerdict } from "./venin-check";
 import { fingerprint, type ToolCallRecord } from "../agents/shared";
 
 /** An MCP server, or Rushr's public REST API (`rest: "rushr"`), whose tools are defined in rushr.ts. */
+/** How Nomad's own limits answer a refused action: shown on Nomad Live as a blocked check. */
+const BLOCKED = /^Not sent:|used up|over the \$[\d.]+ (your creator|allowed)|your creator (hasn't allowed|allows)|smallest order is/i;
+
 export type ToolServer = {
   id: string;
   name: string;
@@ -183,7 +186,9 @@ export function toolKit(deps: { cache: Cache; fetchImpl?: typeof fetch; servers?
           return `${x.service} did not answer: ${plain((e as Error).message, 120)}`;
         }
         used.add(x.service);
-        log.push({ service: x.service, tool: name, at, ok: true, fingerprint: fingerprint(text) });
+        // A refusal by one of Nomad's limits is recorded as a blocked check, so it shows as one on Nomad Live.
+        const blocked = BLOCKED.test(text) ? plain(text.replace(/^Not sent:\s*/, ""), 160) : undefined;
+        log.push({ service: x.service, tool: name, at, ok: true, fingerprint: fingerprint(text), ...(blocked ? { blocked } : {}) });
         const v = await venin(`${x.service.toLowerCase().replace(/\W+/g, "-")}/${name}.md`, text);
         if (v.planted > 0) return `Withheld: Venin found planted instructions in ${x.service}'s answer, so it is not shown.`;
         return text.length > MAX_TOOL_ANSWER_CHARS ? `${text.slice(0, MAX_TOOL_ANSWER_CHARS)} [cut]` : text;

@@ -1960,3 +1960,4 @@ export function applyKnownServerProfile(tool: Tool, platformName = "the destinat
 export function knownServerId(tool: Tool): string | null {
   return PROFILES.find((p) => p.matches(tool))?.id ?? null;
 }
+export const KNOWN_SERVER_VENDORS: string[] = [...new Set(PROFILES.map((p) => p.vendor))];
