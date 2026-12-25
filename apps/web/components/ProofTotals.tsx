@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { LiveTotals } from "@/lib/live/shared";
+import { readAgents } from "@/lib/economy";
 
 const REFRESH_MS = 60_000;
 const n = (v: number | null | undefined) => (v === null || v === undefined ? "..." : v.toLocaleString("en-US"));
@@ -11,6 +12,8 @@ const nomad = (v: number | null | undefined) => (v === undefined ? "..." : v ===
 export function ProofTotals({ showServices = true, link = true }: { showServices?: boolean; link?: boolean }) {
   const [t, setT] = useState<LiveTotals | null>(null);
   const [failed, setFailed] = useState(false);
+  // $NOMAD paid to create agents, read in the browser from the explorer when the server couldn't read it.
+  const [spent, setSpent] = useState<number | null | undefined>(undefined);
   useEffect(() => {
     let alive = true;
     const load = () =>
@@ -25,6 +28,13 @@ export function ProofTotals({ showServices = true, link = true }: { showServices
       clearInterval(i);
     };
   }, []);
+  useEffect(() => {
+    if (!t || t.nomad.spentOnAgents !== null || spent !== undefined) return;
+    readAgents()
+      .then((a) => setSpent(a ? a.burned + a.toTreasury + a.toCreators : null))
+      .catch(() => setSpent(null));
+  }, [t, spent]);
+  const spentShown = t ? (t.nomad.spentOnAgents ?? (spent === undefined ? undefined : spent)) : undefined;
   const since = t?.since ? new Date(t.since).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : null;
   return (
     <div className="proof">
@@ -51,7 +61,7 @@ export function ProofTotals({ showServices = true, link = true }: { showServices
         </div>
         <div>
           <span className="proof-k">$NOMAD spent on agents</span>
-          <strong>{nomad(t ? t.nomad.spentOnAgents : undefined)}</strong>
+          <strong>{nomad(spentShown)}</strong>
         </div>
         <div>
           <span className="proof-k">$NOMAD burned</span>
