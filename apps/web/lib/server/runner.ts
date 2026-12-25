@@ -1683,7 +1683,8 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     const fresh = passing.filter((c) => !recent.has(lc(c.address)));
     let mild: { c: Candidate; why: string } | null = null;
     let serious = false;
-    for (const c of fresh.slice(0, 3)) {
+    const checking = fresh.slice(0, 3);
+    for (const [i, c] of checking.entries()) {
       const sym = cleanSymbol(c.symbol);
       const r = await research("check", `${facts(c)}\naddress: ${c.address}\n\n${await memory()}`, CHECK_TOOLS_SYSTEM, facts(c), CHECK_SYSTEM, c);
       if (r === "pending") {
@@ -1694,7 +1695,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       if (r && redFlag(r.text)) {
         const why = flagReason(r.text) || "a red flag";
         await d.store.cacheSet(flagKey(c), why, 86_400);
-        await note(`${r.by} saw a red flag in ${sym}${sources(r.used)}: ${why.replace(/\.$/, "")}. It moves on to the next token.`);
+        await note(`${r.by} saw a red flag in ${sym}${sources(r.used)}: ${why.replace(/\.$/, "")}. ${i < checking.length - 1 ? "It moves on to the next token." : "No other token is left to check this run."}`);
         if (seriousFlag(why)) serious = true;
         else if (!mild) mild = { c, why };
         continue;
@@ -1713,7 +1714,11 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         }
         serious = true;
       }
-    if (mild) await buy(mild.c, `Every token it checked had a red flag, so it bought the mildest at half size (${mild.why.replace(/\.$/, "")}).`, per / 2n);
+    if (mild) {
+      // Said before the buy, so the feed never shows a flagged token followed by a buy with no reason.
+      await note(`Every token it checked had a red flag. ${cleanSymbol(mild.c.symbol)}'s was the mildest (${mild.why.replace(/\.$/, "")}) and not a sign of a scam, so it acts anyway, at half size.`);
+      await buy(mild.c, "Half size, as the mildest red flag.", per / 2n);
+    }
     else if (serious) await note("Every token it could check had a serious red flag (signs of a scam, an exploit or a rug), so it bought nothing this run.");
     return finish();
   }

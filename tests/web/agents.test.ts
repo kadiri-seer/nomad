@@ -329,8 +329,9 @@ describe("asking Gemini", () => {
   it("a Trader moves past a token Gemini flags, and still acts: the mildest flagged token at half size", async () => {
     const h = harness({ ai: ai("RED FLAG: yes\nAll volume in one hour.") });
     const lines = await runAgent(h.d, agent());
-    expect(lines[0]).toBe("Gemini saw a red flag in HOOKR: All volume in one hour. It moves on to the next token.");
-    expect(lines[1]).toMatch(/^Bought HOOKR with 0\.15 USDG.*Every token it checked had a red flag, so it bought the mildest at half size \(All volume in one hour\)\./);
+    expect(lines[0]).toBe("Gemini saw a red flag in HOOKR: All volume in one hour. No other token is left to check this run.");
+    expect(lines[1]).toBe("Every token it checked had a red flag. HOOKR's was the mildest (All volume in one hour) and not a sign of a scam, so it acts anyway, at half size.");
+    expect(lines[2]).toMatch(/^Bought HOOKR with 0\.15 USDG.*Half size, as the mildest red flag\./);
     expect(h.sent).toHaveLength(1);
   });
   it("an agent with its own instructions moves on to the next token when its choice fails a last check", async () => {
@@ -504,7 +505,7 @@ describe("research, reports and memory", () => {
   it("a Trader never buys a token with a serious flag, and falls back to a plain second opinion when research does not answer", async () => {
     const h = harness({ ai: researching("RED FLAG: yes\nHEY lists an exploit on its contract yesterday.\nNOTE: avoid HOOKR").ai });
     const lines = await runAgent(h.d, agent());
-    expect(lines[0]).toBe("Gemini saw a red flag in HOOKR after research with HEY Research, Zolva: HEY lists an exploit on its contract yesterday. It moves on to the next token.");
+    expect(lines[0]).toBe("Gemini saw a red flag in HOOKR after research with HEY Research, Zolva: HEY lists an exploit on its contract yesterday. No other token is left to check this run.");
     expect(lines[1]).toMatch(/serious red flag.*bought nothing this run/);
     expect(h.sent).toHaveLength(0);
     // The next run does not ask about it again, and still does not buy it.
