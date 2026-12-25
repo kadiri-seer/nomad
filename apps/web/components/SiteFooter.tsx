@@ -17,7 +17,7 @@ export function SiteFooter() {
               <Logo markSize={24} />
             </Link>
             <p className="muted" style={{ marginTop: 14, maxWidth: "34ch" }}>
-              Portable AI agents. Local first, previewed before every change, backed up after.
+              Autonomous agents with guardrails: they trade, research, pay and earn inside hard limits you control.
             </p>
             <p style={{ marginTop: 14 }}>
               <XLink />
@@ -27,6 +27,15 @@ export function SiteFooter() {
           <div>
             <h4>Product</h4>
             <ul>
+              <li>
+                <Link href="/account?create=1">Deploy an Agent</Link>
+              </li>
+              <li>
+                <Link href="/live">Live Agents</Link>
+              </li>
+              <li>
+                <Link href="/import">Import an agent</Link>
+              </li>
               <li>
                 <Link href="/app">Local app</Link>
               </li>
@@ -84,7 +93,7 @@ export function SiteFooter() {
         </div>
         <div className="footer-bottom">
           <span>© {year} Nomad. MIT licensed.</span>
-          <span>Your agents never leave your machine unless you send them.</span>
+          <span>Agents trade real money and can lose it. Nothing here is financial advice.</span>
         </div>
       </div>
     </footer>
