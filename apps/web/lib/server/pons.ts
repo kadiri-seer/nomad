@@ -9,10 +9,9 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { concat, getAddress, hexToBytes, keccak256, toHex, type Address, type Hex } from "viem";
 import type { RedisLike } from "../redis";
-import { checkToken, OWN_TOKEN_WAIT_H, PONS_API, PONS_PAIR, PROPOSAL_DAYS, WHY_MAX, type PonsProposal } from "../pons/shared";
+import { checkToken, PONS_API, PONS_PAIR, WHY_MAX, type PonsProposal } from "../pons/shared";
 
 const UA = "Nomad/1.0 (+https://www.thenomad.website)";
-const DAY = 86_400_000;
 const K = {
   key: (account: string) => `nomad:pons:key:${account.toLowerCase()}`,
   linked: "nomad:pons:linked",
@@ -140,26 +139,15 @@ export function ponsAccounts(d: Deps) {
 
     get: getProp,
     save: putProp,
-    /** Its creator's proposals, newest first; ones not decided in time lapse. */
+    /** Its creator's proposals, newest first. */
     async proposals(account: string, n = 20): Promise<PonsProposal[]> {
       const ids = ((await d.redis.cmd(["LRANGE", K.props(account), 0, n - 1])) as string[] | null) ?? [];
       const out: PonsProposal[] = [];
       for (const id of ids) {
         const p = await getProp(id);
-        if (!p) continue;
-        if (p.status === "waiting" && now() - p.at > PROPOSAL_DAYS * DAY) {
-          p.status = "lapsed";
-          await putProp(p);
-        }
-        out.push(p);
+        if (p) out.push(p);
       }
       return out;
-    },
-    /** How many launches this agent proposed in the last 7 days that were not declined, and whether one is waiting. */
-    async recent(owner: string, agentId: string): Promise<{ week: number; waiting: PonsProposal | null }> {
-      const all = (await self.proposals(owner, 30)).filter((p) => p.agentId === agentId);
-      const week = all.filter((p) => now() - p.at < 7 * DAY && p.status !== "declined" && p.status !== "lapsed" && p.status !== "failed").length;
-      return { week, waiting: all.find((p) => p.status === "waiting" || p.status === "launching") ?? null };
     },
     async propose(owner: Address, agent: { id: string; name: string; account: Address }, a: { name: unknown; symbol: unknown; why: unknown; website?: unknown }): Promise<PonsProposal> {
       const t = checkToken(a.name, a.symbol);
@@ -178,19 +166,17 @@ export function ponsAccounts(d: Deps) {
       const raw = ((await d.redis.cmd(["LRANGE", K.launched(agentId), 0, 49])) as string[] | null) ?? [];
       return raw.map((r) => JSON.parse(r) as Launched);
     },
-    /** Tokens this agent launched that it may not buy yet. */
-    async waitingToBuy(agentId: string): Promise<Set<string>> {
-      return new Set((await self.launched(agentId)).filter((l) => now() - l.at < OWN_TOKEN_WAIT_H * 3_600_000).map((l) => l.token.toLowerCase()));
-    },
 
     /**
      * Launches an approved proposal with its creator's key: a preview first (Pons refuses a name or picture it would
      * refuse at launch), then the launch, keyed to the proposal so a retry never launches twice, then a short wait for
      * it to land. A launch still on its way is checked again when the creator's page asks (refresh).
      */
-    async launch(owner: Address, p: PonsProposal, logo: (p: PonsProposal) => Promise<string>, waitMs = 30_000): Promise<PonsProposal> {
+    async launch(owner: Address, p: PonsProposal, logo: (p: PonsProposal) => Promise<string>, choice: { taxBps: number; buyback: boolean }, waitMs = 30_000): Promise<PonsProposal> {
       const pons = await self.api(owner);
-      const body: LaunchBody = { name: p.name, symbol: p.symbol, image_base64: await logo(p), pair_token: PONS_PAIR, creator_tax_bps: 0, buyback_enabled: false, ...(p.website ? { socials: { website: p.website } } : {}) };
+      p.taxBps = choice.taxBps;
+      p.buyback = choice.buyback;
+      const body: LaunchBody = { name: p.name, symbol: p.symbol, image_base64: await logo(p), pair_token: PONS_PAIR, creator_tax_bps: choice.taxBps, buyback_enabled: choice.buyback, ...(p.website ? { socials: { website: p.website } } : {}) };
       await pons.preview(body);
       const l = await pons.launch(body, p.id);
       p.status = "launching";

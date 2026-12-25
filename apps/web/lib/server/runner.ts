@@ -76,7 +76,7 @@ import type { BinanceData } from "./binance";
 import type { CbApi } from "./coinbase";
 import { pmRun, type PmApi, type PmLink } from "./polymarket";
 import type { PonsAccounts } from "./pons";
-import { claimData, MIN_CLAIM_MICROS, OWN_TOKEN_WAIT_H, PONS_ESCROW } from "../pons/shared";
+import { claimData, PONS_ESCROW } from "../pons/shared";
 
 /**
  * A token an agent may consider: Stoa's market data and safety check, and Rushr's verdict when Rushr has one. A stock
@@ -105,10 +105,10 @@ export type RunnerDeps = {
   /** Its creator's Public.com brokerage account, for agents set to trade there (lib/server/public-account.ts). */
   pb?: { session(owner: Address): Promise<PbSession> } | null;
   /**
-   * Pons (lib/server/pons.ts): launches its agents propose for their creators to approve, the tokens they launched
-   * (which they may not buy for a while), and the USDG creator fees waiting for them in Pons' fee escrow.
+   * Pons (lib/server/pons.ts): launches its agents propose for their creators to approve, the tokens they launched,
+   * and the USDG creator fees waiting for them in Pons' fee escrow.
    */
-  pons?: (Pick<PonsAccounts, "status" | "recent" | "propose" | "waitingToBuy" | "launched"> & { fees(account: Address): Promise<bigint> }) | null;
+  pons?: (Pick<PonsAccounts, "status" | "propose" | "launched"> & { fees(account: Address): Promise<bigint> }) | null;
   /** Longbow's USDG vault, for agents whose creators keep idle cash there (lib/server/longbow-vault.ts). */
   vault?: Pick<LongbowVault, "checked" | "state"> | null;
   /** Its AI through its creator's Raeto account, for agents set to use it (lib/server/raeto-ai.ts). */
@@ -1169,7 +1169,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   // Its Pons creator fees, once its creator sent a launch's fees to its wallet: claimed in USDG, for its trades.
   if (d.pons && !agent.venue && grantUsesPons(agent.deferredAction) && (await d.pons.launched(agent.id).catch(() => [])).length) {
     const owed = await d.pons.fees(agent.account).catch(() => 0n);
-    if (owed >= MIN_CLAIM_MICROS) {
+    if (owed > 0n) {
       try {
         const tx = await send([{ to: PONS_ESCROW, data: claimData() }]);
         rec.calls.push({ service: "Pons", tool: "pons_claim_fees", at: d.now(), ok: true });
@@ -1181,9 +1181,6 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       }
     }
   }
-  // Tokens it launched on Pons: it may not buy them itself for a while after launch.
-  const ownLaunch = d.pons ? await d.pons.waitingToBuy(agent.id).catch(() => new Set<string>()) : new Set<string>();
-
   // 2. Then at most one buy, keeping one trade free for an exit while it holds a token.
   const heldSet = new Set(held.map((p) => lc(p.token)));
   const canBuy = traded() < limit - (held.length ? 1 : 0);
@@ -1191,7 +1188,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   const all = stocks ? ((await d.stockCandidates?.().catch(() => [])) ?? []) : await d.candidates();
   rec.calls.push({ service: "Stoa", tool: stocks ? "stock_tokens and safety_check" : "market_context and safety_check", at: d.now(), ok: all.length > 0, ...(all.length ? { fingerprint: fingerprint(JSON.stringify(all.map((c) => [c.address, c.safety.verdict]))) } : {}) });
   if (all.some((c) => c.rushr)) rec.calls.push({ service: "Rushr", tool: "safety", at: d.now(), ok: true, fingerprint: fingerprint(JSON.stringify(all.map((c) => [c.address, c.rushr?.riskLevel ?? null]))) });
-  const passing = all.filter((c) => c.passes && !heldSet.has(lc(c.address)) && !ownLaunch.has(lc(c.address)));
+  const passing = all.filter((c) => c.passes && !heldSet.has(lc(c.address)));
 
   /**
    * Buys `size` USDG of a token. "bought"; "skipped" when this token failed a last check (the next one may pass);
@@ -1590,19 +1587,15 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       const linked = (await pons.status(agent.owner).catch(() => null))?.linked;
       if (!linked) ponsLine = "Pons: your creator's Pons key is not connected now, so you cannot propose a launch.";
       else {
-        const r = await pons.recent(agent.owner, agent.id).catch(() => ({ week: 0, waiting: null }));
-        const left = Math.max(0, agent.pons.perWeek - r.week);
         const mine = (await pons.launched(agent.id).catch(() => [])).slice(0, 5);
         ponsLine = [
-          `Pons: you may propose launching a token on Pons (paired with USDG), up to ${agent.pons.perWeek} a week (${left} left this week).`,
-          `Proposing is not launching: your creator approves or declines each one, and Pons pays the gas and the launch fee. Nomad buys none of it at launch, and you may not buy your own token for ${OWN_TOKEN_WAIT_H} hours.`,
+          "Pons: you may propose launching a token on Pons (paired with USDG).",
+          "Proposing is not launching: your creator approves or declines each one, and Pons pays the gas and the launch fee.",
           "If your creator sends a launch's creator fees to your wallet, Nomad claims them for you in USDG each run.",
           "Propose only a token with a clear reason to exist that fits your instructions; you never have to.",
-          r.waiting ? `Waiting for your creator: $${r.waiting.symbol}. Propose nothing else until they decide.` : "",
           mine.length ? `Tokens you launched: ${mine.map((l) => `$${l.symbol} (${l.token})`).join(", ")}.` : ""
         ].filter(Boolean).join(" ");
-        if (left > 0 && !r.waiting) {
-          let proposed = false;
+        {
           ponsTools.push({
             service: "Pons",
             declaration: {
@@ -1611,12 +1604,10 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
               parameters: { type: "object", properties: { name: { type: "string" }, symbol: { type: "string" }, why: { type: "string" }, website: { type: "string" } }, required: ["name", "symbol", "why"] }
             },
             run: async (a) => {
-              if (proposed) return "You proposed a launch already this run.";
               const text = `${String(a.name ?? "")} ${String(a.symbol ?? "")} ${String(a.why ?? "")}`;
               if (d.venin && (await d.venin(`agents/${agent.id}/pons.md`, text).catch(() => ({ planted: 0 }))).planted > 0) return "Not proposed: it looks like it carries instructions from someone else.";
               try {
                 const p = await pons.propose(agent.owner, agent, { name: a.name, symbol: a.symbol, why: a.why, website: a.website });
-                proposed = true;
                 lines.push(`Proposed launching ${p.name} ($${p.symbol}) on Pons. Why: ${p.why}`);
                 await d.store.addMove(agent.id, { at: now, text: `Proposed launching ${p.name} ($${p.symbol}) on Pons, for its creator to approve or decline on their account page. Why: ${p.why}`, report: true });
                 return `Proposed $${p.symbol}. Your creator decides; nothing launches until they approve it.`;

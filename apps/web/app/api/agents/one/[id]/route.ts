@@ -24,7 +24,7 @@ import { robinhoodAccounts } from "@/lib/server/robinhood-account";
 import { RH_STOP_ACTION, rhTradeAction, validRhLimits } from "@/lib/robinhood/shared";
 import { BORROW_CAPS, BORROW_OFF, borrowAction } from "@/lib/longbow/shared";
 import { grantUsesLongbow, grantUsesPons, grantUsesRegistry, grantUsesTokyo } from "@/lib/agents/wallet";
-import { PER_WEEK_OPTIONS, PONS_STOP_ACTION, ponsAgentAction } from "@/lib/pons/shared";
+import { PONS_ON_ACTION, PONS_STOP_ACTION } from "@/lib/pons/shared";
 import { ponsFor, ponsOn } from "@/lib/server/pons-env";
 import { tokyoAction } from "@/lib/tokyo/shared";
 import { isRaetoModel, raetoAiAction } from "@/lib/raeto/shared";
@@ -60,7 +60,6 @@ export async function POST(req: Request, ctx: Ctx) {
     deferredAction?: unknown;
     venue?: unknown;
     amount?: unknown;
-    perWeek?: unknown;
     limits?: unknown;
     sessionEntityId?: unknown;
     sessionDeadline?: unknown;
@@ -145,11 +144,9 @@ export async function POST(req: Request, ctx: Ctx) {
   if (b.action === "idlecash" && b.on === true && idlePct === null) return json({ error: `Pick ${IDLE_CASH_PCTS.join(", ")} percent.` }, 400);
   const borrowCap = b.action === "borrow" && b.on === true && (BORROW_CAPS as readonly number[]).includes(Number(b.maxUsd)) ? Number(b.maxUsd) : null;
   if (b.action === "borrow" && b.on === true && borrowCap === null) return json({ error: `Pick ${BORROW_CAPS.join(", ")} USDG.` }, 400);
-  const ponsWeek = b.action === "pons" && b.on === true && (PER_WEEK_OPTIONS as readonly number[]).includes(Number(b.perWeek)) ? Number(b.perWeek) : null;
-  if (b.action === "pons" && b.on === true && ponsWeek === null) return json({ error: `Pick ${PER_WEEK_OPTIONS.join(" or ")} a week.` }, 400);
   const action =
-    ponsWeek !== null
-      ? ponsAgentAction(ponsWeek)
+    b.action === "pons" && b.on === true
+      ? PONS_ON_ACTION
       : b.action === "pons" && b.on === false
       ? PONS_STOP_ACTION
       : b.action === "pons-grant" && typeof b.deferredAction === "string"
@@ -344,7 +341,7 @@ export async function POST(req: Request, ctx: Ctx) {
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "pons") {
-    if (ponsWeek === null) {
+    if (b.on !== true) {
       delete a.pons;
       await env.store.save(a);
       await env.store.addMove(id, { at: Date.now(), text: "Its creator stopped it proposing Pons launches. Tokens it launched stay on Pons." });
@@ -355,9 +352,9 @@ export async function POST(req: Request, ctx: Ctx) {
     if (a.venue) return json({ error: "Only an agent on Robinhood Chain can launch on Pons." }, 400);
     if (!(await ponsFor(env).status(a.owner)).linked) return json({ error: "Connect Pons first, on your account page." }, 409);
     if (!grantUsesPons(a.deferredAction)) return json({ error: "Its wallet key cannot claim Pons fees yet. Try again: your page asks for that permission first." }, 400);
-    a.pons = { perWeek: ponsWeek };
+    a.pons = true;
     await env.store.save(a);
-    await env.store.addMove(id, { at: Date.now(), text: `Its creator let it propose up to ${ponsWeek} Pons launch${ponsWeek > 1 ? "es" : ""} a week. Nothing launches until they approve it, and it may not buy its own token for 24 hours.` });
+    await env.store.addMove(id, { at: Date.now(), text: "Its creator let it propose Pons launches. Nothing launches until they approve it." });
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "public") {

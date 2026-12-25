@@ -13,7 +13,7 @@ import { grantUsesPons } from "@/lib/agents/wallet";
 import { PonsError, PonsNotLinked } from "@/lib/server/pons";
 import { ponsFor, ponsOn } from "@/lib/server/pons-env";
 import { ponsLogo } from "@/lib/server/pons-logo";
-import { approveAction, connectAction, declineAction, ESCROW_ABI, feesAction, feesToAgentData, HOOK_ABI, KEY_RE, PONS_ESCROW, PONS_FACTORY, PONS_HOOK, PONS_PAIR, PROPOSAL_ID, ponsMessage, type PonsAction, type PonsProposal } from "@/lib/pons/shared";
+import { approveAction, connectAction, declineAction, TAX_MAX_BPS, ESCROW_ABI, feesAction, feesToAgentData, HOOK_ABI, KEY_RE, PONS_ESCROW, PONS_FACTORY, PONS_HOOK, PONS_PAIR, PROPOSAL_ID, ponsMessage, type PonsAction, type PonsProposal } from "@/lib/pons/shared";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -50,7 +50,7 @@ export async function GET(req: Request) {
     ready: true,
     ...status,
     proposals,
-    agents: agents.filter((a) => a.template === "blank" && !a.venue).map((a) => ({ id: a.id, name: a.name, account: a.account, salt: String(a.salt), perWeek: a.pons?.perWeek ?? null, keyReady: grantUsesPons(a.deferredAction) }))
+    agents: agents.filter((a) => a.template === "blank" && !a.venue).map((a) => ({ id: a.id, name: a.name, account: a.account, salt: String(a.salt), on: !!a.pons, keyReady: grantUsesPons(a.deferredAction) }))
   });
 }
 
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
   if (await rateLimited(req, "pons", 20)) return json({ error: "Too many tries. Wait a minute." }, 429);
   const env = agentEnv();
   if (!env || !ponsOn()) return json({ error: "Pons isn't switched on here yet." }, 503);
-  let b: { signer?: string; at?: number; signature?: string; action?: string; key?: string; id?: string; tx?: string };
+  let b: { signer?: string; at?: number; signature?: string; action?: string; key?: string; id?: string; tx?: string; taxBps?: unknown; buyback?: unknown };
   try {
     b = await req.json();
   } catch {
@@ -67,12 +67,16 @@ export async function POST(req: Request) {
   const key = typeof b.key === "string" ? b.key.trim() : "";
   const id = typeof b.id === "string" && PROPOSAL_ID.test(b.id) ? b.id : "";
   const tx = typeof b.tx === "string" && /^0x[0-9a-fA-F]{64}$/.test(b.tx) ? (b.tx as Hex) : null;
+  // What the creator chooses when approving, within what Pons allows: a creator tax of 0 to 10%, buyback on or off.
+  const taxBps = Number(b.taxBps ?? 0);
+  const buyback = b.buyback === true;
+  if (b.action === "approve" && (!Number.isInteger(taxBps) || taxBps < 0 || taxBps > TAX_MAX_BPS)) return json({ error: "The creator tax must be 0 to 10%." }, 400);
   let action: PonsAction | null = null;
   if (b.action === "connect") {
     if (!KEY_RE.test(key)) return json({ error: "That is not a Pons Launch API key (it starts with pons_live_)." }, 400);
     action = connectAction(key);
   } else if (b.action === "disconnect" || b.action === "view") action = b.action;
-  else if (b.action === "approve" && id) action = approveAction(id);
+  else if (b.action === "approve" && id) action = approveAction(id, taxBps, buyback);
   else if (b.action === "decline" && id) action = declineAction(id);
   else if (b.action === "fees" && id && tx) action = feesAction(id, tx);
   if (!action) return json({ error: "Unknown request." }, 400);
@@ -121,10 +125,10 @@ export async function POST(req: Request) {
   }
 
   if (b.action === "approve") {
-    if (p.status !== "waiting") return json({ error: p.status === "lapsed" ? "That proposal lapsed. The agent can propose again." : "That proposal was decided already." }, 409);
+    if (p.status !== "waiting") return json({ error: "That proposal was decided already." }, 409);
     if (!(await env.store.lock(`pons-launch:${p.id}`, 120))) return json({ error: "That launch is already starting." }, 409);
     try {
-      const next = await pons.launch(account, p, ponsLogo);
+      const next = await pons.launch(account, p, ponsLogo, { taxBps, buyback });
       return json({ proposal: { ...next, fees: await feesOf(next) } });
     } catch (e) {
       if (e instanceof PonsNotLinked) return json({ error: "Connect Pons first." }, 409);

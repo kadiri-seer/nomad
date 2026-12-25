@@ -8,19 +8,20 @@ import { useCallback, useEffect, useState } from "react";
 import type { Address, Hex } from "viem";
 import { ownerActionMessage } from "@/lib/agents/shared";
 import { EXPLORER } from "@/lib/token";
-import { approveAction, connectAction, declineAction, feesAction, feesToAgentData, PER_WEEK_OPTIONS, PONS_FACTORY, PONS_KEYS_PAGE, PONS_STOP_ACTION, ponsAgentAction, ponsMessage, type PonsAction, type PonsProposal } from "@/lib/pons/shared";
+import { approveAction, connectAction, declineAction, feesAction, feesToAgentData, PONS_FACTORY, PONS_KEYS_PAGE, PONS_ON_ACTION, PONS_STOP_ACTION, ponsMessage, TAX_MAX_BPS, type PonsAction, type PonsProposal } from "@/lib/pons/shared";
 import { newGrant } from "./MyAgents";
 import type { Client } from "./types";
 import { viewHeaders } from "./viewHeaders";
 
 type Fees = { recipient: Address | null; toAgent: boolean; agentOwedMicros: string | null } | null;
 type Proposal = PonsProposal & { fees?: Fees };
-type AgentRow = { id: string; name: string; account: Address; salt: string; perWeek: number | null; keyReady: boolean };
+type AgentRow = { id: string; name: string; account: Address; salt: string; on: boolean; keyReady: boolean };
 type Status = { ready: boolean; signedOut?: boolean; linked?: boolean; hint?: string | null; proposals?: Proposal[]; agents?: AgentRow[] };
 type Eth = { request(a: { method: string; params?: unknown[] }): Promise<unknown> };
 
 const usdg = (micros: string | null) => (micros === null ? "unknown" : (Number(micros) / 1e6).toFixed(2));
 const ROBINHOOD_CHAIN = "0x1237";
+const taxOk = (v: string | undefined) => !v || (/^\d{1,2}(\.\d{1,2})?$/.test(v) && Number(v) * 100 <= TAX_MAX_BPS);
 
 /** Sends one launch's fees to the agent from the wallet the person made their Pons key with (their browser wallet). */
 async function sendFees(p: Proposal): Promise<Hex> {
@@ -41,6 +42,8 @@ export function PonsCard({ client, account }: { client: Client; account: string 
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [tax, setTax] = useState<Record<string, string>>({});
+  const [buyback, setBuyback] = useState<Record<string, boolean>>({});
 
   const read = useCallback(async () => {
     const r = await fetch(`/api/pons?account=${account}`, { cache: "no-store", headers: await viewHeaders(client).catch(() => ({}) as Record<string, string>) });
@@ -86,7 +89,9 @@ export function PonsCard({ client, account }: { client: Client; account: string 
     });
   const decide = (p: Proposal, yes: boolean) =>
     run(`${yes ? "a" : "d"}${p.id}`, async () => {
-      const j = (await signed(yes ? approveAction(p.id) : declineAction(p.id), { action: yes ? "approve" : "decline", id: p.id })) as { proposal?: Proposal };
+      const taxBps = Math.round(Number(tax[p.id] ?? "0") * 100);
+      const bb = !!buyback[p.id];
+      const j = (await signed(yes ? approveAction(p.id, taxBps, bb) : declineAction(p.id), { action: yes ? "approve" : "decline", id: p.id, taxBps, buyback: bb })) as { proposal?: Proposal };
       await read();
       if (yes) setNote(j.proposal?.status === "launched" ? `$${p.symbol} launched.` : `$${p.symbol} is launching. It shows here once it lands.`);
     });
@@ -109,16 +114,16 @@ export function PonsCard({ client, account }: { client: Client; account: string 
       }
       throw last instanceof Error ? last : new Error("That did not go through.");
     });
-  const setAgent = (a: AgentRow, perWeek: number) =>
+  const setAgent = (a: AgentRow, on: boolean) =>
     run(`g${a.id}`, async () => {
-      if (perWeek > 0 && !a.keyReady) await newGrant(client, a, "pons-grant");
+      if (on && !a.keyReady) await newGrant(client, a, "pons-grant");
       const at = Date.now();
-      const signature = await client.owner.signMessage({ message: ownerActionMessage(a.id, perWeek > 0 ? ponsAgentAction(perWeek) : PONS_STOP_ACTION, at) });
-      const r = await fetch(`/api/agents/one/${a.id}`, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "pons", on: perWeek > 0, perWeek, at, signature }) });
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(a.id, on ? PONS_ON_ACTION : PONS_STOP_ACTION, at) });
+      const r = await fetch(`/api/agents/one/${a.id}`, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "pons", on, at, signature }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(typeof j.error === "string" ? j.error : "That didn't work. Try again.");
       await read();
-      setNote(perWeek > 0 ? `${a.name} may propose up to ${perWeek} a week. Each one waits here for you.` : `${a.name} no longer proposes launches.`);
+      setNote(on ? `${a.name} may propose launches. Each one waits here for you.` : `${a.name} no longer proposes launches.`);
     });
 
   if (!s || !s.ready || s.signedOut) return null;
@@ -160,9 +165,13 @@ export function PonsCard({ client, account }: { client: Client; account: string 
                 {p.agentName} proposes {p.name} (${p.symbol})
               </p>
               <p className="acct-small">{p.why}</p>
-              <p className="acct-small">Paired with USDG, no creator tax, no buyback. Nomad buys none at launch.</p>
+              <p className="acct-small">Paired with USDG, so its creator fees come in USDG. Pons lets you add a creator tax of up to 10% and turn on buyback.</p>
+              <input className="acct-input" inputMode="decimal" placeholder="Creator tax, %" value={tax[p.id] ?? ""} onChange={(e) => setTax((x) => ({ ...x, [p.id]: e.target.value.trim() }))} aria-label="Creator tax in percent" />
+              <label className="acct-small">
+                <input type="checkbox" checked={!!buyback[p.id]} onChange={(e) => setBuyback((x) => ({ ...x, [p.id]: e.target.checked }))} /> Turn on buyback
+              </label>
               <div className="acct-between">
-                <button type="button" className="acct-secondary" onClick={() => decide(p, true)} disabled={!!busy}>
+                <button type="button" className="acct-secondary" onClick={() => decide(p, true)} disabled={!!busy || !taxOk(tax[p.id])}>
                   {busy === `a${p.id}` ? "Launching..." : "Approve launch"}
                 </button>
                 <button type="button" className="acct-quiet" onClick={() => decide(p, false)} disabled={!!busy}>
@@ -175,7 +184,7 @@ export function PonsCard({ client, account }: { client: Client; account: string 
           {done.map((p) => (
             <div className="pons-item" key={p.id}>
               <p className="acct-body">
-                ${p.symbol} by {p.agentName}: {p.status === "launched" ? "launched" : p.status === "launching" ? "launching" : p.status === "declined" ? "declined" : p.status === "lapsed" ? "lapsed" : "did not launch"}
+                ${p.symbol} by {p.agentName}: {p.status === "launched" ? "launched" : p.status === "launching" ? "launching" : p.status === "declined" ? "declined" : "did not launch"}
               </p>
               {p.status === "failed" && p.error && <p className="acct-small">{p.error}</p>}
               {p.status === "launched" && p.token && (
@@ -204,20 +213,16 @@ export function PonsCard({ client, account }: { client: Client; account: string 
             agents.map((a) => (
               <div className="acct-field" key={a.id}>
                 <span>{a.name}</span>
-                <select aria-label={`Launches ${a.name} may propose`} value={a.perWeek ?? 0} disabled={!!busy} onChange={(e) => setAgent(a, Number(e.target.value))}>
-                  <option value={0}>Proposes no launches</option>
-                  {PER_WEEK_OPTIONS.map((n) => (
-                    <option key={n} value={n}>
-                      Up to {n} a week
-                    </option>
-                  ))}
+                <select aria-label={`Whether ${a.name} may propose launches`} value={a.on ? "on" : "off"} disabled={!!busy} onChange={(e) => setAgent(a, e.target.value === "on")}>
+                  <option value="off">Proposes no launches</option>
+                  <option value="on">May propose launches</option>
                 </select>
               </div>
             ))
           ) : (
             <p className="acct-small">Create an agent with your own instructions to propose launches.</p>
           )}
-          <p className="acct-small">An agent may not buy its own token for 24 hours after launch. The first time, you also sign to let its wallet key claim its fees.</p>
+          <p className="acct-small">The first time, you also sign to let its wallet key claim its fees.</p>
 
           <button type="button" className="acct-quiet" onClick={disconnect} disabled={!!busy}>
             {busy === "disconnect" ? "Disconnecting..." : "Disconnect Pons"}

@@ -122,7 +122,7 @@ export default function CreateAgentDocs() {
       </p>
       <h2 id="pons">Pons launches</h2>
       <p>
-        An agent with its own instructions can propose launching a token on Pons: a name, a symbol and why it should exist. You allow it on your account page, up to 1 or 2 proposals a week, after pasting a Launch API key you made on ponsfamily.com with your own wallet. Nothing launches until you approve it there. Nomad then launches it with your key, paired with USDG, with no creator tax and no buyback; Pons pays the gas and the launch fee, and Nomad buys none of it at launch. The agent may not buy its own token for 24 hours.
+        An agent with its own instructions can propose launching a token on Pons: a name, a symbol and why it should exist. You allow it on your account page, after pasting a Launch API key you made on ponsfamily.com with your own wallet. Nothing launches until you approve it there. When you approve, you choose what Pons offers: a creator tax of up to 10% and buyback on or off. Nomad then launches it with your key, paired with USDG, and Pons pays the gas and the launch fee. Pons&apos; own limits apply, such as how many launches a wallet may make a day.
       </p>
       <p>
         Your Pons wallet receives each launch&apos;s creator fees. Send them to the agent from the same page (your wallet signs one call to Pons&apos; factory) and the agent claims them in USDG on its runs, into its own wallet, where they pay for its trades. Pons has not reviewed this integration, and a launched token can lose all its value.

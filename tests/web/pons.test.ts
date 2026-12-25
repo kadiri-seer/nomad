@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decodeFunctionData, getAddress, toFunctionSelector } from "viem";
 import { MemoryRedis } from "../../apps/web/lib/redis";
-import { checkToken, claimData, connectAction, ESCROW_ABI, FACTORY_ABI, feesToAgentData, KEY_RE, ponsMessage, PONS_PAIR, PROPOSAL_DAYS } from "../../apps/web/lib/pons/shared";
+import { checkToken, claimData, connectAction, ESCROW_ABI, FACTORY_ABI, feesToAgentData, KEY_RE, ponsMessage, PONS_PAIR, approveAction } from "../../apps/web/lib/pons/shared";
 import { ponsAccounts, PonsError, type LaunchBody, type PonsApi, type PonsLaunch } from "../../apps/web/lib/server/pons";
 import { grantUsesPons, sessionPermissions } from "../../apps/web/lib/agents/wallet";
 import { stepKind, stepVerb } from "../../apps/web/lib/live/shared";
@@ -64,13 +64,12 @@ describe("Pons proposals and launches", () => {
     expect(KEY_RE.test("sk_live_abcdefghijklmnop")).toBe(false);
   });
 
-  it("launches an approved proposal once, paired with USDG, with no tax, no buyback and the proposal as its key", async () => {
+  it("launches an approved proposal once, paired with USDG, with the creator's choices and the proposal as its key", async () => {
     const { pons, f, landed } = setup();
     await pons.link(OWNER, KEY);
     const p = await pons.propose(OWNER, AGENT, { name: "Night Owl", symbol: "owl", why: "Tracks late trading.", website: "https://example.com" });
     expect(p.status).toBe("waiting");
-    expect((await pons.recent(OWNER, AGENT.id)).waiting?.id).toBe(p.id);
-    const done = await pons.launch(OWNER, p, async () => "data:image/png;base64,AAAA", 10_000);
+    const done = await pons.launch(OWNER, p, async () => "data:image/png;base64,AAAA", { taxBps: 0, buyback: false }, 10_000);
     expect(done.status).toBe("launched");
     expect(done.token).toBe(getAddress(TOKEN));
     expect(f.sent.previews).toHaveLength(1);
@@ -83,14 +82,13 @@ describe("Pons proposals and launches", () => {
     await pons.refresh(OWNER, { ...done, status: "launching" });
     expect(landed).toEqual([p.id]);
     expect((await pons.launched(AGENT.id)).map((l) => l.symbol)).toEqual(["OWL"]);
-    expect((await pons.waitingToBuy(AGENT.id)).has(TOKEN.toLowerCase())).toBe(true);
   });
 
   it("does not launch what Pons refuses at preview", async () => {
     const { pons, f } = setup({ refuse: true });
     await pons.link(OWNER, KEY);
     const p = await pons.propose(OWNER, AGENT, { name: "Owl", symbol: "OWL", why: "x" });
-    await expect(pons.launch(OWNER, p, async () => "x", 10)).rejects.toMatchObject({ code: "name_blocked" });
+    await expect(pons.launch(OWNER, p, async () => "x", { taxBps: 0, buyback: false }, 10)).rejects.toMatchObject({ code: "name_blocked" });
     expect(f.sent.launches).toHaveLength(0);
   });
 
@@ -98,25 +96,28 @@ describe("Pons proposals and launches", () => {
     const { pons, landed } = setup({ land: "failed" });
     await pons.link(OWNER, KEY);
     const p = await pons.propose(OWNER, AGENT, { name: "Owl", symbol: "OWL", why: "x" });
-    const done = await pons.launch(OWNER, p, async () => "x", 10_000);
+    const done = await pons.launch(OWNER, p, async () => "x", { taxBps: 0, buyback: false }, 10_000);
     expect(done.status).toBe("failed");
     expect(done.error).toBe("it reverted");
     expect(landed).toEqual([]);
   });
 
-  it("lapses proposals left too long, counts a week, and lets its own token be bought again after 24 hours", async () => {
+  it("sends the creator tax and buyback the creator chose, and binds them to the signature", async () => {
+    const { pons, f } = setup();
+    await pons.link(OWNER, KEY);
+    const p = await pons.propose(OWNER, AGENT, { name: "Hawk", symbol: "HAWK", why: "y" });
+    const done = await pons.launch(OWNER, p, async () => "x", { taxBps: 250, buyback: true }, 10_000);
+    expect(f.sent.launches[0].body).toMatchObject({ creator_tax_bps: 250, buyback_enabled: true });
+    expect(done).toMatchObject({ taxBps: 250, buyback: true });
+    expect(approveAction(p.id, 250, true)).not.toBe(approveAction(p.id, 0, false));
+  });
+
+  it("keeps a proposal waiting until its creator decides", async () => {
     const { pons, t } = setup();
     await pons.link(OWNER, KEY);
-    const p = await pons.propose(OWNER, AGENT, { name: "Owl", symbol: "OWL", why: "x" });
-    t.now += PROPOSAL_DAYS * 86_400_000 + 1;
-    expect((await pons.proposals(OWNER))[0].status).toBe("lapsed");
-    expect((await pons.recent(OWNER, AGENT.id)).week).toBe(0);
-    const q = await pons.propose(OWNER, AGENT, { name: "Hawk", symbol: "HAWK", why: "y" });
-    expect((await pons.recent(OWNER, AGENT.id)).week).toBe(1);
-    await pons.launch(OWNER, q, async () => "x", 10_000);
-    t.now += 24 * 3_600_000 + 1;
-    expect((await pons.waitingToBuy(AGENT.id)).size).toBe(0);
-    expect(p.id).not.toBe(q.id);
+    await pons.propose(OWNER, AGENT, { name: "Owl", symbol: "OWL", why: "x" });
+    t.now += 30 * 86_400_000;
+    expect((await pons.proposals(OWNER))[0].status).toBe("waiting");
   });
 
   it("refuses a proposal without a reason", async () => {

@@ -228,8 +228,8 @@ export type AgentRecord = {
   pbAccount?: PbLimits;
   /** Shown on Nomad Live by its creator's choice (signed), which also lets others clone its setup. */
   live?: boolean;
-  /** Pons launches it may propose a week (each approved by its creator), when its creator turned that on. */
-  pons?: { perWeek: number };
+  /** Whether it may propose Pons launches (each approved by its creator). */
+  pons?: boolean;
   /** Its closed trades that had a recorded cost: how many, how many sold for more, and totals in micro-USD. */
   closed?: { n: number; wins: number; costMicros: string; outMicros: string };
   /**

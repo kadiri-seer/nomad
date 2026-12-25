@@ -13,7 +13,7 @@ export function ponsFor(env: { redis: RedisLike; secret: Hex; store: AgentStore 
     onLanded: async (p) => {
       await env.store.addMove(p.agentId, {
         at: Date.now(),
-        text: `Launched ${p.name} ($${p.symbol}) on Pons, paired with USDG, after its creator approved it. Pons paid the gas and the launch fee; Nomad bought none of it. It may not buy $${p.symbol} itself for 24 hours.`,
+        text: `Launched ${p.name} ($${p.symbol}) on Pons, paired with USDG, after its creator approved it (creator tax ${(p.taxBps ?? 0) / 100}%, buyback ${p.buyback ? "on" : "off"}). Pons paid the gas and the launch fee.`,
         ...(p.tx ? { tx: p.tx } : {})
       });
       await env.store.tally({ "pons:launches": 1 });

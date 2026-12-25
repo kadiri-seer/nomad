@@ -1,8 +1,8 @@
 /**
  * Pons, shared by the account page and the server. A creator makes a Launch API key on ponsfamily.com with their own
  * wallet and gives it to Nomad. One of their agents with its own instructions may then propose launching a token (a name,
- * a symbol and why), at most as many a week as they allow. Nothing launches until the creator approves it on their
- * account page; then Nomad launches it with their key, paired with USDG, and Pons pays the gas and the launch fee.
+ * a symbol and why). Nothing launches until the creator approves it on their account page, choosing the creator tax and
+ * buyback Pons offers; then Nomad launches it with their key, paired with USDG, and Pons pays the gas and the launch fee.
  * The creator can then send the launch's creator fees to the agent's wallet, which claims them as USDG for its trades.
  * Pons has not reviewed this integration.
  */
@@ -33,14 +33,8 @@ export const claimData = (): Hex => encodeFunctionData({ abi: ESCROW_ABI, functi
 export const NAME_MAX = 32;
 export const SYMBOL_MAX = 10;
 export const WHY_MAX = 400;
-/** Launches an agent may propose a week, as its creator sets it. */
-export const PER_WEEK_OPTIONS = [1, 2] as const;
-/** After its own launch, an agent may not buy that token for this long. */
-export const OWN_TOKEN_WAIT_H = 24;
-/** A proposal not approved within this long lapses. */
-export const PROPOSAL_DAYS = 3;
-/** Claims below this (0.05 USDG) wait until more fees build up, so gas does not eat them. */
-export const MIN_CLAIM_MICROS = 50_000n;
+/** The most creator tax Pons allows on a launch (10%). */
+export const TAX_MAX_BPS = 1000;
 
 const NAME_RE = /^[A-Za-z0-9]+( [A-Za-z0-9]+)*$/;
 const SYMBOL_RE = /^[A-Z0-9]+$/;
@@ -54,7 +48,7 @@ export function checkToken(name: unknown, symbol: unknown): { ok: true; name: st
   return { ok: true, name: n, symbol: s };
 }
 
-export type PonsStatus = "waiting" | "launching" | "launched" | "declined" | "failed" | "lapsed";
+export type PonsStatus = "waiting" | "launching" | "launched" | "declined" | "failed";
 export type PonsProposal = {
   id: string;
   agentId: string;
@@ -67,6 +61,9 @@ export type PonsProposal = {
   at: number;
   status: PonsStatus;
   decidedAt?: number;
+  /** What the creator chose when approving: Pons' creator tax (basis points) and buyback. */
+  taxBps?: number;
+  buyback?: boolean;
   launchId?: string;
   token?: Address;
   poolId?: Hex;
@@ -82,13 +79,13 @@ export type PonsAction = "view" | "disconnect" | `connect ${string}` | `approve 
 export const ponsMessage = (signer: string, action: PonsAction, at: number) => `Nomad: ${action} pons for ${signer.toLowerCase()} at ${at}`;
 /** Connecting binds the signature to the key itself, so a signature seen in transit cannot connect another key. */
 export const connectAction = (key: string): PonsAction => `connect ${keccak256(toHex(key.trim())).slice(0, 18)}`;
-export const approveAction = (id: string): PonsAction => `approve ${id}`;
+export const approveAction = (id: string, taxBps: number, buyback: boolean): PonsAction => `approve ${id} with ${taxBps} bps creator tax, buyback ${buyback ? "on" : "off"}`;
 export const declineAction = (id: string): PonsAction => `decline ${id}`;
 /** Recording that the creator sent one launch's fees to the agent, with the transaction that did it. */
 export const feesAction = (id: string, tx: string): PonsAction => `fees ${id} ${tx.toLowerCase()}`;
 
 /** The agent setting, signed with ownerActionMessage like its other settings. */
-export const ponsAgentAction = (perWeek: number) => `let it propose pons launches, up to ${perWeek} a week, each one approved by me`;
+export const PONS_ON_ACTION = "let it propose pons launches, each one approved by me";
 export const PONS_STOP_ACTION = "stop it proposing pons launches";
 
 export const KEY_RE = /^pons_live_[^\s"]{8,200}$/;
