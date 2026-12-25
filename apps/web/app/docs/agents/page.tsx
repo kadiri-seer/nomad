@@ -55,7 +55,7 @@ export default function CreateAgentDocs() {
 
       <h2>What an agent does</h2>
       <p>
-        <strong>Trader</strong> works like <Link href="/ai">Nomad AI</Link>. Each run it sells a token it holds once it is up {TAKE_PROFIT_PCT}%, down {STOP_LOSS_PCT}% or held {MAX_HOLD_HOURS} hours. Then it may buy one token, only if it passes every check below, after its AI looks the token and its project up and finds no red flag.
+        <strong>Trader</strong> works like <Link href="/ai">Nomad AI</Link>. Each run it sells a token it holds once it is up {TAKE_PROFIT_PCT}%, down {STOP_LOSS_PCT}% or held {MAX_HOLD_HOURS} hours. Then it may buy one token, only if it passes every check below, after its AI looks the token and its project up and grades it: no red flag or a mild concern can be bought, a serious red flag never is. It checks up to 5 tokens a run and holds when none can be bought. With no USDG in its wallet, it checks nothing.
       </p>
       <p>
         <strong>Researcher</strong> never trades. Each run it looks into projects and tokens on Robinhood Chain, following what you ask it to watch, and writes you a short report with where each fact came from.

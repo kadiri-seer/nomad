@@ -326,13 +326,26 @@ describe("asking Gemini", () => {
     expect((await runAgent(h.d, agent()))[0]).toMatch(/^Bought HOOKR.*second opinion from Gemini saw no red flag/);
     expect(h.charges).toEqual([]);
   });
-  it("a Trader moves past a token Gemini flags, and still acts: the mildest flagged token at half size", async () => {
-    const h = harness({ ai: ai("RED FLAG: yes\nAll volume in one hour.") });
+  it("a Trader buys a token whose only concern is mild, at full size, and says so", async () => {
+    const h = harness({ ai: ai("RED FLAG: mild\nAll volume in one hour.") });
     const lines = await runAgent(h.d, agent());
-    expect(lines[0]).toBe("Gemini saw a red flag in HOOKR: All volume in one hour. No other token is left to check this run.");
-    expect(lines[1]).toBe("Every token it checked had a red flag. HOOKR's was the mildest (All volume in one hour) and not a sign of a scam, so it acts anyway, at half size.");
-    expect(lines[2]).toMatch(/^Bought HOOKR with 0\.15 USDG.*Half size, as the mildest red flag\./);
+    expect(lines[0]).toMatch(/^Bought HOOKR with 0\.30 USDG.*A second opinion from Gemini saw only a mild concern \(All volume in one hour\)\./);
     expect(h.sent).toHaveLength(1);
+  });
+  it("a Trader never buys a token with a serious red flag: it holds and says why", async () => {
+    const h = harness({ ai: ai("RED FLAG: serious\nAll volume in one hour from one wallet.") });
+    const lines = await runAgent(h.d, agent());
+    expect(lines[0]).toBe("Gemini saw a serious red flag in HOOKR: All volume in one hour from one wallet. No other token is left to check this run.");
+    expect(lines[1]).toBe("Held: every token it checked had a serious red flag, so it bought nothing this run.");
+    expect(h.sent).toHaveLength(0);
+  });
+  it("a Trader with an empty wallet says so before checking anything", async () => {
+    let asked = 0;
+    const h = harness({ usdg: 0n, ai: { ...ai("RED FLAG: none\nFine."), ask: async () => (asked++, "RED FLAG: none\nFine.") } as RunnerDeps["ai"] });
+    const lines = await runAgent(h.d, agent());
+    expect(lines).toEqual(["Held: the wallet has 0.00 USDG, less than the smallest trade (0.10), so it checked nothing this run. Fund it from your account."]);
+    expect(asked).toBe(0);
+    expect(h.sent).toHaveLength(0);
   });
   it("an agent with its own instructions moves on to the next token when its choice fails a last check", async () => {
     // Its AI picks HOOKR, whose price impact is too high: in the same run it buys PONS instead of stopping.
@@ -505,7 +518,7 @@ describe("research, reports and memory", () => {
   it("a Trader never buys a token with a serious flag, and falls back to a plain second opinion when research does not answer", async () => {
     const h = harness({ ai: researching("RED FLAG: yes\nHEY lists an exploit on its contract yesterday.\nNOTE: avoid HOOKR").ai });
     const lines = await runAgent(h.d, agent());
-    expect(lines[0]).toBe("Gemini saw a red flag in HOOKR after research with HEY Research, Zolva: HEY lists an exploit on its contract yesterday. No other token is left to check this run.");
+    expect(lines[0]).toBe("Gemini saw a serious red flag in HOOKR after research with HEY Research, Zolva: HEY lists an exploit on its contract yesterday. No other token is left to check this run.");
     expect(lines[1]).toMatch(/serious red flag.*bought nothing this run/);
     expect(h.sent).toHaveLength(0);
     // The next run does not ask about it again, and still does not buy it.
