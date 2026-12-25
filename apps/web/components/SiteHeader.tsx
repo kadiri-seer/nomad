@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Logo } from "./Logo";
-import { XLink } from "./Social";
+import { X_HANDLE, X_URL, XIcon } from "./Social";
 import { ThemeToggle } from "./ThemeToggle";
 import { webOnly } from "@/lib/site";
 
@@ -16,14 +16,27 @@ const LINKS = [
   { href: webOnly("/bounties"), label: "Bounties" },
   { href: "/import", label: "Import" }
 ];
-const MORE = [
-  { href: "/ai", label: "Nomad AI" },
-  { href: "/docs", label: "Docs" },
-  { href: "/docs/adapters", label: "Platforms" },
-  { href: "/inspect", label: "Inspector" },
-  { href: "/docs/security", label: "Security" },
-  { href: "/app", label: "Local app" }
+/** Under More, in two groups: reading about Nomad, and tools for moving agents. */
+const MORE_GROUPS = [
+  {
+    title: "Learn",
+    links: [
+      { href: "/ai", label: "Nomad AI", note: "Our house agent, live" },
+      { href: "/docs", label: "Docs", note: "How agents and imports work" },
+      { href: "/docs/security", label: "Security", note: "Limits, keys and checks" }
+    ]
+  },
+  {
+    title: "Tools",
+    links: [
+      { href: "/docs/adapters", label: "Platforms", note: "Apps Nomad imports from" },
+      { href: "/inspect", label: "Inspector", note: "Look inside a package" },
+      { href: "/app", label: "Local app", note: "Move agents on your computer" }
+    ]
+  }
 ];
+/** The mobile menu shows the main links without Deploy: its button sits at the top. */
+const MOBILE_LINKS = LINKS.filter((l) => l.label !== "Deploy");
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
@@ -85,12 +98,23 @@ export function SiteHeader() {
               </svg>
             </button>
             <div id="nav-more-list" className="nav-more-list" data-open={more}>
-              {MORE.map((l) => (
-                <Link key={l.href} href={l.href} aria-current={pathname === l.href ? "page" : undefined}>
-                  {l.label}
-                </Link>
-              ))}
-              <XLink />
+              <div className="nav-more-groups">
+                {MORE_GROUPS.map((g) => (
+                  <div key={g.title} className="nav-more-group">
+                    <p className="nav-more-title">{g.title}</p>
+                    {g.links.map((l) => (
+                      <Link key={l.href} href={l.href} aria-current={pathname === l.href ? "page" : undefined} onClick={() => setMore(false)}>
+                        <span className="nav-more-label">{l.label}</span>
+                        <span className="nav-more-note">{l.note}</span>
+                      </Link>
+                    ))}
+                  </div>
+                ))}
+              </div>
+              <a className="nav-more-x" href={X_URL} target="_blank" rel="me noopener noreferrer">
+                <XIcon size={14} />
+                <span>Follow {X_HANDLE}</span>
+              </a>
             </div>
           </div>
           <Link href="/account" className="btn nav-cta">
@@ -113,24 +137,35 @@ export function SiteHeader() {
               <span>{account ? account : "With Google. No wallet app needed."}</span>
             </span>
           </Link>
-          {LINKS.map((l) => (
-            <Link key={l.href} href={l.href}>
+          <div className="mobile-actions">
+            <Link href="/account?create=1" className="btn btn-lime">
+              Deploy an Agent
+            </Link>
+            <Link href="/live" className="btn btn-quiet">
+              Watch Live
+            </Link>
+          </div>
+          {MOBILE_LINKS.map((l) => (
+            <Link key={l.href} href={l.href} className="mobile-main" aria-current={pathname === l.href ? "page" : undefined}>
               {l.label}
             </Link>
           ))}
-          <p className="mobile-menu-label">More</p>
-          {MORE.map((l) => (
-            <Link key={l.href} href={l.href} className="mobile-menu-small">
-              {l.label}
-            </Link>
-          ))}
-          <XLink className="mobile-menu-small" />
-          <Link href="/account?create=1" className="btn btn-lime">
-            Deploy an Agent
-          </Link>
-          <Link href="/live" className="btn">
-            Watch Live Agents
-          </Link>
+          <div className="mobile-groups">
+            {MORE_GROUPS.map((g) => (
+              <div key={g.title}>
+                <p className="mobile-menu-label">{g.title}</p>
+                {g.links.map((l) => (
+                  <Link key={l.href} href={l.href} className="mobile-menu-small">
+                    {l.label}
+                  </Link>
+                ))}
+              </div>
+            ))}
+          </div>
+          <a className="mobile-x" href={X_URL} target="_blank" rel="me noopener noreferrer">
+            <XIcon size={14} />
+            <span>Follow {X_HANDLE}</span>
+          </a>
         </nav>
       </div>
     </header>
