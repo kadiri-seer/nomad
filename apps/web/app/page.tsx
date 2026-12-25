@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { LiveArena } from "@/components/LiveArena";
+import { LatestRun } from "@/components/LiveArena";
 import { ProofTotals } from "@/components/ProofTotals";
 import { SiteFooter } from "@/components/SiteFooter";
 import { StackGrid } from "@/components/StackGrid";
@@ -21,21 +21,24 @@ const DEPLOY = [
 export default function Home() {
   return (
     <>
-      <main id="main">
+      <main id="main" className="home-main">
         <section className="hero">
           <div className="hero-panel on-blue">
             <div className="wrap home-hero">
-              <h1>Autonomous Agents with Guardrails</h1>
-              <p className="lede">Deploy AI agents that trade, research, pay, and earn across 35+ apps and markets, inside hard spending limits you control.</p>
-              <div className="hero-actions">
-                <Link href="/account?create=1" className="btn btn-lime">
-                  Deploy an Agent
-                </Link>
-                <Link href="/live" className="btn btn-ghost">
-                  Watch Live Agents
-                </Link>
+              <div>
+                <h1>Autonomous Agents with Guardrails</h1>
+                <p className="lede">Deploy AI agents that trade, research, pay, and earn across 35+ apps and markets, inside hard spending limits you control.</p>
+                <div className="hero-actions">
+                  <Link href="/account?create=1" className="btn btn-lime">
+                    Deploy an Agent
+                  </Link>
+                  <Link href="/live" className="btn btn-ghost">
+                    Watch Live Agents
+                  </Link>
+                </div>
+                <p className="home-fee">$5 in $NOMAD to deploy, $1 of it burned.</p>
               </div>
-              <p className="home-fee">$5 in $NOMAD to deploy, $1 of it burned.</p>
+              <LatestRun />
             </div>
           </div>
         </section>
@@ -80,22 +83,7 @@ export default function Home() {
                 Grouped by what each part does inside a Nomad agent. Each step on <Link href="/live">Live</Link> is credited to the service that did it.
               </p>
             </div>
-            <StackGrid />
-          </div>
-        </section>
-
-        <section className="section" id="live">
-          <div className="wrap">
-            <div className="section-head">
-              <div>
-                <p className="label">Live now</p>
-                <h2 style={{ marginTop: 12 }}>The latest agent runs.</h2>
-              </div>
-              <p>
-                <Link href="/live">See the scoreboard and every run</Link>, then clone the agent you like.
-              </p>
-            </div>
-            <LiveArena preview={3} />
+            <StackGrid compact groups={["safety", "rails", "venues"]} />
           </div>
         </section>
 
@@ -130,27 +118,6 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="section" id="import">
-          <div className="wrap split">
-            <div>
-              <p className="label">Import</p>
-              <h2 style={{ marginTop: 12 }}>Already built an agent?</h2>
-              <p className="lede" style={{ marginTop: 18 }}>
-                Already built an agent in Claude Code, Cursor, or OpenClaw? Import it into Nomad to give it live market rails, the integrated stack, and hard spend limits.
-              </p>
-              <Link href="/import" className="btn btn-quiet" style={{ marginTop: 24 }}>
-                Import an agent
-              </Link>
-            </div>
-            <ul className="marks">
-              <li>Its instructions, memory, skills and tools come with it.</li>
-              <li>You see what transfers before anything moves.</li>
-              <li>Secrets are found and removed first.</li>
-              <li>Then deploy it with limits of your own.</li>
-            </ul>
-          </div>
-        </section>
-
         <section style={{ padding: "64px 0" }}>
           <div className="wrap">
             <div className="cta-band">
@@ -164,6 +131,9 @@ export default function Home() {
                 </Link>
               </div>
             </div>
+            <p className="home-import">
+              Already built an agent in Claude Code, Cursor, OpenClaw, Codex, Windsurf or Cline? <Link href="/import">Import it into Nomad</Link> to give it live rails and hard spend limits.
+            </p>
           </div>
         </section>
       </main>

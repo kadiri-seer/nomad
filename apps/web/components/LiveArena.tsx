@@ -213,3 +213,72 @@ export function LiveArena({ preview = 0 }: { preview?: number }) {
     </div>
   );
 }
+
+/** The newest agent run, for the homepage hero: who ran, what it checked, what it did, where a limit held. */
+export function LatestRun() {
+  const [run, setRun] = useState<LiveRun | null | undefined>(undefined);
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      fetch("/api/live?part=runs", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : Promise.reject()))
+        .then((j: { runs: LiveRun[]; at: number }) => {
+          if (!alive) return;
+          setRun(j.runs.find((r) => r.steps.length > 0 && r.lines.length > 0) ?? j.runs[0] ?? null);
+          setAt(j.at);
+        })
+        .catch(() => alive && setRun(null));
+    load();
+    const i = setInterval(load, REFRESH_MS);
+    return () => {
+      alive = false;
+      clearInterval(i);
+    };
+  }, []);
+  return (
+    <div className="hero-run" aria-live="polite">
+      <div className="hero-run-top">
+        <span className="hero-run-dot" aria-hidden="true" />
+        <span>Live agent run</span>
+        <Link href="/live">See all</Link>
+      </div>
+      {run === undefined ? (
+        <p className="muted">Loading the latest run...</p>
+      ) : run === null ? (
+        <p className="muted">
+          The latest runs are on <Link href="/live">Live Agents</Link>.
+        </p>
+      ) : (
+        <>
+          <div className="live-run-head">
+            <strong>{run.agent}</strong>
+            {run.house && <span className="live-house">Nomad house agent</span>}
+            <span className="muted">{ago(run.at, at || Date.now())}</span>
+          </div>
+          {steps(run).length > 0 && (
+            <p className="live-steps">
+              {steps(run)
+                .slice(0, 6)
+                .map((s, i) => (
+                  <Step key={i} s={s} />
+                ))}
+            </p>
+          )}
+          <ul className="live-lines">
+            {run.lines.slice(0, 3).map((l, i) => (
+              <li key={i}>{l}</li>
+            ))}
+          </ul>
+          {run.txs[0] && (
+            <p className="live-txs">
+              <a className="mono" href={txUrl(run.txs[0])} target="_blank" rel="noopener noreferrer">
+                {short(run.txs[0])}
+              </a>
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

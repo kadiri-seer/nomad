@@ -44,39 +44,35 @@ export function ProofTotals({ showServices = true, link = true }: { showServices
           <strong>{n(t?.activeAgents)}</strong>
         </div>
         <div>
-          <span className="proof-k">Actions</span>
-          <strong>{n(t?.actions)}</strong>
-        </div>
-        <div>
           <span className="proof-k">Trades</span>
           <strong>{n(t?.trades)}</strong>
         </div>
         <div>
-          <span className="proof-k">Checks</span>
+          <span className="proof-k">Checks run</span>
           <strong>{n(t?.checks)}</strong>
-        </div>
-        <div>
-          <span className="proof-k">Limits held</span>
-          <strong>{n(t?.blocked)}</strong>
-        </div>
-        <div>
-          <span className="proof-k">$NOMAD spent on agents</span>
-          <strong>{nomad(spentShown)}</strong>
         </div>
         <div>
           <span className="proof-k">$NOMAD burned</span>
           <strong>{nomad(t ? t.nomad.burned : undefined)}</strong>
         </div>
       </div>
-      {showServices && t && t.byService.length > 0 && (
-        <p className="proof-services">
-          {t.byService.slice(0, 14).map((s) => (
+      <p className="proof-services">
+        <span>
+          Actions <b>{n(t?.actions)}</b>
+        </span>
+        <span>
+          Limits held <b>{n(t?.blocked)}</b>
+        </span>
+        <span>
+          $NOMAD spent on agents <b>{nomad(spentShown)}</b>
+        </span>
+        {showServices &&
+          t?.byService.slice(0, 8).map((s) => (
             <span key={s.service}>
               {s.service} <b>{s.count.toLocaleString("en-US")}</b>
             </span>
           ))}
-        </p>
-      )}
+      </p>
       <p className="muted proof-note">
         {failed ? "The live totals didn't load just now. Trying again in a minute." : since ? `Counted from every hosted agent run since ${since}, and $NOMAD read from Robinhood Chain.` : "Counted from every hosted agent run, and $NOMAD read from Robinhood Chain."}
         {link && (

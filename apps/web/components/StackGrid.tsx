@@ -1,10 +1,11 @@
-import { STACK } from "@/lib/live/shared";
+import { STACK, type StackGroupId } from "@/lib/live/shared";
 
 /** The integrated stack, grouped by what each part does inside a Nomad agent. */
-export function StackGrid({ compact = false }: { compact?: boolean }) {
+export function StackGrid({ compact = false, groups }: { compact?: boolean; groups?: StackGroupId[] }) {
+  const shown = groups ? STACK.filter((g) => groups.includes(g.id)) : STACK;
   return (
-    <div className={`stack-grid${compact ? " stack-compact" : ""}`}>
-      {STACK.map((g) => (
+    <div className={`stack-grid${compact ? " stack-compact" : ""}`} style={{ gridTemplateColumns: `repeat(${shown.length}, minmax(0, 1fr))` }}>
+      {shown.map((g) => (
         <section key={g.id} className="stack-group" aria-labelledby={`stack-${g.id}`}>
           <h3 id={`stack-${g.id}`}>{g.title}</h3>
           <p className="stack-does">{g.does}</p>
