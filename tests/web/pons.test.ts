@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decodeFunctionData, getAddress, toFunctionSelector } from "viem";
 import { MemoryRedis } from "../../apps/web/lib/redis";
-import { checkToken, claimData, connectAction, ESCROW_ABI, FACTORY_ABI, feesToAgentData, KEY_RE, ponsMessage, PONS_PAIR, approveAction } from "../../apps/web/lib/pons/shared";
+import { checkToken, claimData, connectAction, ESCROW_ABI, FACTORY_ABI, feesToAgentData, KEY_RE, ponsMessage, PONS_PAIR, approveAction, backAction, feesAction } from "../../apps/web/lib/pons/shared";
 import { ponsAccounts, PonsError, type LaunchBody, type PonsApi, type PonsLaunch } from "../../apps/web/lib/server/pons";
 import { grantUsesPons, sessionPermissions } from "../../apps/web/lib/agents/wallet";
 import { stepKind, stepVerb } from "../../apps/web/lib/live/shared";
@@ -142,6 +142,10 @@ describe("Pons calls and permissions", () => {
     expect((p[0].data as { functions: string[] }).functions).toEqual([toFunctionSelector("claimToken(address)")]);
     expect(grantUsesPons(`0x00${"bb7cfc31ce0f041d8c63c6a21d8c1076e29ee95c"}00`)).toBe(true);
     expect(grantUsesPons("0x00")).toBe(false);
+  });
+
+  it("keeps sending fees to the agent and back as different signed actions", () => {
+    expect(backAction("pp_abcdefghij")).not.toBe(feesAction("pp_abcdefghij", `0x${"11".repeat(32)}`));
   });
 
   it("binds a key connection to the key itself", () => {

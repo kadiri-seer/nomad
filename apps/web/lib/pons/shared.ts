@@ -71,11 +71,13 @@ export type PonsProposal = {
   error?: string;
   /** Set once the creator's Pons wallet sent this launch's fees to the agent (checked on chain). */
   feesToAgent?: Hex;
+  /** The Pons wallet that sent them, where "send them back" returns them. */
+  feesFrom?: Address;
 };
 
 // ---- What the creator signs ----------------------------------------------------------------------------------------
 
-export type PonsAction = "view" | "disconnect" | `connect ${string}` | `approve ${string}` | `decline ${string}` | `fees ${string}`;
+export type PonsAction = "view" | "disconnect" | `connect ${string}` | `approve ${string}` | `decline ${string}` | `fees ${string}` | `back ${string}`;
 export const ponsMessage = (signer: string, action: PonsAction, at: number) => `Nomad: ${action} pons for ${signer.toLowerCase()} at ${at}`;
 /** Connecting binds the signature to the key itself, so a signature seen in transit cannot connect another key. */
 export const connectAction = (key: string): PonsAction => `connect ${keccak256(toHex(key.trim())).slice(0, 18)}`;
@@ -83,6 +85,9 @@ export const approveAction = (id: string, taxBps: number, buyback: boolean): Pon
 export const declineAction = (id: string): PonsAction => `decline ${id}`;
 /** Recording that the creator sent one launch's fees to the agent, with the transaction that did it. */
 export const feesAction = (id: string, tx: string): PonsAction => `fees ${id} ${tx.toLowerCase()}`;
+
+/** Recording that the creator sent one launch's fees back from the agent to their Pons wallet. */
+export const backAction = (id: string): PonsAction => `back ${id}`;
 
 /** The agent setting, signed with ownerActionMessage like its other settings. */
 export const PONS_ON_ACTION = "let it propose pons launches, each one approved by me";

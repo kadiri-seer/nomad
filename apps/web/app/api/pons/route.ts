@@ -13,7 +13,7 @@ import { grantUsesPons } from "@/lib/agents/wallet";
 import { PonsError, PonsNotLinked } from "@/lib/server/pons";
 import { ponsFor, ponsOn } from "@/lib/server/pons-env";
 import { ponsLogo } from "@/lib/server/pons-logo";
-import { approveAction, connectAction, declineAction, TAX_MAX_BPS, ESCROW_ABI, feesAction, feesToAgentData, HOOK_ABI, KEY_RE, PONS_ESCROW, PONS_FACTORY, PONS_HOOK, PONS_PAIR, PROPOSAL_ID, ponsMessage, type PonsAction, type PonsProposal } from "@/lib/pons/shared";
+import { approveAction, backAction, connectAction, declineAction, TAX_MAX_BPS, ESCROW_ABI, feesAction, feesToAgentData, HOOK_ABI, KEY_RE, PONS_ESCROW, PONS_FACTORY, PONS_HOOK, PONS_PAIR, PROPOSAL_ID, ponsMessage, type PonsAction, type PonsProposal } from "@/lib/pons/shared";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -79,6 +79,7 @@ export async function POST(req: Request) {
   else if (b.action === "approve" && id) action = approveAction(id, taxBps, buyback);
   else if (b.action === "decline" && id) action = declineAction(id);
   else if (b.action === "fees" && id && tx) action = feesAction(id, tx);
+  else if (b.action === "back" && id) action = backAction(id);
   if (!action) return json({ error: "Unknown request." }, 400);
   if (typeof b.signer !== "string" || !isAddress(b.signer, { strict: false })) return json({ error: "signer is not an address." }, 400);
   const at = Number(b.at);
@@ -145,13 +146,26 @@ export async function POST(req: Request) {
     }
   }
 
-  // The creator's Pons wallet sent this launch's fees to the agent: checked on chain before it is recorded.
   if (p.status !== "launched" || !p.token) return json({ error: "That token has not launched yet." }, 409);
+
+  // The creator sent this launch's fees back from the agent's wallet: recorded once the chain shows it.
+  if (b.action === "back") {
+    const f = await feesOf(p);
+    if (!f?.recipient) return json({ error: "Pons could not be read just now. Try again." }, 503);
+    if (f.toAgent) return json({ error: "Its fees still go to the agent." }, 409);
+    delete p.feesToAgent;
+    await pons.save(p);
+    await env.store.addMove(p.agentId, { at: Date.now(), text: `Its creator took $${p.symbol}'s Pons creator fees back to their own wallet.` });
+    return json({ proposal: { ...p, fees: f } });
+  }
+
+  // The creator's Pons wallet sent this launch's fees to the agent: checked on chain before it is recorded.
   const c = serverClient();
   const [t, r] = await Promise.all([c.getTransaction({ hash: tx! }).catch(() => null), c.getTransactionReceipt({ hash: tx! }).catch(() => null)]);
   if (!t || !r) return json({ error: "That transaction is not on Robinhood Chain yet. Try again in a few seconds." }, 404);
   if (r.status !== "success" || t.to?.toLowerCase() !== PONS_FACTORY.toLowerCase() || t.input.toLowerCase() !== feesToAgentData(p.token, p.agentAccount).toLowerCase()) return json({ error: "That transaction did not send this token's fees to the agent." }, 400);
   p.feesToAgent = tx!;
+  p.feesFrom = getAddress(t.from);
   await pons.save(p);
   await env.store.addMove(p.agentId, { at: Date.now(), text: `Its creator sent $${p.symbol}'s Pons creator fees to its wallet. Nomad claims them for it in USDG each run.`, tx: tx! });
   return json({ proposal: { ...p, fees: await feesOf(p) } });

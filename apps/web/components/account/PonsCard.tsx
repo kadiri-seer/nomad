@@ -8,7 +8,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { Address, Hex } from "viem";
 import { ownerActionMessage } from "@/lib/agents/shared";
 import { EXPLORER } from "@/lib/token";
-import { approveAction, connectAction, declineAction, feesAction, feesToAgentData, PONS_FACTORY, PONS_KEYS_PAGE, PONS_ON_ACTION, PONS_STOP_ACTION, ponsMessage, TAX_MAX_BPS, type PonsAction, type PonsProposal } from "@/lib/pons/shared";
+import { accountClient, send } from "@/lib/accounts/client";
+import { approveAction, backAction, claimData, connectAction, declineAction, feesAction, feesToAgentData, PONS_ESCROW, PONS_FACTORY, PONS_KEYS_PAGE, PONS_ON_ACTION, PONS_STOP_ACTION, ponsMessage, TAX_MAX_BPS, type PonsAction, type PonsProposal } from "@/lib/pons/shared";
 import { newGrant } from "./MyAgents";
 import type { Client } from "./types";
 import { viewHeaders } from "./viewHeaders";
@@ -114,6 +115,22 @@ export function PonsCard({ client, account }: { client: Client; account: string 
       }
       throw last instanceof Error ? last : new Error("That did not go through.");
     });
+  /**
+   * Sends one launch's fees back to the Pons wallet that sent them, from the agent's wallet (yours, signed here). Fees
+   * already waiting are claimed into the agent's wallet first, since credited fees stay with the old recipient.
+   */
+  const back = (p: Proposal) =>
+    run(`b${p.id}`, async () => {
+      const a = (s?.agents ?? []).find((x) => x.id === p.agentId);
+      if (!a || !p.token || !p.feesFrom) throw new Error("This launch can't be sent back from here.");
+      const via = await accountClient(client.owner, BigInt(a.salt), client.getToken);
+      if (via.account.address.toLowerCase() !== a.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
+      const owed = BigInt(p.fees?.agentOwedMicros ?? "0");
+      await send(via, [...(owed > 0n ? [{ to: PONS_ESCROW, data: claimData() }] : []), { to: PONS_FACTORY, data: feesToAgentData(p.token, p.feesFrom) }]);
+      await signed(backAction(p.id), { action: "back", id: p.id });
+      await read();
+      setNote(`$${p.symbol}'s creator fees go to your Pons wallet again.${owed > 0n ? " What was waiting went to the agent's wallet first: take it with Withdraw on its card." : ""}`);
+    });
   const setAgent = (a: AgentRow, on: boolean) =>
     run(`g${a.id}`, async () => {
       if (on && !a.keyReady) await newGrant(client, a, "pons-grant");
@@ -195,7 +212,14 @@ export function PonsCard({ client, account }: { client: Client; account: string 
                     </a>
                   </p>
                   {p.fees?.toAgent ? (
-                    <p className="acct-small">Its creator fees go to {p.agentName}. Waiting to claim: {usdg(p.fees.agentOwedMicros)} USDG.</p>
+                    <>
+                      <p className="acct-small">Its creator fees go to {p.agentName}. Waiting to claim: {usdg(p.fees.agentOwedMicros)} USDG.</p>
+                      {p.feesFrom && (
+                        <button type="button" className="acct-quiet" onClick={() => back(p)} disabled={!!busy}>
+                          {busy === `b${p.id}` ? "Sending back..." : "Send its fees back to you"}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <>
                       <button type="button" className="acct-quiet" onClick={() => fees(p)} disabled={!!busy}>

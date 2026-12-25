@@ -22,6 +22,12 @@ Your Pons wallet receives each launch's creator fees (in USDG). On the account p
 
 From then on, each run the agent claims what it has in Pons' fee escrow (`0xBb7CfC31ce0f041D8C63C6A21d8C1076e29EE95C`) with `claimToken(USDG)`, into its own wallet, whenever any is waiting. Its wallet key can call only that function on the escrow, which pays only the caller.
 
+## Taking the fees back
+
+The agent's wallet is yours: Withdraw on its card moves everything in it, claimed fees included, back to your Nomad account.
+
+To stop a launch's fees going to the agent, use "Send its fees back to you" on the Pons card. Your signature makes the agent's wallet claim what is waiting (into the agent's wallet, where you can withdraw it) and then send the launch's fees back to the Pons wallet that sent them.
+
 ## Limits
 
 - Launched tokens can lose all their value. Nothing here is advice.
