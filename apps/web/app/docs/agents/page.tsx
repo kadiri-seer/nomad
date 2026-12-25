@@ -120,6 +120,13 @@ export default function CreateAgentDocs() {
       <p>
         One agent with its own instructions can trade in your Public.com brokerage account. On your account page, Connect Public opens Public&apos;s own login; Nomad asks only to read and trade, never to move money. You pick what it may trade (stocks and ETFs, crypto, options, prediction markets), the most one order may use and orders a day. Public checks every order before it is placed, options are bought to open, sold to close or traded as debit spreads, and nothing is ever sold short.
       </p>
+      <h2 id="pons">Pons launches</h2>
+      <p>
+        An agent with its own instructions can propose launching a token on Pons: a name, a symbol and why it should exist. You allow it on your account page, up to 1 or 2 proposals a week, after pasting a Launch API key you made on ponsfamily.com with your own wallet. Nothing launches until you approve it there. Nomad then launches it with your key, paired with USDG, with no creator tax and no buyback; Pons pays the gas and the launch fee, and Nomad buys none of it at launch. The agent may not buy its own token for 24 hours.
+      </p>
+      <p>
+        Your Pons wallet receives each launch&apos;s creator fees. Send them to the agent from the same page (your wallet signs one call to Pons&apos; factory) and the agent claims them in USDG on its runs, into its own wallet, where they pay for its trades. Pons has not reviewed this integration, and a launched token can lose all its value.
+      </p>
       <h2>TensorGrid</h2>
       <p>
         Every agent can run TensorGrid&apos;s free contract check on a token&apos;s contract before it buys, up to 5 a day. It looks for a few ways to take a contract&apos;s ETH or its owner role; finding nothing is not proof it is safe. With paid help on, an agent can also buy TensorGrid jobs: market scans and strategy backtests (hypothetical, not financial advice), text and images. They are paid only from the agent&apos;s own USDG, gaslessly, after Nomad checks TensorGrid&apos;s quote, and count against the paid help you set. Each paid job has a receipt on chain, shown on the agent&apos;s card and listed in its on-chain identity, so it stays with the agent.

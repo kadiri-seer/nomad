@@ -15,7 +15,7 @@ import { receiptCheckUrl } from "@/lib/tensorgrid/shared";
 import { BOND_TOPUP_USD, REWARD_MAX_ZENI, tokyoAction, type TokyoRecord } from "@/lib/tokyo/shared";
 import { RAETO_MODELS, raetoAiAction } from "@/lib/raeto/shared";
 import { BureauLine } from "../BureauLine";
-import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, tokyoGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
+import { DEFAULT_RESEARCH, DEFAULT_STOCKS, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, hiresAction, type HireLimits, limitsAction, MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, ownerActionMessage, payGrantAction, ponsGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, tokyoGrantAction, everyLabel, runEveryOptions, viewMessage, type Move, type Position } from "@/lib/agents/shared";
 import { grantSession } from "@/lib/agents/wallet";
 import { hostedEnterMessage } from "@/lib/bounties/shared";
 import { OutsideEnter } from "./BountyOutside";
@@ -622,7 +622,7 @@ function IdleCashEditor({ client, agent, onChanged }: { client: Client; agent: A
  * A new grant for the agent's runner key (signing for Stoa payments, and Longbow for idle cash and borrowing), signed
  * by its creator. It replaces the old one at the runner's next operation.
  */
-async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | "longbow-grant" | "passport-grant" | "tokyo-grant"): Promise<Partial<AgentView>> {
+export async function newGrant(client: Client, agent: Pick<AgentView, "id" | "salt" | "account">, action: "pay-grant" | "longbow-grant" | "passport-grant" | "tokyo-grant" | "pons-grant"): Promise<Partial<AgentView>> {
   const sr = await fetch(`/api/agents/session?signer=${client.signer}&salt=${agent.salt}`, { cache: "no-store" });
   const sj = (await sr.json()) as { account?: Address; sessionAddress?: Address; error?: string };
   if (!sr.ok || !sj.account || !sj.sessionAddress) throw new Error(sj.error ?? "Agents are not switched on yet.");
@@ -631,7 +631,7 @@ async function newGrant(client: Client, agent: AgentView, action: "pay-grant" | 
   if (via.account.address.toLowerCase() !== agent.account.toLowerCase()) throw new Error("This agent's wallet is not yours.");
   const grant = await grantSession(via.account, sj.sessionAddress);
   const at = Date.now();
-  const label = action === "tokyo-grant" ? tokyoGrantAction(grant.deferredAction) : action === "longbow-grant" ? longbowGrantAction(grant.deferredAction) : action === "passport-grant" ? passportGrantAction(grant.deferredAction) : payGrantAction(grant.deferredAction);
+  const label = action === "pons-grant" ? ponsGrantAction(grant.deferredAction) : action === "tokyo-grant" ? tokyoGrantAction(grant.deferredAction) : action === "longbow-grant" ? longbowGrantAction(grant.deferredAction) : action === "passport-grant" ? passportGrantAction(grant.deferredAction) : payGrantAction(grant.deferredAction);
   const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, label, at) });
   const r = await fetch(`/api/agents/one/${agent.id}`, {
     method: "POST",

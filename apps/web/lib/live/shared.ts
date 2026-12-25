@@ -32,6 +32,7 @@ export const STACK: StackGroup[] = [
       { name: "BrainChain", does: "Verified AI work, settled on chain" },
       { name: "Priors", does: "Agent track records and credit history" },
       { name: "Tokyo Futuro", does: "Jobs agents take and get paid for" },
+      { name: "Pons", does: "Tokens agents propose and creators approve, with fees that fund the agent" },
       { name: "Toll (x402)", does: "Pay-per-call payments for agent services", soon: true }
     ]
   },
@@ -70,7 +71,7 @@ export const STACK_NAMES = [...new Set(STACK.flatMap((g) => g.items.filter((i) =
 
 // ---- Attributing a step -----------------------------------------------------------------------------------------
 
-export type StepKind = "check" | "memory" | "payment" | "trade" | "research" | "blocked";
+export type StepKind = "check" | "memory" | "payment" | "trade" | "research" | "launch" | "earn" | "blocked";
 
 const KIND_OF: Record<string, StepKind> = {
   stoa: "check",
@@ -102,6 +103,7 @@ export function stepKind(service: string, tool: string, blocked?: string): StepK
   if (blocked) return "blocked";
   const s = service.toLowerCase().replace(/\s*\(.*\)$/, "");
   const k = KIND_OF[s];
+  if (s === "pons") return /claim/.test(tool) ? "earn" : /propose|launch/.test(tool) ? "launch" : "research";
   if (k === "trade") return ORDER_TOOL.test(tool.toLowerCase()) ? "trade" : "research";
   if (k === "check" && s === "stoa" && /buy_service/.test(tool)) return "payment";
   return k ?? "research";
@@ -110,7 +112,7 @@ export function stepKind(service: string, tool: string, blocked?: string): StepK
 /** The word a feed uses for a step that went through, by kind ("Stoa passed", "Memoria saved"). */
 export function stepVerb(kind: StepKind, ok: boolean): string {
   if (!ok) return "did not answer";
-  return { check: "checked", memory: "saved", payment: "paid", trade: "traded", research: "read", blocked: "blocked" }[kind];
+  return { check: "checked", memory: "saved", payment: "paid", trade: "traded", research: "read", launch: "launch proposed", earn: "fees claimed", blocked: "blocked" }[kind];
 }
 
 // ---- Feed and scoreboard -----------------------------------------------------------------------------------------
@@ -146,6 +148,9 @@ export type LiveTotals = {
   checks: number;
   memories: number;
   payments: number;
+  /** Tokens agents launched on Pons (each approved by its creator), and the USDG creator fees agents claimed. */
+  ponsLaunches?: number;
+  ponsFeesUsd?: number;
   nomad: { spentOnAgents: number | null; burned: number | null };
 };
 export type LiveSnapshot = { agents: LiveAgent[]; runs: LiveRun[]; totals: LiveTotals; nomadAi: { moves: string[]; services: string[] } | null; at: number };

@@ -12,6 +12,7 @@ import { PUBLIC_RPC, STOA_ROUTER } from "../accounts/chain";
 import { LONGBOW_USDG_VAULT, MORPHO, MORPHO_ABI, VAULT_ABI } from "../longbow/shared";
 import { IDENTITY_REGISTRY, REGISTRY_FUNCTIONS } from "../erc8004/shared";
 import { JOB_BOARD } from "../tokyo/shared";
+import { PONS_ESCROW } from "../pons/shared";
 import { robinhood } from "../accounts/client";
 
 /** A stand-in owner that knows only its address: enough to work out an account's address and how to deploy it. */
@@ -43,7 +44,7 @@ export const grantUsesLongbow = (deferredAction: string) => {
   return da.includes(LONGBOW_USDG_VAULT.slice(2).toLowerCase()) && da.includes(MORPHO.slice(2).toLowerCase());
 };
 
-/** The runner key's permissions: approve any token, Stoa's swap, Longbow's vault and Morpho Blue, the ERC-8004 registry and Tokyo's job board. */
+/** The runner key's permissions: approve any token, Stoa's swap, Longbow's vault and Morpho Blue, the ERC-8004 registry, Tokyo's job board and claiming Pons fees. */
 export const sessionPermissions = () => [
   { type: PermissionType.FUNCTIONS_ON_ALL_CONTRACTS, data: { functions: [SESSION_FUNCTIONS.approve] } },
   { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: STOA_ROUTER, functions: [SESSION_FUNCTIONS.stoaSwap] } },
@@ -51,8 +52,13 @@ export const sessionPermissions = () => [
   { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: MORPHO, functions: LONGBOW_FUNCTIONS.morpho } },
   { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: IDENTITY_REGISTRY, functions: REGISTRY_FUNCTIONS } },
   // Tokyo Futuro's job board: accept, deliver and claim a job (what it is sent is checked in lib/server/tokyo.ts).
-  { type: PermissionType.CONTRACT_ACCESS, data: { address: JOB_BOARD } }
+  { type: PermissionType.CONTRACT_ACCESS, data: { address: JOB_BOARD } },
+  // Pons' fee escrow: claiming the agent's own creator fees in USDG (claimToken pays only the caller).
+  { type: PermissionType.FUNCTIONS_ON_CONTRACT, data: { address: PONS_ESCROW, functions: [SESSION_FUNCTIONS.ponsClaim] } }
 ];
+
+/** Whether a grant lets the key claim the agent's Pons creator fees (Pons' fee escrow appears in it). */
+export const grantUsesPons = (deferredAction: string) => deferredAction.toLowerCase().includes(PONS_ESCROW.slice(2).toLowerCase());
 
 /** Whether a grant lets the key work Tokyo Futuro's job board (the board appears in it). */
 export const grantUsesTokyo = (deferredAction: string) => deferredAction.toLowerCase().includes(JOB_BOARD.slice(2).toLowerCase());
@@ -63,7 +69,8 @@ export const grantUsesRegistry = (deferredAction: string) => deferredAction.toLo
 /** What the runner's key may do on an agent wallet: approve a token, swap on Stoa's router, and use Longbow. Nothing else. */
 export const SESSION_FUNCTIONS = {
   approve: toFunctionSelector("approve(address,uint256)"),
-  stoaSwap: toFunctionSelector("swap((address,address,address,(address,bool),(address,bool),uint256,uint256,address,uint256,address))")
+  stoaSwap: toFunctionSelector("swap((address,address,address,(address,bool),(address,bool),uint256,uint256,address,uint256,address))"),
+  ponsClaim: toFunctionSelector("claimToken(address)")
 };
 
 /**

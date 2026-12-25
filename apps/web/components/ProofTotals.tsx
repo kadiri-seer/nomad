@@ -66,6 +66,16 @@ export function ProofTotals({ showServices = true, link = true }: { showServices
         <span>
           $NOMAD spent on agents <b>{nomad(spentShown)}</b>
         </span>
+        {!!t?.ponsLaunches && (
+          <span>
+            Launched on Pons <b>{n(t.ponsLaunches)}</b>
+          </span>
+        )}
+        {!!t?.ponsFeesUsd && (
+          <span>
+            Pons fees earned <b>${t.ponsFeesUsd.toFixed(2)}</b>
+          </span>
+        )}
         {showServices &&
           t?.byService.slice(0, 8).map((s) => (
             <span key={s.service}>

@@ -17,13 +17,15 @@ import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
-import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, tokyoGrantAction, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
+import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, ponsGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, tokyoGrantAction, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
 import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
 import { PM_MAX_TRADE_USD, PM_MIN_TRADE_USD, pmLinkKey } from "@/lib/server/polymarket";
 import { robinhoodAccounts } from "@/lib/server/robinhood-account";
 import { RH_STOP_ACTION, rhTradeAction, validRhLimits } from "@/lib/robinhood/shared";
 import { BORROW_CAPS, BORROW_OFF, borrowAction } from "@/lib/longbow/shared";
-import { grantUsesLongbow, grantUsesRegistry, grantUsesTokyo } from "@/lib/agents/wallet";
+import { grantUsesLongbow, grantUsesPons, grantUsesRegistry, grantUsesTokyo } from "@/lib/agents/wallet";
+import { PER_WEEK_OPTIONS, PONS_STOP_ACTION, ponsAgentAction } from "@/lib/pons/shared";
+import { ponsFor, ponsOn } from "@/lib/server/pons-env";
 import { tokyoAction } from "@/lib/tokyo/shared";
 import { isRaetoModel, raetoAiAction } from "@/lib/raeto/shared";
 import { raetoAccounts } from "@/lib/server/raeto-account";
@@ -58,6 +60,7 @@ export async function POST(req: Request, ctx: Ctx) {
     deferredAction?: unknown;
     venue?: unknown;
     amount?: unknown;
+    perWeek?: unknown;
     limits?: unknown;
     sessionEntityId?: unknown;
     sessionDeadline?: unknown;
@@ -142,8 +145,16 @@ export async function POST(req: Request, ctx: Ctx) {
   if (b.action === "idlecash" && b.on === true && idlePct === null) return json({ error: `Pick ${IDLE_CASH_PCTS.join(", ")} percent.` }, 400);
   const borrowCap = b.action === "borrow" && b.on === true && (BORROW_CAPS as readonly number[]).includes(Number(b.maxUsd)) ? Number(b.maxUsd) : null;
   if (b.action === "borrow" && b.on === true && borrowCap === null) return json({ error: `Pick ${BORROW_CAPS.join(", ")} USDG.` }, 400);
+  const ponsWeek = b.action === "pons" && b.on === true && (PER_WEEK_OPTIONS as readonly number[]).includes(Number(b.perWeek)) ? Number(b.perWeek) : null;
+  if (b.action === "pons" && b.on === true && ponsWeek === null) return json({ error: `Pick ${PER_WEEK_OPTIONS.join(" or ")} a week.` }, 400);
   const action =
-    b.action === "live" && typeof b.on === "boolean"
+    ponsWeek !== null
+      ? ponsAgentAction(ponsWeek)
+      : b.action === "pons" && b.on === false
+      ? PONS_STOP_ACTION
+      : b.action === "pons-grant" && typeof b.deferredAction === "string"
+      ? ponsGrantAction(b.deferredAction)
+      : b.action === "live" && typeof b.on === "boolean"
       ? b.on
         ? SHOW_ON_LIVE_ACTION
         : HIDE_FROM_LIVE_ACTION
@@ -257,9 +268,10 @@ export async function POST(req: Request, ctx: Ctx) {
     await env.store.addMove(id, { at: Date.now(), text: "Its creator asked for its on-chain identity. Nomad registers it within 15 minutes." });
     return json({ agent: ownerAgent(a) });
   }
-  if (b.action === "pay-grant" || b.action === "longbow-grant" || b.action === "passport-grant" || b.action === "tokyo-grant") {
+  if (b.action === "pay-grant" || b.action === "longbow-grant" || b.action === "passport-grant" || b.action === "tokyo-grant" || b.action === "pons-grant") {
     try {
       const next = applyPayGrant(a, b);
+      if (b.action === "pons-grant" && !grantUsesPons(next.deferredAction)) return json({ error: "That grant does not include Pons' fee escrow." }, 400);
       if (b.action === "longbow-grant" && !grantUsesLongbow(next.deferredAction)) return json({ error: "That grant does not include Longbow." }, 400);
       if (b.action === "passport-grant" && !grantUsesRegistry(next.deferredAction)) return json({ error: "That grant does not include the registry." }, 400);
       if (b.action === "tokyo-grant" && !grantUsesTokyo(next.deferredAction)) return json({ error: "That grant does not include Tokyo's job board." }, 400);
@@ -267,7 +279,7 @@ export async function POST(req: Request, ctx: Ctx) {
       await env.store.save(next);
       // Every new grant includes the registry: an agent without an identity gets one at the next wake.
       if (!next.passport && grantUsesRegistry(next.deferredAction)) await env.store.queuePassport(id, true);
-      await env.store.addMove(id, { at: Date.now(), text: b.action === "tokyo-grant" ? "Its creator let its wallet key work Tokyo Futuro's job board. Its next operation sets that up on chain." : b.action === "passport-grant" ? "Its creator let its wallet key register its on-chain identity (ERC-8004). Nomad registers it within 15 minutes." : b.action === "longbow-grant" ? "Its creator let its wallet key use Longbow (its USDG vault and Morpho Blue), for idle cash and borrowing. Its next operation sets that up on chain." : "Its creator let it pay Stoa services from its own wallet. Its next operation sets that up on chain." });
+      await env.store.addMove(id, { at: Date.now(), text: b.action === "pons-grant" ? "Its creator let its wallet key claim its Pons creator fees (in USDG, to its own wallet). Its next operation sets that up on chain." : b.action === "tokyo-grant" ? "Its creator let its wallet key work Tokyo Futuro's job board. Its next operation sets that up on chain." : b.action === "passport-grant" ? "Its creator let its wallet key register its on-chain identity (ERC-8004). Nomad registers it within 15 minutes." : b.action === "longbow-grant" ? "Its creator let its wallet key use Longbow (its USDG vault and Morpho Blue), for idle cash and borrowing. Its next operation sets that up on chain." : "Its creator let it pay Stoa services from its own wallet. Its next operation sets that up on chain." });
       return json({ agent: ownerAgent(next) });
     } catch (e) {
       if (e instanceof AgentApiError) return json({ error: e.message }, e.status);
@@ -329,6 +341,23 @@ export async function POST(req: Request, ctx: Ctx) {
     await env.store.save(a);
     await liveIndex(env.redis).show(a.id, !!b.on);
     await env.store.addMove(id, { at: Date.now(), text: b.on ? "Its creator showed it on Nomad Live: its runs appear there, and others can clone its setup." : "Its creator took it off Nomad Live." });
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "pons") {
+    if (ponsWeek === null) {
+      delete a.pons;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator stopped it proposing Pons launches. Tokens it launched stay on Pons." });
+      return json({ agent: ownerAgent(a) });
+    }
+    if (!ponsOn()) return json({ error: "Pons isn't switched on here yet." }, 503);
+    if (a.template !== "blank") return json({ error: "Only an agent with its own instructions can propose launches." }, 400);
+    if (a.venue) return json({ error: "Only an agent on Robinhood Chain can launch on Pons." }, 400);
+    if (!(await ponsFor(env).status(a.owner)).linked) return json({ error: "Connect Pons first, on your account page." }, 409);
+    if (!grantUsesPons(a.deferredAction)) return json({ error: "Its wallet key cannot claim Pons fees yet. Try again: your page asks for that permission first." }, 400);
+    a.pons = { perWeek: ponsWeek };
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: `Its creator let it propose up to ${ponsWeek} Pons launch${ponsWeek > 1 ? "es" : ""} a week. Nothing launches until they approve it, and it may not buy its own token for 24 hours.` });
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "public") {

@@ -3027,3 +3027,19 @@ a.acct-quiet { display: inline-flex; align-items: center; text-decoration: none;
     font-size: 0.85rem;
   }
 }
+.pons-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.pons-item .acct-body,
+.pons-item .acct-small {
+  margin: 0;
+}
+.live-launch,
+.live-earn {
+  border-color: var(--ok);
+  color: var(--ok);
+}

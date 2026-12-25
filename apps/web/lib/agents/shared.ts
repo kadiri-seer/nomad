@@ -228,6 +228,8 @@ export type AgentRecord = {
   pbAccount?: PbLimits;
   /** Shown on Nomad Live by its creator's choice (signed), which also lets others clone its setup. */
   live?: boolean;
+  /** Pons launches it may propose a week (each approved by its creator), when its creator turned that on. */
+  pons?: { perWeek: number };
   /** Its closed trades that had a recorded cost: how many, how many sold for more, and totals in micro-USD. */
   closed?: { n: number; wins: number; costMicros: string; outMicros: string };
   /**
@@ -323,6 +325,8 @@ export const passportGrantAction = (deferredAction: string) => `give it an on-ch
 export const PASSPORT_ACTION = "give it an on-chain identity";
 /** A new grant for its runner key that adds Longbow (idle cash and borrowing), signed by its creator. */
 export const longbowGrantAction = (deferredAction: string) => `let it use longbow from its own wallet, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
+/** A new grant for its runner key that lets it claim its Pons creator fees, signed by its creator. */
+export const ponsGrantAction = (deferredAction: string) => `let it claim its pons fees from its own wallet, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
 export const payGrantAction = (deferredAction: string) => `let it pay from its own wallet, grant ${keccak256(deferredAction.toLowerCase() as Hex)}`;
 
 export function ownerActionMessage(id: string, action: string, at: number) {

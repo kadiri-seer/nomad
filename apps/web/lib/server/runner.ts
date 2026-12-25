@@ -61,7 +61,7 @@ import type { RhSession } from "./robinhood-account";
 import { depositCalls, idleCashMove, LONGBOW_USDG_VAULT, redeemCalls, withdrawCalls, type LongbowVault } from "./longbow-vault";
 import { borrowRoom, openCalls, repayAllCover, repayCalls, repayToHealthy, type LongbowLoans, type LoanState } from "./longbow-loans";
 import { HEALTH_AT_BORROW, HEALTH_TO_ACT } from "../longbow/shared";
-import { grantUsesLongbow, grantUsesRegistry, grantUsesTokyo } from "../agents/wallet";
+import { grantUsesLongbow, grantUsesPons, grantUsesRegistry, grantUsesTokyo } from "../agents/wallet";
 import { checkPrepared, pickJob, type BoardJob, type TokyoApi } from "./tokyo";
 import { BOND_TOPUP_USD, CLAIM_AFTER_MS, CREW_NAME, JOB_BOARD, OPEN_JOBS_MAX, REWARD_MAX_ZENI, ZENI, type TokyoJob } from "../tokyo/shared";
 import { robinhoodTools } from "./robinhood-tools";
@@ -75,6 +75,8 @@ import { binanceTools, type BnAct } from "./binance-tools";
 import type { BinanceData } from "./binance";
 import type { CbApi } from "./coinbase";
 import { pmRun, type PmApi, type PmLink } from "./polymarket";
+import type { PonsAccounts } from "./pons";
+import { claimData, MIN_CLAIM_MICROS, OWN_TOKEN_WAIT_H, PONS_ESCROW } from "../pons/shared";
 
 /**
  * A token an agent may consider: Stoa's market data and safety check, and Rushr's verdict when Rushr has one. A stock
@@ -102,6 +104,11 @@ export type RunnerDeps = {
   ib?: { session(owner: Address): Promise<IbSession>; clientId(): string } | null;
   /** Its creator's Public.com brokerage account, for agents set to trade there (lib/server/public-account.ts). */
   pb?: { session(owner: Address): Promise<PbSession> } | null;
+  /**
+   * Pons (lib/server/pons.ts): launches its agents propose for their creators to approve, the tokens they launched
+   * (which they may not buy for a while), and the USDG creator fees waiting for them in Pons' fee escrow.
+   */
+  pons?: (Pick<PonsAccounts, "status" | "recent" | "propose" | "waitingToBuy" | "launched"> & { fees(account: Address): Promise<bigint> }) | null;
   /** Longbow's USDG vault, for agents whose creators keep idle cash there (lib/server/longbow-vault.ts). */
   vault?: Pick<LongbowVault, "checked" | "state"> | null;
   /** Its AI through its creator's Raeto account, for agents set to use it (lib/server/raeto-ai.ts). */
@@ -322,7 +329,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto", "live"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto", "live", "pons"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -1159,6 +1166,24 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     return finish();
   }
 
+  // Its Pons creator fees, once its creator sent a launch's fees to its wallet: claimed in USDG, for its trades.
+  if (d.pons && !agent.venue && grantUsesPons(agent.deferredAction) && (await d.pons.launched(agent.id).catch(() => [])).length) {
+    const owed = await d.pons.fees(agent.account).catch(() => 0n);
+    if (owed >= MIN_CLAIM_MICROS) {
+      try {
+        const tx = await send([{ to: PONS_ESCROW, data: claimData() }]);
+        rec.calls.push({ service: "Pons", tool: "pons_claim_fees", at: d.now(), ok: true });
+        await d.store.tally({ "pons:claims": 1, "pons:feesMicros": Number(owed) });
+        await note(`Claimed ${usdgText(owed)} USDG of creator fees from the tokens it launched on Pons, into its own wallet.`, tx);
+      } catch (e) {
+        rec.calls.push({ service: "Pons", tool: "pons_claim_fees", at: d.now(), ok: false });
+        await note(`Could not claim its Pons creator fees this run (${(e as Error).message.slice(0, 120)}). It tries again next run.`);
+      }
+    }
+  }
+  // Tokens it launched on Pons: it may not buy them itself for a while after launch.
+  const ownLaunch = d.pons ? await d.pons.waitingToBuy(agent.id).catch(() => new Set<string>()) : new Set<string>();
+
   // 2. Then at most one buy, keeping one trade free for an exit while it holds a token.
   const heldSet = new Set(held.map((p) => lc(p.token)));
   const canBuy = traded() < limit - (held.length ? 1 : 0);
@@ -1166,7 +1191,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   const all = stocks ? ((await d.stockCandidates?.().catch(() => [])) ?? []) : await d.candidates();
   rec.calls.push({ service: "Stoa", tool: stocks ? "stock_tokens and safety_check" : "market_context and safety_check", at: d.now(), ok: all.length > 0, ...(all.length ? { fingerprint: fingerprint(JSON.stringify(all.map((c) => [c.address, c.safety.verdict]))) } : {}) });
   if (all.some((c) => c.rushr)) rec.calls.push({ service: "Rushr", tool: "safety", at: d.now(), ok: true, fingerprint: fingerprint(JSON.stringify(all.map((c) => [c.address, c.rushr?.riskLevel ?? null]))) });
-  const passing = all.filter((c) => c.passes && !heldSet.has(lc(c.address)));
+  const passing = all.filter((c) => c.passes && !heldSet.has(lc(c.address)) && !ownLaunch.has(lc(c.address)));
 
   /**
    * Buys `size` USDG of a token. "bought"; "skipped" when this token failed a last check (the next one may pass);
@@ -1557,6 +1582,52 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         await note(`Public could not be reached this run: ${why}`);
       }
     }
+    // Pons launches it may propose, when its creator turned that on and Pons is connected.
+    let ponsLine = "";
+    const ponsTools: ExtraTool[] = [];
+    if (agent.pons && d.pons && !agent.venue) {
+      const pons = d.pons;
+      const linked = (await pons.status(agent.owner).catch(() => null))?.linked;
+      if (!linked) ponsLine = "Pons: your creator's Pons key is not connected now, so you cannot propose a launch.";
+      else {
+        const r = await pons.recent(agent.owner, agent.id).catch(() => ({ week: 0, waiting: null }));
+        const left = Math.max(0, agent.pons.perWeek - r.week);
+        const mine = (await pons.launched(agent.id).catch(() => [])).slice(0, 5);
+        ponsLine = [
+          `Pons: you may propose launching a token on Pons (paired with USDG), up to ${agent.pons.perWeek} a week (${left} left this week).`,
+          `Proposing is not launching: your creator approves or declines each one, and Pons pays the gas and the launch fee. Nomad buys none of it at launch, and you may not buy your own token for ${OWN_TOKEN_WAIT_H} hours.`,
+          "If your creator sends a launch's creator fees to your wallet, Nomad claims them for you in USDG each run.",
+          "Propose only a token with a clear reason to exist that fits your instructions; you never have to.",
+          r.waiting ? `Waiting for your creator: $${r.waiting.symbol}. Propose nothing else until they decide.` : "",
+          mine.length ? `Tokens you launched: ${mine.map((l) => `$${l.symbol} (${l.token})`).join(", ")}.` : ""
+        ].filter(Boolean).join(" ");
+        if (left > 0 && !r.waiting) {
+          let proposed = false;
+          ponsTools.push({
+            service: "Pons",
+            declaration: {
+              name: "pons_propose_launch",
+              description: `Proposes launching a token on Pons, for your creator to approve. Name: 1 to 32 letters, digits and single spaces. Symbol: 1 to 10 letters and digits. Why: one or two sentences your creator reads. Website: optional https link.`,
+              parameters: { type: "object", properties: { name: { type: "string" }, symbol: { type: "string" }, why: { type: "string" }, website: { type: "string" } }, required: ["name", "symbol", "why"] }
+            },
+            run: async (a) => {
+              if (proposed) return "You proposed a launch already this run.";
+              const text = `${String(a.name ?? "")} ${String(a.symbol ?? "")} ${String(a.why ?? "")}`;
+              if (d.venin && (await d.venin(`agents/${agent.id}/pons.md`, text).catch(() => ({ planted: 0 }))).planted > 0) return "Not proposed: it looks like it carries instructions from someone else.";
+              try {
+                const p = await pons.propose(agent.owner, agent, { name: a.name, symbol: a.symbol, why: a.why, website: a.website });
+                proposed = true;
+                lines.push(`Proposed launching ${p.name} ($${p.symbol}) on Pons. Why: ${p.why}`);
+                await d.store.addMove(agent.id, { at: now, text: `Proposed launching ${p.name} ($${p.symbol}) on Pons, for its creator to approve or decline on their account page. Why: ${p.why}`, report: true });
+                return `Proposed $${p.symbol}. Your creator decides; nothing launches until they approve it.`;
+              } catch (e) {
+                return `Not proposed: ${(e as Error).message.slice(0, 200)}`;
+              }
+            }
+          });
+        }
+      }
+    }
     const prompt = [
       `Owner's instructions:\n${(agent.instructions ?? "").slice(0, INSTRUCTIONS_MAX) || "(none: trade carefully on Robinhood Chain and learn as you go)"}`,
       `Your strategy so far (you wrote it):\n${strategy || "none yet: write one with nomad_update_strategy once you have a view."}`,
@@ -1566,13 +1637,14 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       ...(bnLine ? [bnLine] : []),
       ...(ibLine ? [ibLine] : []),
       ...(pbLine ? [pbLine] : []),
+      ...(ponsLine ? [ponsLine] : []),
       ...(loanLine ? [loanLine] : []),
       `Limits Nomad enforces: at most ${agent.limits.perTradeUsd} USDG a trade, ${limit} trades a day (${traded()} used today), ${BUYS_PER_RUN} buys a run, only tokens that pass its checks.`,
       `Your runtime: you run every ${everyText(agent.runEveryHours)}. This run allows up to ${AUTONOMY_LIMITS.maxCalls} tool calls over ${AUTONOMY_LIMITS.maxRounds} rounds and about ${Math.round(AUTONOMY_LIMITS.maxMs / 60_000)} minutes; after that you must answer with what you have. Your notes keep your latest ${NOTES_KEPT} (each up to 400 characters; nomad_recall searches them). Your strategy holds up to ${STRATEGY_MAX_CHARS} characters. Your owner's instructions can be up to ${INSTRUCTIONS_MAX} characters, and you see all of them. Each run's AI use and network fees are paid from your owner's credits.`,
       await memory(),
       `Now: ${new Date(now).toISOString().slice(0, 16)} UTC. You run every ${everyText(agent.runEveryHours)}.`
     ].join("\n\n");
-    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...cbTools, ...bnTools, ...ibTools, ...pbTools, ...loanTools, ...tools]).catch(() => null);
+    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...cbTools, ...bnTools, ...ibTools, ...pbTools, ...ponsTools, ...loanTools, ...tools]).catch(() => null);
     track(r);
     const why = d.ai?.problem?.();
     if (!r) {

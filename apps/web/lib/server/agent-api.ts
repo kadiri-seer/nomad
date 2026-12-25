@@ -5,7 +5,7 @@ import { AGENTS_CONTRACT } from "../economy";
 import { INSTRUCTIONS_MAX } from "../agents/shared";
 import { AGENT_FEE_USD, agentPackage, BURN_ADDRESS, registerMessage, runEveryOptions, SESSION_DAYS, TEMPLATES, validLimits, type AgentRecord, type Move, type RunRecord, type Template } from "../agents/shared";
 import { NOMAD, PUBLIC_RPC, STOA_ROUTER, TREASURY, USDG } from "../accounts/chain";
-import { grantSigns, grantUsesLongbow, grantUsesRegistry, grantUsesTokyo } from "../agents/wallet";
+import { grantSigns, grantUsesLongbow, grantUsesPons, grantUsesRegistry, grantUsesTokyo } from "../agents/wallet";
 import { redisFromEnv, type RedisLike } from "../redis";
 import { balanceOf as creditBalance, chargeRun, gasCharge, refundRun } from "./credits";
 import { ethUsd, sponsorDeps } from "./account-routes";
@@ -16,6 +16,8 @@ import { robinhoodAccounts } from "./robinhood-account";
 import { coinbaseAccounts } from "./coinbase-account";
 import { ibkrAccounts } from "./ibkr-account";
 import { publicAccounts } from "./public-account";
+import { ponsFor, ponsOn } from "./pons-env";
+import { ESCROW_ABI, PONS_ESCROW, PONS_PAIR } from "../pons/shared";
 import { randomBytes } from "node:crypto";
 import { binanceData, bnActSignature } from "./binance";
 import { longbowVault } from "./longbow-vault";
@@ -189,6 +191,8 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     ib: process.env.AGENT_IBKR === "off" ? null : { session: (owner: Address) => ibkrAccounts({ redis: env.redis, secret: env.secret }).session(owner), clientId: () => `nomad${randomBytes(6).toString("hex")}` },
     // Public.com, for agents their creators set to trade the brokerage account they connected; AGENT_PUBLIC=off turns it off.
     pb: process.env.AGENT_PUBLIC === "off" ? null : { session: (owner: Address) => publicAccounts({ redis: env.redis, secret: env.secret }).session(owner) },
+    // Pons, for agents whose creators let them propose launches and send them the fees; AGENT_PONS=off turns it off.
+    pons: ponsOn() ? { ...ponsFor(env), fees: (account: Address) => client.readContract({ address: PONS_ESCROW, abi: ESCROW_ABI, functionName: "balanceOfToken", args: [account, PONS_PAIR] }) } : null,
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
     ai: g ? { name: g.name, ask: g.ask, spentMicros: g.spentMicros, problem: g.problem, ...(toolsOn ? { withTools: (prompt: string, system: string, limits?: ResearchLimits, extra?: ExtraTool[]) => g.withTools(prompt, system, toolKit({ cache: env.store, extra }), limits) } : {}) } : null,
     ...(b ? { bounties: { tasks: (a: AgentRecord) => b.tasks(a), submit: (a: AgentRecord, id: string, text: string, rec: RunRecord) => b.submitHosted(a, id, text, rec) } } : {}),
@@ -216,15 +220,15 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
  * it is waiting for, or its moves and reports: those are for its creator (ownerAgent, behind a signature).
  */
 export function publicAgent(a: AgentRecord) {
-  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ibAccount: _i, pbAccount: _pb, closed, ...rest } = a;
+  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ibAccount: _i, pbAccount: _pb, pons: _po, closed, ...rest } = a;
   // Whether its runner key may use Longbow, read from its grant itself (a grant naming the wrong contracts does not count).
-  return { ...rest, ...(a.live && closed ? { closed } : {}), hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction), sessionTokyo: !!a.sessionSigns && grantUsesTokyo(a.deferredAction) };
+  return { ...rest, ...(a.live && closed ? { closed } : {}), hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction), sessionTokyo: !!a.sessionSigns && grantUsesTokyo(a.deferredAction), sessionPons: grantUsesPons(a.deferredAction) };
 }
 
 /** What the agent's creator sees: the public view plus what it is waiting for. */
 export function ownerAgent(a: AgentRecord) {
   const p = a.pendingJob;
-  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), ...(a.ibAccount ? { ibAccount: a.ibAccount } : {}), ...(a.pbAccount ? { pbAccount: a.pbAccount } : {}), ...(a.closed ? { closed: a.closed } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
+  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), ...(a.ibAccount ? { ibAccount: a.ibAccount } : {}), ...(a.pbAccount ? { pbAccount: a.pbAccount } : {}), ...(a.pons ? { pons: a.pons } : {}), ...(a.closed ? { closed: a.closed } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
 }
 
 const TRANSFER_EVENT = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
@@ -538,11 +542,12 @@ export function applyPayGrant(a: AgentRecord, b: { deferredAction?: unknown; ses
   if (!(deadline > nowS && deadline <= nowS + (SESSION_DAYS + 1) * 86_400)) throw new AgentApiError(400, "The new grant has the wrong deadline.");
   if (!grantSigns(da, entity)) throw new AgentApiError(400, "That grant does not let the key sign for the wallet.");
   if (!da.toLowerCase().includes(a.sessionAddress.slice(2).toLowerCase())) throw new AgentApiError(400, "That grant is not for Nomad's runner key.");
-  // A new grant must add something its current one lacks: signing, Longbow, or the ERC-8004 registry.
+  // A new grant must add something its current one lacks: signing, Longbow, the ERC-8004 registry, Tokyo's board or Pons' fee escrow.
   const adds =
     (!grantUsesLongbow(a.deferredAction) && grantUsesLongbow(da)) ||
     (!grantUsesRegistry(a.deferredAction) && grantUsesRegistry(da)) ||
-    (!grantUsesTokyo(a.deferredAction) && grantUsesTokyo(da));
+    (!grantUsesTokyo(a.deferredAction) && grantUsesTokyo(da)) ||
+    (!grantUsesPons(a.deferredAction) && grantUsesPons(da));
   if (a.sessionSigns && !a.prevSession && !adds) throw new AgentApiError(409, "This agent already pays from its own wallet.");
   return {
     ...a,

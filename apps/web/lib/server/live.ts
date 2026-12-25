@@ -135,7 +135,9 @@ export async function proofTotals(store: AgentStore, all: () => Promise<AgentRec
     byService,
     checks,
     memories,
-    payments
+    payments,
+    ponsLaunches: Number(t["pons:launches"]) || 0,
+    ponsFeesUsd: (Number(t["pons:feesMicros"]) || 0) / 1e6
   };
 }
 
