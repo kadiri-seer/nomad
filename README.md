@@ -118,6 +118,17 @@ npm install -g thenomad   # optional: then just type nomad
 
 `nomad ui` serves the dashboard from 127.0.0.1 with a one time session token; only your machine can reach it. Data lives in `~/.nomad` (override with `NOMAD_HOME`).
 
+## Hand off a task mid-way
+
+When your agent hits its usage limit halfway through a job, hand the task to another one:
+
+```
+npx thenomad handoff --to codex        # in the project folder
+npx thenomad handoff --to claude-code  # hand it back later
+```
+
+Nomad reads the agent's latest session for that folder from its own local log (nothing is sent anywhere) and writes `HANDOFF.md`: the goal, what's done and left, the next step, what you said along the way, what was tried and failed, the files changed and where it stopped, with secrets redacted. The other agent's instructions file gets a short note to read it first, and the setup (instructions, skills, memory and tools) moves with the usual summary and backup. Works between Claude Code and Codex, both ways. See [docs/guides/handoff.md](docs/guides/handoff.md).
+
 ## How a migration works
 
 1. Detect the source platform and read the agent into the Universal Agent Format.

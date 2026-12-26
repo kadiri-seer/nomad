@@ -5,7 +5,7 @@ export * from "./markdown";
 export * from "./document";
 export * from "./merge";
 
-export const NOMAD_VERSION = "0.7.16";
+export const NOMAD_VERSION = "0.7.17";
 
 export class NomadError extends Error {
   constructor(

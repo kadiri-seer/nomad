@@ -49,6 +49,14 @@ nomad restore <backup-id>            undo (the command is printed after every mo
         Add <code>--dry-run</code> to only see the summary, <code>--details</code> for every file and diff, and <code>--yes</code> in scripts. A backup is always taken before anything is written.
       </p>
 
+      <h2 id="handoff">Hand off a task mid-way</h2>
+      <p>
+        When a coding agent hits its usage limit halfway through a job, <code>nomad handoff --to codex</code> in the project folder hands the task to the other agent. Nomad reads the agent&apos;s latest session for that folder from its own local log, with nothing sent anywhere, and writes <code>HANDOFF.md</code>: the goal, what is done and left, the next step, what you said along the way, what was tried and failed, the files changed and where it stopped. Secrets are redacted. A short note at the top of the other agent&apos;s instructions file (<code>AGENTS.md</code> or <code>CLAUDE.md</code>) tells it to read the handoff first, and the setup moves too: instructions, skills, memory and tools, with the usual summary and backup. Open the other agent in the same folder and tell it to continue; hand it back with <code>nomad handoff --to claude-code</code>.
+      </p>
+      <p>
+        It works between Claude Code and Codex, both ways. <code>--dry-run</code> shows the handoff without writing it, <code>--no-setup</code> hands over only the task, and <code>--session</code> reads a particular log. The handoff is read straight from the log, without an AI, so it is as good as the to-do list and the messages in the session.
+      </p>
+
       <h2>Signed packages</h2>
       <p>
         <code>nomad move openclaw ./kestrel.nomad --sign</code> signs the file with a key Nomad creates for you. Anyone opening it sees who signed it: you, someone they trust, or an unknown key. If a single byte changed after signing, Nomad reports a broken signature. <code>nomad keys</code> shows your fingerprint, and <code>nomad trust kestrel.nomad --name Ada</code> trusts the key that signed a file you received.

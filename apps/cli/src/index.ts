@@ -1,7 +1,7 @@
 import { Command, Option } from "commander";
 import { createInterface } from "node:readline/promises";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -9,10 +9,11 @@ import { COMPONENT_CATEGORIES, jsonSchemas, type ComponentCategory } from "@noma
 import { NOMAD_VERSION, NomadError, SUPPORT_DESCRIPTIONS } from "@nomad/core";
 import { displayPath, makeTempDir, nomadHome, resolveRoot } from "@nomad/core/node";
 import { Nomad, missingApprovals, parseSource, type Approvals, type MigrationPlan } from "@nomad/migration";
+import { HANDOFF_AGENTS, HANDOFF_FILE, HANDOFF_NAMES, HANDOFF_POINTER_FILE, handoffAgent, handoffMarkdown, readSession, sessionFiles, withPointer, type HandoffAgent } from "@nomad/migration";
 import { analyzeCompatibility } from "@nomad/compatibility";
 import { findAdapter, getAdapter, listAdapters } from "@nomad/adapters";
 import type { SourceSpec } from "@nomad/migration";
-import { approvalQuestion, CMD, bold, comparisonText, compatibilityText, dim, docText, green, planText, print, receiptText, red, restoreText, summaryText, table, yellow, type Output } from "./format";
+import { approvalQuestion, CMD, bold, comparisonText, compatibilityText, dim, docText, green, planText, print, print as printOut, receiptText, red, restoreText, summaryText, table, yellow, type Output } from "./format";
 import { remoteMigrate } from "./remote";
 import { findSite, startUi } from "./ui";
 import { applyUpdate, checkForUpdate, currentInstall, runUninstaller } from "./install";
@@ -92,8 +93,10 @@ async function run(fn: (nomad: Nomad) => Promise<number | void>) {
 }
 
 /** Shared: preview, ask once, execute. Used by move, migrate, import --to and sync. */
-export async function previewAndApply(nomad: Nomad, plan: MigrationPlan, o: { dryRun?: boolean; yes?: boolean; details?: boolean; approveReplace?: boolean; approveModified?: boolean; approvePermissions?: boolean; approveCommands?: boolean; approvePlantedOrders?: boolean }): Promise<number> {
-  const output = out();
+export async function previewAndApply(nomad: Nomad, plan: MigrationPlan, o: { dryRun?: boolean; yes?: boolean; details?: boolean; approveReplace?: boolean; approveModified?: boolean; approvePermissions?: boolean; approveCommands?: boolean; approvePlantedOrders?: boolean; quiet?: boolean }): Promise<number> {
+  // quiet: a command that prints one answer of its own (handoff --json) keeps this step's output out of it.
+  const output = o.quiet ? { ...out(), json: true, quiet: true } : out();
+  const print = o.quiet ? () => undefined : printOut;
   const show = () => (o.details || output.verbose ? planText(plan, output.verbose) : summaryText(plan));
   if (o.dryRun || plan.blocked.length) {
     print(output, () => [...show(), ...(o.dryRun && !plan.blocked.length ? ["", dim("Preview only. Run again without --dry-run to apply.")] : [])], { plan });
@@ -400,6 +403,118 @@ approvalOptions(
     .option("--sign", "sign the package when saving to a file")
 ).action((from, to, o) =>
   run(async (nomad) => moveTo(nomad, await parseSource(nomad, from, { agent: o.agent }), parseDestination(to), o))
+);
+
+/* ------------------------------ handoff ------------------------------ */
+
+/** Files git sees as changed in the project, so HANDOFF.md lists them even when the log missed some. */
+function gitChanged(project: string): string[] {
+  const r = spawnSync("git", ["-C", project, "status", "--porcelain", "--untracked-files=normal"], { encoding: "utf8", timeout: 15000 });
+  if (r.status !== 0 || !r.stdout) return [];
+  return r.stdout
+    .split("\n")
+    .map((l) => l.slice(3).trim().replace(/^"|"$/g, ""))
+    .filter((f) => f && f !== HANDOFF_FILE)
+    .map((f) => (f.includes(" -> ") ? f.split(" -> ")[1] : f))
+    .slice(0, 60);
+}
+
+approvalOptions(
+  program
+    .command("handoff")
+    .description("hand a task mid-way to another coding agent: nomad handoff --to codex")
+    .requiredOption("--to <agent>", `the agent that continues (${HANDOFF_AGENTS.join(", ")})`)
+    .option("--from <agent>", "the agent that was working (default: the other one with the newest session here)")
+    .option("--project <dir>", "the project folder (default: this folder)")
+    .option("--session <file>", "a specific session log to read")
+    .option("--no-setup", "hand over only the task, not the instructions, skills, memory and tools")
+    .option("--force", "replace a HANDOFF.md that Nomad did not write")
+).action((o) =>
+  run(async (nomad) => {
+    const project = resolveRoot(o.project ?? process.cwd());
+    const to = handoffAgent(o.to);
+    if (!to) throw new NomadError(`"${o.to}" can't take a handoff yet.`, "usage", `Hand off to ${HANDOFF_AGENTS.join(" or ")}.`);
+    const fromList = o.from ? [handoffAgent(o.from)] : HANDOFF_AGENTS.filter((a) => a !== to);
+    if (fromList.some((a) => !a)) throw new NomadError(`"${o.from}" can't hand off yet.`, "usage", `Hand off from ${HANDOFF_AGENTS.join(" or ")}.`);
+    const found = (fromList as HandoffAgent[]).flatMap((a) => (o.session ? [] : sessionFiles(a, project).slice(0, 1).map((f) => ({ a, f }))));
+    let from: HandoffAgent;
+    let file: string;
+    if (o.session) {
+      from = (fromList[0] as HandoffAgent) ?? HANDOFF_AGENTS.find((a) => a !== to)!;
+      file = resolve(o.session);
+      if (!existsSync(file)) throw new NomadError(`No session log at ${o.session}.`, "not-found");
+    } else {
+      const pick = found.sort((x, y) => statSync(y.f).mtimeMs - statSync(x.f).mtimeMs)[0];
+      if (!pick) throw new NomadError(`No ${fromList.map((a) => HANDOFF_NAMES[a as HandoffAgent]).join(" or ")} session was found for ${displayPath(project)}.`, "not-found", "Run this in the project folder the agent was working in, or pass --project or --session.");
+      from = pick.a;
+      file = pick.f;
+    }
+    if (from === to) throw new NomadError(`The task is already with ${HANDOFF_NAMES[to]}.`, "usage");
+    const session = readSession(from, file);
+    const md = handoffMarkdown(session, to, project, { gitChanged: gitChanged(project) });
+    const handoffPath = join(project, HANDOFF_FILE);
+    if (existsSync(handoffPath) && !readFileSync(handoffPath, "utf8").includes("Written by Nomad from") && !o.force) throw new NomadError(`${HANDOFF_FILE} already exists here and Nomad did not write it.`, "usage", "Move it, or add --force to replace it.");
+
+    const output = out();
+    const summary = [
+      bold(`Handing the task from ${HANDOFF_NAMES[from]} to ${HANDOFF_NAMES[to]}`),
+      `Session: ${displayPath(file)}${session.lastAt ? `, last active ${session.lastAt}` : ""}`,
+      `Goal: ${session.asks[0] ? session.asks[0].replace(/\s+/g, " ").slice(0, 120) : "(none in the log)"}`,
+      `To-do: ${session.todos.filter((t) => t.status === "done").length} done, ${session.todos.filter((t) => t.status !== "done").length} left. ${session.failures.length} failed step${session.failures.length === 1 ? "" : "s"}. ${session.filesChanged.length} file${session.filesChanged.length === 1 ? "" : "s"} changed in the log.`
+    ];
+    if (o.dryRun) {
+      print(output, () => [...summary, "", dim(`Would write ${HANDOFF_FILE}:`), "", md, dim(`Would point ${HANDOFF_POINTER_FILE[to]} at it${o.setup ? `, and move the setup from ${HANDOFF_NAMES[from]} to ${HANDOFF_NAMES[to]}` : ""}. Run again without --dry-run to do it.`)], { from, to, session: file, handoff: md });
+      return EXIT.ok;
+    }
+    if (!output.json) print(output, () => summary, null);
+
+    // The old agent's note goes first, so the setup move never copies it into the new agent's instructions.
+    const fromPointer = join(project, HANDOFF_POINTER_FILE[from]);
+    if (existsSync(fromPointer)) {
+      const before = readFileSync(fromPointer, "utf8");
+      const after = withPointer(before, null);
+      if (after !== before) writeFileSync(fromPointer, after);
+    }
+    writeFileSync(handoffPath, md);
+
+    // The setup: instructions, skills, memory and tools, with the usual preview and approvals.
+    let setup = "skipped";
+    if (o.setup) {
+      let plan: MigrationPlan | null = null;
+      try {
+        const spec = await parseSource(nomad, `${from}:${project}`);
+        plan = await nomad.plan({ source: spec, destination: { adapter: to, root: project }, mode: "merge" });
+      } catch (e) {
+        setup = `none (${(e as Error).message.replace(/\.$/, "")})`;
+      }
+      if (plan) {
+        try {
+          const code = await previewAndApply(nomad, plan, { ...o, dryRun: false, quiet: output.json });
+          setup = code === EXIT.ok ? "moved" : "not moved";
+        } catch (e) {
+          // The task is handed over either way; the setup waits for the approval it needs.
+          const err = e as Error & { hint?: string };
+          setup = `not moved: ${err.message.replace(/\.$/, "")}${err.hint ? `. ${err.hint}` : ""}`;
+        }
+      }
+    }
+
+    const toPointer = join(project, HANDOFF_POINTER_FILE[to]);
+    writeFileSync(toPointer, withPointer(existsSync(toPointer) ? readFileSync(toPointer, "utf8") : null, from));
+    print(
+      output,
+      () => [
+        "",
+        green("Handed over.") + ` ${HANDOFF_FILE} has the task, and ${HANDOFF_POINTER_FILE[to]} tells ${HANDOFF_NAMES[to]} to read it first.`,
+        setup === "moved" ? "The setup moved too: instructions, skills, memory and tools." : setup === "skipped" ? "The setup was not moved (--no-setup)." : setup.startsWith("not moved") ? dim(`The setup was not moved${setup.length > 9 ? ` (${setup.slice(11)})` : ""}. The task still was.`) : dim(`No ${HANDOFF_NAMES[from]} setup to move here: ${setup.replace(/^none \(|\)$/g, "")}.`),
+        "",
+        bold("Next:") + ` open ${HANDOFF_NAMES[to]} in this folder and tell it to continue.`,
+        dim(`Hand it back later with: ${CMD} handoff --to ${from}`)
+      ],
+      { from, to, session: file, handoff: handoffPath, pointer: toPointer, setup }
+    );
+    return EXIT.ok;
+  })
 );
 
 /* ------------------------------ signing ------------------------------ */
