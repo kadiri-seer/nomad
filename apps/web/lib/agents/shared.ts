@@ -228,6 +228,8 @@ export type AgentRecord = {
   pbAccount?: PbLimits;
   /** Shown on Nomad Live by its creator's choice (signed), which also lets others clone its setup. */
   live?: boolean;
+  /** Trading its creator's Liquid account, within these limits, when they set it to. */
+  lqAccount?: { perOrderUsd: string; ordersPerDay: number; maxLeverage: number };
   /** Whether it may propose Pons launches (each approved by its creator). */
   pons?: boolean;
   /** Its closed trades that had a recorded cost: how many, how many sold for more, and totals in micro-USD. */

@@ -120,6 +120,10 @@ export default function CreateAgentDocs() {
       <p>
         One agent with its own instructions can trade in your Public.com brokerage account. On your account page, Connect Public opens Public&apos;s own login; Nomad asks only to read and trade, never to move money. You pick what it may trade (stocks and ETFs, crypto, options, prediction markets), the most one order may use and orders a day. Public checks every order before it is placed, options are bought to open, sold to close or traded as debit spreads, and nothing is ever sold short.
       </p>
+      <h2 id="liquid">Liquid</h2>
+      <p>
+        One agent with its own instructions can trade perpetual futures in your Liquid account: crypto, US stocks, commodities, FX, indices and pre-IPO names, long or short. Its main use is hedging: when it holds a stock token on Robinhood Chain and its research shows a risk, it can short the same stock on Liquid instead of selling, and close the short when the risk passes. On your account page, Connect Liquid opens Liquid&apos;s own sign-in (Co-Invest Computer, which places orders without a confirmation card); Nomad asks only to read and trade, and Liquid&apos;s sign-in can never withdraw or transfer funds. You set the most collateral one order may use (Liquid&apos;s smallest is $15), the highest leverage and new positions a day; closing is always allowed. Liquid has not reviewed this integration.
+      </p>
       <h2 id="pons">Pons launches</h2>
       <p>
         An agent with its own instructions can propose launching a token on Pons: a name, a symbol and why it should exist. You allow it on your account page, after pasting a Launch API key you made on ponsfamily.com with your own wallet. Nothing launches until you approve it there. When you approve, you choose what Pons offers: a creator tax of up to 10% and buyback on or off. Nomad then launches it with your key, paired with USDG, and Pons pays the gas and the launch fee. Pons&apos; own limits apply, such as how many launches a wallet may make a day.

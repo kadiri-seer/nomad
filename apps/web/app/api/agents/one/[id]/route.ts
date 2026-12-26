@@ -6,6 +6,8 @@
 import { HIDE_FROM_LIVE_ACTION, SHOW_ON_LIVE_ACTION } from "@/lib/live/shared";
 import { liveIndex } from "@/lib/server/live";
 import { PB_MARKET_NAMES, PB_STOP_ACTION, pbTradeAction, validPbLimits, type PbLimits } from "@/lib/public-com/shared";
+import { LQ_STOP_ACTION, lqTradeAction, validLqLimits, type LqLimits } from "@/lib/liquid/shared";
+import { liquidAccounts } from "@/lib/server/liquid-account";
 import { publicAccounts } from "@/lib/server/public-account";
 import { IB_STOP_ACTION, ibTradeAction, validIbLimits, type IbLimits } from "@/lib/ibkr/shared";
 import { ibkrAccounts } from "@/lib/server/ibkr-account";
@@ -60,6 +62,7 @@ export async function POST(req: Request, ctx: Ctx) {
     deferredAction?: unknown;
     venue?: unknown;
     amount?: unknown;
+    maxLeverage?: unknown;
     limits?: unknown;
     sessionEntityId?: unknown;
     sessionDeadline?: unknown;
@@ -114,6 +117,15 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ error: (e as Error).message }, 400);
     }
   }
+  // Trading its creator's Liquid account: the limits are part of what they sign.
+  let lq: LqLimits | null = null;
+  if (b.action === "liquid" && b.on === true) {
+    try {
+      lq = validLqLimits(b.perOrderUsd, b.ordersPerDay, b.maxLeverage);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+  }
   // Working in its creator's Interactive Brokers account: the mode and limits are part of what they sign.
   let ib: IbLimits | null = null;
   if (b.action === "ibkr" && b.on === true) {
@@ -163,6 +175,10 @@ export async function POST(req: Request, ctx: Ctx) {
       ? idleCashAction(idlePct)
       : b.action === "idlecash" && b.on === false
       ? IDLE_CASH_OFF
+      : lq
+      ? lqTradeAction(lq)
+      : b.action === "liquid" && b.on === false
+      ? LQ_STOP_ACTION
       : pb
       ? pbTradeAction(pb)
       : b.action === "public" && b.on === false
@@ -355,6 +371,25 @@ export async function POST(req: Request, ctx: Ctx) {
     a.pons = true;
     await env.store.save(a);
     await env.store.addMove(id, { at: Date.now(), text: "Its creator let it propose Pons launches. Nothing launches until they approve it." });
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "liquid") {
+    if (!lq) {
+      delete a.lqAccount;
+      await env.store.save(a);
+      await env.store.addMove(id, { at: Date.now(), text: "Its creator stopped it trading their Liquid account. Open positions there stay as they are: check them in Liquid." });
+      return json({ agent: ownerAgent(a) });
+    }
+    if (process.env.AGENT_LIQUID === "off") return json({ error: "Liquid isn't switched on here yet." }, 503);
+    if (a.template !== "blank") return json({ error: "Only an agent with its own instructions can trade your Liquid account." }, 400);
+    const link = await liquidAccounts({ redis: env.redis, secret: env.secret }).status(a.owner);
+    if (!link.linked || link.expired) return json({ error: "Connect Liquid first, on your account page." }, 409);
+    const others = (await env.store.ofOwner(a.owner)).filter((x) => x.id !== a.id && x.lqAccount);
+    if (others.length) return json({ error: `${others[0].name} already trades your Liquid account. One agent at a time keeps its positions apart: stop it first.` }, 409);
+    a.lqAccount = lq;
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: `Its creator let it trade perps in their Liquid account: up to $${lq.perOrderUsd} of collateral an order, up to ${lq.maxLeverage}x, ${lq.ordersPerDay} new position${lq.ordersPerDay > 1 ? "s" : ""} a day. It can hedge its Robinhood Chain stock tokens there.` });
+    if (a.status === "active") await env.store.schedule(id, Date.now());
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "public") {

@@ -47,6 +47,7 @@ export const STACK: StackGroup[] = [
       { name: "Binance", does: "Spot trading in an Agentic sub-account" },
       { name: "Interactive Brokers", does: "Suggested or autonomous trades in an AI Partition" },
       { name: "Public", does: "Stocks, crypto, options and prediction markets" },
+      { name: "Liquid", does: "Perps on stocks, crypto, FX and pre-IPO names, and hedges for stock tokens" },
       { name: "Hyperliquid", does: "Perpetuals with capped margin" },
       { name: "Polymarket", does: "Prediction market bets, capped per bet" }
     ]
@@ -91,6 +92,7 @@ const KIND_OF: Record<string, StepKind> = {
   binance: "trade",
   "interactive brokers": "trade",
   public: "trade",
+  liquid: "trade",
   robinhood: "trade",
   hyperliquid: "trade",
   polymarket: "trade",

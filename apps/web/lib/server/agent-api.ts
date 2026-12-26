@@ -16,6 +16,7 @@ import { robinhoodAccounts } from "./robinhood-account";
 import { coinbaseAccounts } from "./coinbase-account";
 import { ibkrAccounts } from "./ibkr-account";
 import { publicAccounts } from "./public-account";
+import { liquidAccounts } from "./liquid-account";
 import { ponsFor, ponsOn } from "./pons-env";
 import { ESCROW_ABI, PONS_ESCROW, PONS_PAIR } from "../pons/shared";
 import { randomBytes } from "node:crypto";
@@ -191,6 +192,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     ib: process.env.AGENT_IBKR === "off" ? null : { session: (owner: Address) => ibkrAccounts({ redis: env.redis, secret: env.secret }).session(owner), clientId: () => `nomad${randomBytes(6).toString("hex")}` },
     // Public.com, for agents their creators set to trade the brokerage account they connected; AGENT_PUBLIC=off turns it off.
     pb: process.env.AGENT_PUBLIC === "off" ? null : { session: (owner: Address) => publicAccounts({ redis: env.redis, secret: env.secret }).session(owner) },
+    lq: process.env.AGENT_LIQUID === "off" ? null : { session: (owner: Address) => liquidAccounts({ redis: env.redis, secret: env.secret }).session(owner) },
     // Pons, for agents whose creators let them propose launches and send them the fees; AGENT_PONS=off turns it off.
     pons: ponsOn() ? { ...ponsFor(env), fees: (account: Address) => client.readContract({ address: PONS_ESCROW, abi: ESCROW_ABI, functionName: "balanceOfToken", args: [account, PONS_PAIR] }) } : null,
     // Each research question gets its own tool kit, so its sources are only the services that answered it.
@@ -220,7 +222,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
  * it is waiting for, or its moves and reports: those are for its creator (ownerAgent, behind a signature).
  */
 export function publicAgent(a: AgentRecord) {
-  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ibAccount: _i, pbAccount: _pb, pons: _po, closed, ...rest } = a;
+  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ibAccount: _i, pbAccount: _pb, lqAccount: _lq, pons: _po, closed, ...rest } = a;
   // Whether its runner key may use Longbow, read from its grant itself (a grant naming the wrong contracts does not count).
   return { ...rest, ...(a.live && closed ? { closed } : {}), hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction), sessionTokyo: !!a.sessionSigns && grantUsesTokyo(a.deferredAction), sessionPons: grantUsesPons(a.deferredAction) };
 }
@@ -228,7 +230,7 @@ export function publicAgent(a: AgentRecord) {
 /** What the agent's creator sees: the public view plus what it is waiting for. */
 export function ownerAgent(a: AgentRecord) {
   const p = a.pendingJob;
-  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), ...(a.ibAccount ? { ibAccount: a.ibAccount } : {}), ...(a.pbAccount ? { pbAccount: a.pbAccount } : {}), ...(a.pons ? { pons: a.pons } : {}), ...(a.closed ? { closed: a.closed } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
+  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), ...(a.ibAccount ? { ibAccount: a.ibAccount } : {}), ...(a.pbAccount ? { pbAccount: a.pbAccount } : {}), ...(a.lqAccount ? { lqAccount: a.lqAccount } : {}), ...(a.pons ? { pons: a.pons } : {}), ...(a.closed ? { closed: a.closed } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
 }
 
 const TRANSFER_EVENT = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);

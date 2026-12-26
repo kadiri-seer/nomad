@@ -11,13 +11,14 @@ import type { NextResponse } from "next/server";
 import type { SignInCode } from "../sign-in/shared";
 import { WEBSITE } from "../site";
 
-export type SignInService = "robinhood" | "raeto" | "binance" | "ibkr" | "public";
+export type SignInService = "robinhood" | "raeto" | "binance" | "ibkr" | "public" | "liquid";
 const PATHS: Record<SignInService, string> = {
   robinhood: "/api/robinhood/callback",
   raeto: "/api/raeto/callback",
   binance: "/api/binance/callback",
   ibkr: "/api/ibkr/callback",
-  public: "/api/public-com/callback"
+  public: "/api/public-com/callback",
+  liquid: "/api/liquid/callback"
 };
 const cookieName = (s: SignInService) => `nomad_signin_${s}`;
 const MAX_AGE_S = 15 * 60;

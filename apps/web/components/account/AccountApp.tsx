@@ -29,6 +29,7 @@ import { BinanceCard } from "./BinanceCard";
 import { IbkrCard } from "./IbkrCard";
 import { PublicCard } from "./PublicCard";
 import { PonsCard } from "./PonsCard";
+import { LiquidCard } from "./LiquidCard";
 import { RaetoCard } from "./RaetoCard";
 import { CopyButton } from "../CopyButton";
 import { Sheet } from "./Sheet";
@@ -169,6 +170,7 @@ const TAB_OF_HASH: Record<string, AccountTab> = {
   "my-agents": "agents",
   robinhood: "connections",
   pons: "connections",
+  liquid: "connections",
   coinbase: "connections",
   binance: "connections",
   ibkr: "connections",
@@ -394,6 +396,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
               <BinanceCard client={client} account={address} />
               <IbkrCard client={client} account={address} />
               <PublicCard client={client} account={address} />
+              <LiquidCard client={client} account={address} />
               <h2 className="acct-group">On-chain markets</h2>
               <HyperliquidCard client={client} account={address} />
               <PolymarketCard client={client} account={address} />

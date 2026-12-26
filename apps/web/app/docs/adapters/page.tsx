@@ -168,6 +168,10 @@ export default function Adapters() {
       <p>
         Public&apos;s MCP server connects an agent to a Public.com brokerage account, through its hosted server (<code>https://mcp.public.com/mcp</code>) or its open-source <code>publicdotcom-mcp-server</code>. Nomad moves either into the destination&apos;s own format; the sign-in and <code>PUBLIC_COM_SECRET</code> stay behind. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/public-setups.md">Public setups guide</a>.
       </p>
+      <h2>Liquid setups</h2>
+      <p>
+        Liquid&apos;s Co-Invest MCP servers (<code>https://coinvest.liquid.trade/mcp</code>, where you confirm each order, and <code>https://coinvest-computer.liquid.trade/mcp</code>, for agents that trade on their own) connect an agent to a Liquid account. Nomad moves either into the destination&apos;s own format; the sign-in is Liquid&apos;s own and stays behind, so you connect Liquid again there. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/liquid-setups.md">Liquid setups guide</a>.
+      </p>
       <h2>TensorGrid setups</h2>
       <p>
         TensorGrid runs GPU and pay-per-output jobs in USDG on Robinhood Chain, each with a receipt on chain, through its hosted MCP server (<code>https://mcp.tensorgrid.run/mcp</code>) or the <code>tensorgrid-mcp</code> package. Nomad moves either into the destination&apos;s own format and keeps the key out: make a new key from your TensorGrid account and set <code>TENSORGRID_API_KEY</code> there. A TensorGrid account and its receipts belong to the wallet that paid, so they are the same after the move. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/tensorgrid-setups.md">TensorGrid setups guide</a>.

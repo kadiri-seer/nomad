@@ -69,6 +69,8 @@ import { coinbaseTools } from "./coinbase-tools";
 import { ibkrTools } from "./ibkr-tools";
 import { runTally } from "./live";
 import { publicTools } from "./public-tools";
+import { liquidTools } from "./liquid-tools";
+import type { LqSession } from "./liquid-account";
 import type { PbSession } from "./public-account";
 import type { IbSession } from "./ibkr-account";
 import { binanceTools, type BnAct } from "./binance-tools";
@@ -104,6 +106,8 @@ export type RunnerDeps = {
   ib?: { session(owner: Address): Promise<IbSession>; clientId(): string } | null;
   /** Its creator's Public.com brokerage account, for agents set to trade there (lib/server/public-account.ts). */
   pb?: { session(owner: Address): Promise<PbSession> } | null;
+  /** Its creator's Liquid account (lib/server/liquid-account.ts), for perps and hedges. */
+  lq?: { session(owner: Address): Promise<LqSession> } | null;
   /**
    * Pons (lib/server/pons.ts): launches its agents propose for their creators to approve, the tokens they launched,
    * and the USDG creator fees waiting for them in Pons' fee escrow.
@@ -329,7 +333,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto", "live", "pons"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto", "live", "pons", "lqAccount"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -1579,6 +1583,20 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         await note(`Public could not be reached this run: ${why}`);
       }
     }
+    // Its creator's Liquid account, when they set it to trade there: perps, and hedges for its stock tokens.
+    let lqLine = "";
+    let lqTools: ExtraTool[] = [];
+    if (agent.lqAccount && d.lq) {
+      try {
+        const r = await liquidTools({ session: await d.lq.session(agent.owner), agent, cache: d.store, day, held: held.map((p) => p.symbol), note: (t) => note(t) });
+        lqLine = r.line;
+        lqTools = r.tools;
+      } catch (e) {
+        const why = (e as Error).message.slice(0, 200);
+        lqLine = `Liquid: not reachable this run (${why}). You cannot trade there now.`;
+        await note(`Liquid could not be reached this run: ${why}`);
+      }
+    }
     // Pons launches it may propose, when its creator turned that on and Pons is connected.
     let ponsLine = "";
     const ponsTools: ExtraTool[] = [];
@@ -1628,6 +1646,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       ...(bnLine ? [bnLine] : []),
       ...(ibLine ? [ibLine] : []),
       ...(pbLine ? [pbLine] : []),
+      ...(lqLine ? [lqLine] : []),
       ...(ponsLine ? [ponsLine] : []),
       ...(loanLine ? [loanLine] : []),
       `Limits Nomad enforces: at most ${agent.limits.perTradeUsd} USDG a trade, ${limit} trades a day (${traded()} used today), ${BUYS_PER_RUN} buys a run, only tokens that pass its checks.`,
@@ -1635,7 +1654,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       await memory(),
       `Now: ${new Date(now).toISOString().slice(0, 16)} UTC. You run every ${everyText(agent.runEveryHours)}.`
     ].join("\n\n");
-    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...cbTools, ...bnTools, ...ibTools, ...pbTools, ...ponsTools, ...loanTools, ...tools]).catch(() => null);
+    const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...cbTools, ...bnTools, ...ibTools, ...pbTools, ...lqTools, ...ponsTools, ...loanTools, ...tools]).catch(() => null);
     track(r);
     const why = d.ai?.problem?.();
     if (!r) {

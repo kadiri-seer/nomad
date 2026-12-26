@@ -1244,6 +1244,44 @@ const IBKR: ServerProfile = {
   }
 };
 
+/** Liquid's Co-Invest servers: coinvest.liquid.trade or coinvest-computer.liquid.trade, at / or /mcp, on the default port. */
+const isLiquidHost = (url: string | undefined) => {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && (u.hostname === "coinvest.liquid.trade" || u.hostname === "coinvest-computer.liquid.trade") && !u.port && !u.username && !u.password && /^\/(mcp\/?)?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Liquid's Co-Invest MCP servers (https://docs.liquid.trade): market research, the Liquid account, and orders on perps,
+ * spot and prediction markets. Co-Invest asks you to confirm each order; Co-Invest Computer, for agents that trade on
+ * their own, places them without a confirmation card. Sign-in is Liquid's own OAuth and is never copied.
+ */
+const LIQUID: ServerProfile = {
+  id: "liquid",
+  vendor: "Liquid",
+  label: "Liquid Co-Invest MCP server",
+  matches: (t) => !!t.mcp && t.mcp.transport !== "stdio" && isLiquidHost(t.mcp.url),
+  keyVars: [],
+  emptyOkEnv: [],
+  limitVars: [],
+  looserDefaults: {},
+  apply(t, out, platform) {
+    const computer = /coinvest-computer\./.test(t.mcp?.url ?? "");
+    out.notes.push({
+      level: "warning",
+      category: "tools",
+      message: computer
+        ? `"${t.name}" is Liquid's Co-Invest Computer: it reads the Liquid account and places real orders without a confirmation card, within the limits set in Liquid.`
+        : `"${t.name}" is Liquid's Co-Invest MCP server: it reads the Liquid account and proposes orders, each one confirmed by you.`
+    });
+    out.manualSteps.push(`"${t.name}" signs in with Liquid, and the sign-in isn't copied: connect Liquid again on ${platform} (it opens Liquid's own sign-in page).`);
+  }
+};
+
 /** Binance's agent server: exactly https://agent.binance.com/mcp/agentic on the default port, no user name or password. */
 const isBinanceHost = (url: string | undefined) => {
   if (!url) return false;
@@ -1909,7 +1947,7 @@ const KUDO: ServerProfile = {
   }
 };
 
-const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, COINBASE, BINANCE, IBKR, PUBLIC_COM, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
+const PROFILES: ServerProfile[] = [PRIORS, OAK, HEDGEHOOD, BRAINCHAIN, HEY, RUSHR, QHOOKS, TOKYO, OSTRA, STOA, LONGBOW, ZOLVA, RAETO, TENSORGRID, COINBASE, BINANCE, IBKR, PUBLIC_COM, LIQUID, MEMORIA, ODDSENGINE, ROBINHOOD_TRADING, ROBINHOOD_BANKING, VIRTUALS, BULL, ZEROLUX, AUTONOMO, KUDO];
 
 /** Apply the profile of a known server, if any. Returns a copy; the input is not changed. */
 export function applyKnownServerProfile(tool: Tool, platformName = "the destination"): KnownServerProfileResult {
