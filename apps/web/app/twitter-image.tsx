@@ -4,6 +4,8 @@ import { ImageResponse } from "next/og";
 export const alt = "Nomad — Autonomous Agents with Guardrails";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
+// Made once at build: the static export for `nomad ui` needs it, and the card never changes between visits.
+export const dynamic = "force-static";
 
 export default function OpenGraphImage() {
   return new ImageResponse(
