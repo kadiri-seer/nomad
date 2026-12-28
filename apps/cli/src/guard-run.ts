@@ -48,7 +48,28 @@ export async function guardRun(o: GuardRunOptions): Promise<number> {
     if (d.ok) return null;
     return { jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: `Refused by Nomad Guard: ${d.why}` }], isError: true } };
   };
+  // A call that comes while the tool list is still on its way waits for it, so it is judged with the server's own
+  // read-only marks rather than by its name alone.
+  const waiting: Msg[] = [];
+  let forward: (m: Msg | Msg[]) => void = () => undefined;
+  const flush = () => {
+    if (listing.size) return;
+    for (const m of waiting.splice(0)) {
+      const r = screen(m);
+      if (r) write(r);
+      else forward(m);
+    }
+  };
+  const fromServerThenFlush = (m: Msg | Msg[]) => {
+    fromServer(m);
+    flush();
+  };
+  const hold = (m: Msg) => m.method === "tools/call" && listing.size > 0 && !marks.has(String(m.params?.name ?? ""));
   const outgoing = (m: Msg | Msg[]): Msg | Msg[] | null => {
+    if (!Array.isArray(m) && hold(m)) {
+      waiting.push(m);
+      return null;
+    }
     if (!Array.isArray(m)) {
       const r = screen(m);
       if (r) {
@@ -67,15 +88,17 @@ export async function guardRun(o: GuardRunOptions): Promise<number> {
   };
 
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  if (o.command?.length) return stdioProxy(o, rl, outgoing, fromServer);
-  if (o.url) return httpProxy(o, rl, outgoing, fromServer);
+  const bind = (f: (m: Msg | Msg[]) => void) => (forward = f);
+  if (o.command?.length) return stdioProxy(o, rl, outgoing, fromServerThenFlush, bind);
+  if (o.url) return httpProxy(o, rl, outgoing, fromServerThenFlush, bind);
   process.stderr.write("nomad guard run needs a server: -- <command> or --url <address>\n");
   return 2;
 }
 
 /** A local server: started as it was, its output passed back line by line. */
-function stdioProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterface>, outgoing: (m: Msg | Msg[]) => Msg | Msg[] | null, fromServer: (m: Msg | Msg[]) => void): Promise<number> {
+function stdioProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterface>, outgoing: (m: Msg | Msg[]) => Msg | Msg[] | null, fromServer: (m: Msg | Msg[]) => void, bind: (f: (m: Msg | Msg[]) => void) => void): Promise<number> {
   return new Promise((done) => {
+    bind((m) => child.stdin?.write(JSON.stringify(m) + "\n"));
     const [cmd, ...args] = o.command!;
     let child!: ChildProcess;
     const launch = (shell: boolean) => {
@@ -142,7 +165,7 @@ async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<{ event
 }
 
 /** A hosted server: each message posted to it, as Streamable HTTP or the older SSE transport. */
-async function httpProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterface>, outgoing: (m: Msg | Msg[]) => Msg | Msg[] | null, fromServer: (m: Msg | Msg[]) => void): Promise<number> {
+async function httpProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterface>, outgoing: (m: Msg | Msg[]) => Msg | Msg[] | null, fromServer: (m: Msg | Msg[]) => void, bind: (f: (m: Msg | Msg[]) => void) => void): Promise<number> {
   const headers: Record<string, string> = {};
   if (process.env.NOMAD_GUARD_HEADERS) {
     try {
@@ -221,6 +244,10 @@ async function httpProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterfa
 
   return new Promise((done) => {
     const pending = new Set<Promise<void>>();
+    bind((m) => {
+      const p = send(m).finally(() => pending.delete(p));
+      pending.add(p);
+    });
     rl.on("line", (line) => {
       if (!line.trim()) return;
       let m: Msg | Msg[];

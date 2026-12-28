@@ -129,6 +129,17 @@ describe("the guard in front of a local server", () => {
     expect(status.json.today.refused).toBe(4);
   });
 
+  it("judges calls with the server's read-only marks even when they come before its tool list", async () => {
+    process.env.FAKE_DELAY_MS = "1500";
+    try {
+      const got = await talk(["--server", "fake", "--", process.execPath, FAKE], [{ jsonrpc: "2.0", id: 1, method: "tools/list" }, call(2, "do_thing", {}), call(3, "swap", { token: "ETH", amount: "1" })]);
+      expect(text(got.get(2))).toMatch(/^ran do_thing/);
+      expect(text(got.get(3))).toMatch(/can't tell how much/);
+    } finally {
+      delete process.env.FAKE_DELAY_MS;
+    }
+  });
+
   it("lets an allowed tool through, counted", async () => {
     expect(nomad("guard", "allow", "fake", "swap").code).toBe(0);
     const got = await talk(["--server", "fake", "--", process.execPath, FAKE], [{ jsonrpc: "2.0", id: 1, method: "tools/list" }, call(2, "swap", { token: "ETH", amount: "1" })]);

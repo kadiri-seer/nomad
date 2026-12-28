@@ -38,8 +38,8 @@ function fakeRobinhood() {
   ];
   const issue = () => {
     n += 1;
-    access = `A${n}`;
-    refresh = `R${n}`;
+    access = `access-token-000${n}`;
+    refresh = `refresh-token-000${n}`;
     return { access_token: access, refresh_token: refresh, expires_in: 7 * 86400, token_type: "Bearer" };
   };
   const fetchImpl = (async (url: string, init: RequestInit) => {
@@ -81,9 +81,9 @@ async function connected(now = () => OPEN) {
 
 describe("Robinhood sign-in", () => {
   it("keeps the sign-in sealed: only the runner's secret opens it", () => {
-    const sealed = seal(SECRET, { access: "A1" });
-    expect(sealed).not.toContain("A1");
-    expect(unseal(SECRET, sealed)).toEqual({ access: "A1" });
+    const sealed = seal(SECRET, { access: "access-token-0001" });
+    expect(sealed).not.toContain("access-token-0001");
+    expect(unseal(SECRET, sealed)).toEqual({ access: "access-token-0001" });
     expect(unseal(OTHER, sealed)).toBeNull();
   });
 
@@ -106,8 +106,8 @@ describe("Robinhood sign-in", () => {
     expect(await accounts.status(ACCOUNT)).toMatchObject({ linked: true, agentic: true, broken: false, last4: "5678" });
     // The tokens are stored sealed, never as they are.
     const stored = String(await redis.cmd(["GET", `nomad:rh:cred:${ACCOUNT}`]));
-    expect(stored).not.toContain("A1");
-    expect(stored).not.toContain("R1");
+    expect(stored).not.toContain("access-token-0001");
+    expect(stored).not.toContain("refresh-token-0001");
     // A state works once.
     await expect(accounts.finish(url.searchParams.get("state")!, "good-code")).rejects.toThrow(/expired/);
   });
@@ -120,7 +120,7 @@ describe("Robinhood sign-in", () => {
     rh.expireNow();
     const s = await accounts.session(ACCOUNT);
     expect(JSON.parse(await s.call("get_portfolio", { account_number: "9AG005678" }))).toMatchObject({ total_value: "120.50" });
-    expect(rh.seen.filter((x) => x.url.endsWith("/oauth2/token/") && x.body.includes("refresh_token=R1"))).toHaveLength(1);
+    expect(rh.seen.filter((x) => x.url.endsWith("/oauth2/token/") && x.body.includes("refresh_token=refresh-token-0001"))).toHaveLength(1);
     // Six days on, the schedule renews it before it lapses.
     t += 6 * 86400_000;
     expect(await accounts.keepAlive()).toBe(1);
@@ -130,7 +130,7 @@ describe("Robinhood sign-in", () => {
     const a2 = robinhoodAccounts({ redis: redis2, secret: SECRET, fetchImpl: rh2.fetchImpl, now: () => t });
     const u = new URL(await a2.start(ACCOUNT, "https://x.test/cb"));
     await a2.finish(u.searchParams.get("state")!, "good-code");
-    await rh2.fetchImpl("https://api.robinhood.com/oauth2/token/", { method: "POST", body: "grant_type=refresh_token&refresh_token=R1" });
+    await rh2.fetchImpl("https://api.robinhood.com/oauth2/token/", { method: "POST", body: "grant_type=refresh_token&refresh_token=refresh-token-0001" });
     t += 7 * 86400_000;
     await expect(a2.session(ACCOUNT)).rejects.toBeInstanceOf(RhNotLinked);
     expect(await a2.status(ACCOUNT)).toMatchObject({ linked: true, broken: true });
