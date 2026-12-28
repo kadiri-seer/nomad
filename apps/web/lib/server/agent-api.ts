@@ -222,7 +222,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
  * it is waiting for, or its moves and reports: those are for its creator (ownerAgent, behind a signature).
  */
 export function publicAgent(a: AgentRecord) {
-  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ibAccount: _i, pbAccount: _pb, lqAccount: _lq, pons: _po, closed, ...rest } = a;
+  const { deferredAction: _d, prevSession: _s, instructions, pendingJob: _p, pendingHire: _h, rhAccount: _r, cbAccount: _c, bnAccount: _b, ibAccount: _i, pbAccount: _pb, lqAccount: _lq, pons: _po, terminal: _t, closed, ...rest } = a;
   // Whether its runner key may use Longbow, read from its grant itself (a grant naming the wrong contracts does not count).
   return { ...rest, ...(a.live && closed ? { closed } : {}), hasInstructions: !!instructions, sessionLongbow: grantUsesLongbow(a.deferredAction), sessionRegistry: grantUsesRegistry(a.deferredAction), sessionTokyo: !!a.sessionSigns && grantUsesTokyo(a.deferredAction), sessionPons: grantUsesPons(a.deferredAction) };
 }
@@ -230,7 +230,7 @@ export function publicAgent(a: AgentRecord) {
 /** What the agent's creator sees: the public view plus what it is waiting for. */
 export function ownerAgent(a: AgentRecord) {
   const p = a.pendingJob;
-  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), ...(a.ibAccount ? { ibAccount: a.ibAccount } : {}), ...(a.pbAccount ? { pbAccount: a.pbAccount } : {}), ...(a.lqAccount ? { lqAccount: a.lqAccount } : {}), ...(a.pons ? { pons: a.pons } : {}), ...(a.closed ? { closed: a.closed } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
+  return { ...publicAgent(a), ...(a.rhAccount ? { rhAccount: a.rhAccount } : {}), ...(a.cbAccount ? { cbAccount: a.cbAccount } : {}), ...(a.bnAccount ? { bnAccount: a.bnAccount } : {}), ...(a.ibAccount ? { ibAccount: a.ibAccount } : {}), ...(a.pbAccount ? { pbAccount: a.pbAccount } : {}), ...(a.lqAccount ? { lqAccount: a.lqAccount } : {}), ...(a.pons ? { pons: a.pons } : {}), ...(a.closed ? { closed: a.closed } : {}), ...(a.terminal ? { terminal: { device: a.terminal.device, at: a.terminal.at } } : {}), waitingFor: p ? (p.kind === "check" ? `a second opinion on ${p.symbol}` : "an answer from Idlex") : a.pendingHire ? `an answer from Zero Lux agent ${a.pendingHire.name}` : null };
 }
 
 const TRANSFER_EVENT = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
@@ -252,6 +252,8 @@ export type Registration = {
   signature: string;
   /** Stocks agents: the creator confirmed STOCKS_NOTICE. */
   stocksConfirmed?: boolean;
+  /** A draft from `nomad deploy` whose terminal its creator chose to link to this agent. */
+  terminalDraft?: string;
 };
 
 /**

@@ -6,6 +6,8 @@
 import { randomBytes } from "node:crypto";
 import { scanText } from "@nomad/security";
 import type { RedisLike } from "../redis";
+import { MAX_PER_TRADE_USD, MAX_TRADES_PER_DAY, RUN_EVERY_HOURS_CUSTOM } from "../agents/shared";
+import { validHash } from "./terminal";
 
 export type AgentDraft = {
   v: 1;
@@ -20,12 +22,33 @@ export type AgentDraft = {
   /** From Nomad Live: the cloned agent's limits and the services it uses, for the person cloning it to check. */
   limits?: { perTradeUsd: string; tradesPerDay: number; runEveryHours?: number };
   stack?: string[];
+  /** From `nomad deploy`: services its local tools match that hosted agents can connect on the account page. */
+  suggest?: string[];
+  /** From `nomad deploy`: the hash of the terminal's secret, and the computer's name, for linking the terminal. */
+  link?: string;
+  device?: string;
 };
 
 export const DRAFT_TTL_SECONDS = 24 * 3600;
 const KEY = (id: string) => `nomad:agent-draft:${id}`;
 const plain = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, max) : "");
 const names = (v: unknown) => (Array.isArray(v) ? v.map((x) => plain(x, 64)).filter(Boolean).slice(0, 40) : []);
+
+/** Limits a draft from the command line suggests (from Nomad Guard, and how often to run), within what agents allow. */
+function limitsFrom(v: unknown): AgentDraft["limits"] | null {
+  if (!v || typeof v !== "object") return null;
+  const l = v as Record<string, unknown>;
+  const per = Number(l.perTradeUsd);
+  const day = Number(l.tradesPerDay);
+  const every = Number(l.runEveryHours);
+  const okEvery = (RUN_EVERY_HOURS_CUSTOM as readonly number[]).includes(every);
+  if (!Number.isFinite(per) && !Number.isFinite(day) && !okEvery) return null;
+  return {
+    perTradeUsd: (Number.isFinite(per) ? Math.min(MAX_PER_TRADE_USD, Math.max(0.1, per)) : 0.3).toFixed(2),
+    tradesPerDay: Number.isFinite(day) ? Math.min(MAX_TRADES_PER_DAY, Math.max(1, Math.floor(day))) : 3,
+    ...(okEvery ? { runEveryHours: every } : {})
+  };
+}
 
 export class DraftError extends Error {
   constructor(public status: number, message: string) {
@@ -51,6 +74,9 @@ export async function checkDraft(b: Record<string, unknown>, venin: (path: strin
     from: plain(b.from, 40) || "your agent",
     cloud: names(b.cloud),
     local: names(b.local),
+    ...(limitsFrom(b.limits) ? { limits: limitsFrom(b.limits)! } : {}),
+    ...(names(b.suggest).length ? { suggest: names(b.suggest).slice(0, 12) } : {}),
+    ...(validHash(b.link) ? { link: b.link, device: plain(b.device, 40) || "a computer" } : {}),
     at: now
   };
 }

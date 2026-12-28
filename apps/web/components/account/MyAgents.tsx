@@ -26,6 +26,7 @@ import type { Portfolio } from "@/lib/server/agent-portfolio";
 
 type AgentView = {
   id: string;
+  terminal?: { device: string; at: number };
   name: string;
   template: "trader" | "blank" | "researcher" | "stocks";
   status: "active" | "paused";
@@ -357,6 +358,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       <TokyoEditor client={client} agent={agent} onChanged={onChanged} />
       <RaetoEditor client={client} agent={agent} onChanged={onChanged} />
       <LiveEditor client={client} agent={agent} onChanged={onChanged} />
+      {agent.terminal && <TerminalLink client={client} agent={agent} onChanged={onChanged} />}
       <label className="acct-field">
         <span>Paid help</span>
         <select
@@ -756,6 +758,35 @@ function RaetoEditor({ client, agent, onChanged }: { client: Client; agent: Agen
           {saved ? "Saved" : busy ? "Saving..." : "Save"}
         </button>
       )}
+    </div>
+  );
+}
+
+/** The terminal that deployed it, when linked: which computer, and unlinking it (signed). */
+function TerminalLink({ client, agent, onChanged }: { client: Client; agent: AgentView; onChanged: (a: AgentView) => void }) {
+  const [busy, setBusy] = useState(false);
+  const unlink = async () => {
+    setBusy(true);
+    try {
+      const at = Date.now();
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, "unlink terminal", at) });
+      const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "unlink-terminal", at, signature }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+      onChanged({ ...agent, ...j.agent, terminal: undefined });
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="acct-field">
+      <span>Terminal</span>
+      <p className="acct-small">Linked to the terminal on {agent.terminal!.device}: it can see this agent&apos;s runs and send it instructions and tasks (nomad logs, nomad deploy --update, nomad handoff --to cloud). It can&apos;t change limits or move money.</p>
+      <button type="button" className="acct-secondary" onClick={unlink} disabled={busy}>
+        {busy ? "Unlinking..." : "Unlink"}
+      </button>
     </div>
   );
 }

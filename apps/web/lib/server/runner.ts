@@ -69,6 +69,7 @@ import { coinbaseTools } from "./coinbase-tools";
 import { ibkrTools } from "./ibkr-tools";
 import { runTally } from "./live";
 import { agentRunTally } from "./score";
+import { taskKey, taskText, type TerminalTask } from "./terminal";
 import { publicTools } from "./public-tools";
 import { liquidTools } from "./liquid-tools";
 import type { LqSession } from "./liquid-account";
@@ -334,7 +335,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto", "live", "pons", "lqAccount"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto", "live", "pons", "lqAccount", "terminal"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -365,6 +366,14 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     if (viaRaeto) d = { ...d, ai: viaRaeto };
   }
   const grantAtStart = grantOf(agent);
+  // A one-off task from its linked terminal (nomad handoff --to cloud), read ahead of its standing instructions.
+  const task = agent.template === "trader" ? null : await d.store.cacheGet<TerminalTask>(taskKey(agent.id)).catch(() => null);
+  let taskUsed = false;
+  const withTask = (parts: string[]) => {
+    if (!task) return parts;
+    taskUsed = true;
+    return [taskText(task), ...parts];
+  };
   /** Its runner key's grant includes Longbow's vault and Morpho Blue (read from the grant itself). */
   const keyLongbow = () => grantUsesLongbow(agent.deferredAction);
   const lines: string[] = [];
@@ -706,6 +715,10 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     if (aiCost > 0) {
       rec.aiCostMicros = aiCost;
       await d.credits.charge(agent.owner, BigInt(aiCost)).catch(() => false);
+    }
+    if (taskUsed && task) {
+      await d.store.cacheSet(taskKey(agent.id), null, 1).catch(() => undefined);
+      await note("Worked on the task from its terminal this run.");
     }
     rec.endedAt = Math.max(now, d.now());
     await d.store.addRun(agent.id, rec).catch(() => undefined);
@@ -1094,7 +1107,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       await note("Waiting: the research AI is not available right now. It tries again next run.");
       return finish();
     }
-    const prompt = [`What the owner wants looked into:\n${(agent.instructions?.trim() || DEFAULT_RESEARCH).slice(0, INSTRUCTIONS_MAX)}`, helpLine(), await memory(), `Today is ${new Date(now).toISOString().slice(0, 10)} (UTC).`].join("\n\n");
+    const prompt = withTask([`What the owner wants looked into:\n${(agent.instructions?.trim() || DEFAULT_RESEARCH).slice(0, INSTRUCTIONS_MAX)}`, helpLine(), await memory(), `Today is ${new Date(now).toISOString().slice(0, 10)} (UTC).`]).join("\n\n");
     const r = await d.ai.withTools(prompt, RESEARCH_SYSTEM, undefined, hireTools()).catch(() => null);
     track(r);
     if (!r) {
@@ -1640,7 +1653,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
         }
       }
     }
-    const prompt = [
+    const prompt = withTask([
       `Owner's instructions:\n${(agent.instructions ?? "").slice(0, INSTRUCTIONS_MAX) || "(none: trade carefully on Robinhood Chain and learn as you go)"}`,
       `Your strategy so far (you wrote it):\n${strategy || "none yet: write one with nomad_update_strategy once you have a view."}`,
       helpLine(),
@@ -1656,7 +1669,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
       `Your runtime: you run every ${everyText(agent.runEveryHours)}. This run allows up to ${AUTONOMY_LIMITS.maxCalls} tool calls over ${AUTONOMY_LIMITS.maxRounds} rounds and about ${Math.round(AUTONOMY_LIMITS.maxMs / 60_000)} minutes; after that you must answer with what you have. Your notes keep your latest ${NOTES_KEPT} (each up to 400 characters; nomad_recall searches them). Your strategy holds up to ${STRATEGY_MAX_CHARS} characters. Your owner's instructions can be up to ${INSTRUCTIONS_MAX} characters, and you see all of them. Each run's AI use and network fees are paid from your owner's credits.`,
       await memory(),
       `Now: ${new Date(now).toISOString().slice(0, 16)} UTC. You run every ${everyText(agent.runEveryHours)}.`
-    ].join("\n\n");
+    ]).join("\n\n");
     const r = await d.ai!.withTools!(prompt, AUTONOMY_SYSTEM(agent.name), AUTONOMY_LIMITS, [...hireTools(), ...rhTools, ...cbTools, ...bnTools, ...ibTools, ...pbTools, ...lqTools, ...ponsTools, ...loanTools, ...tools]).catch(() => null);
     track(r);
     const why = d.ai?.problem?.();
@@ -1769,14 +1782,14 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     return finish();
   }
   const usdg = await d.balanceOf(USDG, agent.account);
-  const prompt = [
+  const prompt = withTask([
     `Owner's instructions:\n${(stocks ? agent.instructions?.trim() || DEFAULT_STOCKS : (agent.instructions ?? "")).slice(0, INSTRUCTIONS_MAX)}`,
     `Limits: at most ${agent.limits.perTradeUsd} USDG a trade, ${limit} trades a day (${traded()} used today). Wallet: ${usdgText(usdg)} USDG.`,
     `Holding: ${held.length ? held.map((p) => p.symbol).join(", ") : "nothing"}.`,
     stocks
       ? `Robinhood stock tokens that passed every check (Stoa routes them, not halted, within ${MAX_STOCK_GAP_PCT}% of Robinhood's price, real liquidity):\n${passing.slice(0, 8).map((c) => facts(c).replace(/\n/g, "; ")).join("\n") || "none"}`
       : `Tokens that passed every safety check:\n${passing.slice(0, 6).map((c) => facts(c).replace(/\n/g, "; ")).join("\n") || "none"}`
-  ].join("\n\n");
+  ]).join("\n\n");
   const r = await research("decide", `${prompt}\n\n${await memory()}`, DECIDE_TOOLS_SYSTEM, prompt, DECIDE_SYSTEM);
   if (r === "pending") await note("Asked Idlex what to do, following its instructions. It acts on the answer next run, within its limits.");
   else if (r) await actOn(r.text, r.by, r.used);

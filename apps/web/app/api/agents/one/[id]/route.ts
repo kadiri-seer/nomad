@@ -5,6 +5,7 @@
  */
 import { HIDE_FROM_LIVE_ACTION, SHOW_ON_LIVE_ACTION } from "@/lib/live/shared";
 import { liveIndex } from "@/lib/server/live";
+import { terminalLinks } from "@/lib/server/terminal";
 import { PB_MARKET_NAMES, PB_STOP_ACTION, pbTradeAction, validPbLimits, type PbLimits } from "@/lib/public-com/shared";
 import { LQ_STOP_ACTION, lqTradeAction, validLqLimits, type LqLimits } from "@/lib/liquid/shared";
 import { liquidAccounts } from "@/lib/server/liquid-account";
@@ -201,6 +202,8 @@ export async function POST(req: Request, ctx: Ctx) {
       ? RH_STOP_ACTION
       : limits
       ? limitsAction(limits)
+      : b.action === "unlink-terminal"
+      ? "unlink terminal"
       : b.action === "pause" || b.action === "resume"
       ? b.action
       : b.action === "schedule" && (RUN_EVERY_HOURS_CUSTOM as readonly number[]).includes(Number(b.runEveryHours))
@@ -345,6 +348,10 @@ export async function POST(req: Request, ctx: Ctx) {
       await env.store.save(a);
       await env.store.addMove(id, { at: Date.now(), text: `Its creator let it borrow USDG on Longbow against a stock token it holds, up to ${borrowCap} USDG owed in all, only to a health factor of 2 or more. Nomad checks any loan every 15 minutes and pays it down below 1.5.` });
     }
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "unlink-terminal") {
+    await terminalLinks(env.redis, env.store).unlink(a);
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "live") {

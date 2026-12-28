@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { taskKey } from "../../apps/web/lib/server/terminal";
 import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionData, erc20Abi, keccak256, parseAbi, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { encodeCallsMAv2 } from "@alchemy/smart-accounts";
@@ -751,6 +752,18 @@ describe("research, reports and memory", () => {
     const d2 = researching("REPORT: quiet day");
     await runAgent(harness({ ai: d2.ai }).d, agent({ template: "researcher" }));
     expect(d2.asked[0].prompt).toMatch(/projects and tokens on Robinhood Chain/);
+  });
+
+  it("a task from its linked terminal goes first in its next run, once", async () => {
+    const { ai, asked } = researching("REPORT: six launches with real volume.");
+    const h = harness({ ai });
+    await h.store.cacheSet(taskKey("7"), { text: "Rank this week's launches by volume.", at: 1, device: "laptop" }, 3600);
+    const lines = await runAgent(h.d, agent({ template: "researcher", instructions: "watch new launches" }));
+    expect(asked[0].prompt.indexOf("Rank this week's launches by volume.")).toBeLessThan(asked[0].prompt.indexOf("watch new launches"));
+    expect(lines).toContain("Worked on the task from its terminal this run.");
+    expect(await h.store.cacheGet(taskKey("7"))).toBeNull();
+    await runAgent(h.d, agent({ template: "researcher", instructions: "watch new launches" }));
+    expect(asked[1].prompt).not.toContain("Rank this week's launches");
   });
 
   it("a Researcher waits when research is not available, and Venin keeps planted text out of reports and notes", async () => {

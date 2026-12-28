@@ -230,6 +230,11 @@ export type AgentRecord = {
   live?: boolean;
   /** Trading its creator's Liquid account, within these limits, when they set it to. */
   lqAccount?: { perOrderUsd: string; ordersPerDay: number; maxLeverage: number };
+  /**
+   * The terminal that ran `nomad deploy` for it, when its creator linked it: the hash of that terminal's secret (kept
+   * on the creator's computer), the computer's name and when. It can read its runs and send it instructions and tasks.
+   */
+  terminal?: { hash: string; device: string; at: number };
   /** Whether it may propose Pons launches (each approved by its creator). */
   pons?: boolean;
   /** Its closed trades that had a recorded cost: how many, how many sold for more, and totals in micro-USD. */

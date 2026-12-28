@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { COMPONENT_CATEGORIES, jsonSchemas, type ComponentCategory } from "@nomad/schema";
 import { NOMAD_VERSION, NomadError, SUPPORT_DESCRIPTIONS } from "@nomad/core";
 import { displayPath, makeTempDir, nomadHome, resolveRoot } from "@nomad/core/node";
-import { Nomad, missingApprovals, parseSource, type Approvals, type MigrationPlan } from "@nomad/migration";
+import { Nomad, missingApprovals, parseSource, readPolicy, type Approvals, type MigrationPlan } from "@nomad/migration";
 import { HANDOFF_AGENTS, HANDOFF_FILE, HANDOFF_NAMES, HANDOFF_POINTER_FILE, handoffAgent, handoffMarkdown, readSession, sessionFiles, withPointer, type HandoffAgent } from "@nomad/migration";
 import { analyzeCompatibility } from "@nomad/compatibility";
 import { findAdapter, getAdapter, listAdapters } from "@nomad/adapters";
@@ -270,39 +270,147 @@ program
 
 /* ------------------------------ deploy ------------------------------ */
 
+/** nomad handoff --to cloud: the task from the newest coding session here, for the deployed agent's next run. */
+async function handoffToCloud(project: string, o: { from?: string; session?: string; agentName?: string; dryRun?: boolean }): Promise<number> {
+  const { readLinks, pickLink, terminalCall, cloudTask } = await import("./deploy");
+  const pick = pickLink(readLinks(), o.agentName);
+  if ("error" in pick) throw new NomadError(pick.error, "not-found");
+  const fromList = o.from ? [handoffAgent(o.from)] : HANDOFF_AGENTS;
+  if (fromList.some((a) => !a)) throw new NomadError(`"${o.from}" can't hand off yet.`, "usage", `Hand off from ${HANDOFF_AGENTS.join(" or ")}.`);
+  let from: HandoffAgent;
+  let file: string;
+  if (o.session) {
+    from = (fromList[0] as HandoffAgent) ?? "claude-code";
+    file = resolve(o.session);
+    if (!existsSync(file)) throw new NomadError(`No session log at ${o.session}.`, "not-found");
+  } else {
+    const pickS = (fromList as HandoffAgent[]).flatMap((a) => sessionFiles(a, project).slice(0, 1).map((f) => ({ a, f }))).sort((x, y) => statSync(y.f).mtimeMs - statSync(x.f).mtimeMs)[0];
+    if (!pickS) throw new NomadError(`No Claude Code or Codex session was found for ${displayPath(project)}.`, "not-found", "Run this in the project folder the agent was working in, or pass --session.");
+    from = pickS.a;
+    file = pickS.f;
+  }
+  const session = readSession(from, file);
+  const task = cloudTask(session);
+  if (!task.replace(/^Goal:\s*/, "").trim()) throw new NomadError("The session has no task to hand over.", "not-found");
+  const summary = [bold(`Handing the task from ${HANDOFF_NAMES[from]} to ${pick.name} on Nomad`), dim("It doesn't get your files, keys or local tools: only the task, below. It works on it at its next run, within its limits."), "", task];
+  if (o.dryRun) {
+    print(out(), () => [...summary, "", dim("Preview only. Run again without --dry-run to send it.")], { from, to: "cloud", agent: pick.name, task });
+    return EXIT.ok;
+  }
+  const r = await terminalCall<{ queued?: boolean; linked?: boolean; note?: string }>(pick, { action: "task", task });
+  if (r.linked === false) throw new NomadError(r.note ?? "This terminal isn't linked to the agent.", "not-found");
+  print(out(), () => [...summary, "", `${green("Sent.")} ${pick.name} works on it at its next run, within 15 minutes. See what it did with: nomad logs`], { from, to: "cloud", agent: pick.name, task, queued: true });
+  return EXIT.ok;
+}
+
+const RUN_EVERY_TEXT = "0.25, 1, 3, 6, 12 or 24";
+
 program
   .command("deploy <source>")
   .description("run an agent you have on Nomad's cloud, around the clock, with its own wallet and limits")
   .option("--source-dir <dir>", "platform directory")
   .option("--agent <id>", "agent inside the platform")
+  .option("--every <hours>", `how often it runs, in hours (${RUN_EVERY_TEXT})`)
+  .option("--update", "send this agent's current instructions to the agent you already deployed from it")
+  .option("--agent-name <name>", "with --update: which deployed agent, when this computer deployed more than one")
+  .option("--no-link", "don't offer to link this terminal to the agent")
   .option("--dry-run", "only show what would be sent")
   .option("--no-open", "do not open a browser")
   .addOption(new Option("--site <url>").hideHelp())
   .action((source, o) =>
     run(async (nomad) => {
-      const { deployDraft, uploadDraft, DEFAULT_SITE } = await import("./deploy");
+      const { deployDraft, deployLimits, uploadDraft, newSecret, saveLink, readLinks, pickLink, terminalCall, RUN_EVERY, DEFAULT_SITE } = await import("./deploy");
       const spec = await parseSource(nomad, source, { sourceDir: o.sourceDir, agent: o.agent });
       const loaded = await nomad.loadSource(spec);
       const from = loaded.sourceAdapter?.info.displayName ?? "your agent";
       const draft = deployDraft(loaded.doc, from);
+
+      if (o.update) {
+        const pick = pickLink(readLinks(), o.agentName ?? draft.name);
+        if ("error" in pick) throw new NomadError(pick.error, "not-found");
+        if (o.dryRun) {
+          print(out(), () => [`Would send ${bold(draft.name)}'s instructions from ${from} (${draft.instructions.length} characters) to the deployed agent.`, dim("Preview only. Run again without --dry-run to send them.")], { draft });
+          return;
+        }
+        const r = await terminalCall<{ changed?: boolean; linked?: boolean; note?: string }>(pick, { action: "instructions", instructions: draft.instructions });
+        if (r.linked === false) throw new NomadError(r.note ?? "This terminal isn't linked to the agent.", "not-found");
+        print(out(), () => [r.changed ? `${green("Updated.")} ${pick.name} uses ${from}'s current instructions from its next run.` : `${pick.name} already has these instructions.`, ...(draft.trimmed ? [yellow("They were shortened to fit 4,000 characters.")] : []), dim("Its limits and accounts stay as set on your account page.")], r);
+        return;
+      }
+
+      let every: number | undefined;
+      if (o.every !== undefined) {
+        every = Number(o.every);
+        if (!RUN_EVERY.includes(every)) throw new NomadError(`--every must be one of ${RUN_EVERY_TEXT} hours.`, "usage");
+      }
+      const { existsSync: has } = await import("node:fs");
+      const { policyPath } = await import("@nomad/migration");
+      const guard = has(policyPath()) ? readPolicy() : null;
+      const limits = deployLimits(guard, every);
+      if (limits) draft.limits = limits;
+      const link = o.link ? newSecret() : null;
+      if (link) {
+        draft.link = link.hash;
+        draft.device = link.device;
+      }
       const site = typeof o.site === "string" && /^https?:\/\/[^\s/]+$/.test(o.site) ? o.site : process.env.NOMAD_SITE?.trim() || DEFAULT_SITE;
       const lines = () => [
         `${bold(draft.name)} from ${from}, as ${draft.template === "researcher" ? "a Researcher (writes you reports, never trades)" : "an agent with its own instructions (it can trade, within the limits you set)"}. You can change this before creating it.`,
         `Instructions: ${draft.instructions.length} characters${draft.trimmed ? yellow(" (shortened to fit; edit them on the next page)") : ""}.`,
         ...(draft.cloud.length ? [`Tools it keeps in the cloud: ${draft.cloud.join(", ")}.`] : []),
+        ...(draft.suggest?.length ? [`Connect on your account page instead: ${draft.suggest.join(", ")}.`] : []),
         ...(draft.local.length ? [dim(`Stay on this computer: ${draft.local.join(", ")}. Keys, sign-ins and local programs are never sent.`)] : []),
+        ...(draft.limits ? [`Limits to start from${guard ? " (from Nomad Guard)" : ""}: up to ${draft.limits.perTradeUsd} USDG a trade, ${draft.limits.tradesPerDay} trades a day${draft.limits.runEveryHours ? `, a run every ${draft.limits.runEveryHours} hours` : ""}.${guard && (guard.perActionUsd > 50 || guard.actionsPerDay > 10) ? dim(" Agents on Nomad allow at most 50 USDG a trade and 10 a day.") : ""}`] : []),
+        ...(link ? [dim(`This terminal can be linked to it on the next page, for nomad logs, nomad deploy --update and nomad handoff --to cloud.`)] : []),
         ...(loaded.scan.findings.length ? [dim(`${loaded.scan.findings.length} secret(s) were removed before anything was prepared.`)] : [])
       ];
       if (o.dryRun) {
-        print(out(), () => [...lines(), "", dim("Preview only. Run again without --dry-run to continue on your Nomad account.")], { draft });
+        const { link: _l, ...shown } = draft;
+        print(out(), () => [...lines(), "", dim("Preview only. Run again without --dry-run to continue on your Nomad account.")], { draft: shown });
         return;
       }
-      const { url } = await uploadDraft(draft, site);
-      print(out(), () => [...lines(), "", `${green("Ready.")} Finish on your Nomad account: choose its type and limits, then create it.`, url, dim("The draft is kept for 24 hours.")], { draft, url });
+      const { url, id } = await uploadDraft(draft, site);
+      if (link) saveLink({ name: draft.name, from, site, secret: link.secret, draft: id, at: new Date().toISOString() });
+      const { link: _l, ...shown } = draft;
+      print(out(), () => [...lines(), "", `${green("Ready.")} Finish on your Nomad account: choose its type and limits, then create it.`, url, dim("The draft is kept for 24 hours."), ...(link ? [dim("Then: nomad logs")] : [])], { draft: shown, url });
       if (o.open && !out().json && process.stdout.isTTY) {
         const [cmd, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
         spawn(cmd as string, args as string[], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
       }
+    })
+  );
+
+program
+  .command("logs")
+  .description("see what the agent you deployed from this computer did in its recent runs")
+  .option("--agent-name <name>", "which deployed agent, when this computer deployed more than one")
+  .option("--runs <n>", "how many runs to show (1 to 30)", "5")
+  .action((o) =>
+    run(async () => {
+      const { readLinks, pickLink, terminalCall } = await import("./deploy");
+      const pick = pickLink(readLinks(), o.agentName);
+      if ("error" in pick) throw new NomadError(pick.error, "not-found");
+      const n = Math.max(1, Math.min(30, Math.floor(Number(o.runs)) || 5));
+      const s = await terminalCall<import("./deploy").TerminalStatus>(pick, { action: "status", runs: n });
+      if (!s.linked || !s.agent) {
+        print(out(), () => [yellow(`${pick.name} isn't linked to this terminal yet.`), s.note ?? "", dim(`If the draft expired, run nomad deploy again.`)], s);
+        return;
+      }
+      const a = s.agent;
+      const when = (t: number) => new Date(t).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+      print(
+        out(),
+        () => [
+          `${bold(a.name)}: ${a.status === "active" ? green("running") : yellow("paused")}, every ${a.runEveryHours} hour${a.runEveryHours === 1 ? "" : "s"}, up to ${a.limits.perTradeUsd} USDG a trade, ${a.limits.tradesPerDay} trades a day.`,
+          dim(`Wallet ${a.wallet}. Last run: ${a.lastRunAt ? when(a.lastRunAt) : "not yet"}. Score: ${a.score}`),
+          ...(s.task ? [`Waiting for its next run: the task you sent at ${when(s.task.at)}.`] : []),
+          "",
+          ...(s.runs?.length
+            ? s.runs.flatMap((r) => [bold(when(r.at)) + dim(`  ${r.calls} call${r.calls === 1 ? "" : "s"}${r.blocked ? `, ${r.blocked} held back by its limits` : ""}`), ...(r.lines.length ? r.lines.map((l) => `  ${l}`) : [dim("  Nothing to report.")]), ""])
+            : [dim("No runs yet. Its first run is within 15 minutes of being created and funded.")])
+        ],
+        s
+      );
     })
   );
 
@@ -424,7 +532,8 @@ approvalOptions(
   program
     .command("handoff")
     .description("hand a task mid-way to another coding agent: nomad handoff --to codex")
-    .requiredOption("--to <agent>", `the agent that continues (${HANDOFF_AGENTS.join(", ")})`)
+    .requiredOption("--to <agent>", `the agent that continues (${HANDOFF_AGENTS.join(", ")}, or cloud: the agent you deployed from this computer)`)
+    .option("--agent-name <name>", "with --to cloud: which deployed agent, when this computer deployed more than one")
     .option("--from <agent>", "the agent that was working (default: the other one with the newest session here)")
     .option("--project <dir>", "the project folder (default: this folder)")
     .option("--session <file>", "a specific session log to read")
@@ -433,6 +542,7 @@ approvalOptions(
 ).action((o) =>
   run(async (nomad) => {
     const project = resolveRoot(o.project ?? process.cwd());
+    if (String(o.to).toLowerCase() === "cloud") return handoffToCloud(project, o);
     const to = handoffAgent(o.to);
     if (!to) throw new NomadError(`"${o.to}" can't take a handoff yet.`, "usage", `Hand off to ${HANDOFF_AGENTS.join(" or ")}.`);
     const fromList = o.from ? [handoffAgent(o.from)] : HANDOFF_AGENTS.filter((a) => a !== to);

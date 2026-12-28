@@ -205,6 +205,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
   const [view, setView] = useState<"home" | "create">("home");
   // A draft from `nomad deploy` (an agent from another app) opens Create agent filled in.
   const [draft, setDraft] = useState<DeployDraft | null>(null);
+  const [draftId, setDraftId] = useState<string | null>(null);
   useEffect(() => {
     // "Deploy an Agent" anywhere on the site opens Create agent straight away.
     if (new URLSearchParams(window.location.search).get("create") === "1") {
@@ -220,6 +221,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
         const j = await r.json();
         if (!r.ok) throw new Error(j.error ?? "This draft has expired. Run nomad deploy again.");
         setDraft(j.draft as DeployDraft);
+        setDraftId(id);
         setView("create");
       })
       .catch((e) => window.dispatchEvent(new CustomEvent("nomad-account-error", { detail: (e as Error).message })))
@@ -328,7 +330,7 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
   return (
     <Shell right={<button type="button" className="acct-quiet" onClick={onSignOut}>Sign out</button>}>
       {view === "create" ? (
-        <Create client={client} bal={bal} usdOf={usdOf} draft={draft} mintingOpen={canCreate} onBack={() => (setView("home"), setDraft(null))} onConfirm={setConfirm} />
+        <Create client={client} bal={bal} usdOf={usdOf} draft={draft} draftId={draftId} mintingOpen={canCreate} onBack={() => (setView("home"), setDraft(null))} onConfirm={setConfirm} />
       ) : (
         <div className="acct-stack">
           <section className="acct-balance" aria-label="Balance">
@@ -547,15 +549,17 @@ function Home({ client, onSignOut }: { client: Client; onSignOut: () => void }) 
   );
 }
 
-type DeployDraft = { name: string; template: Template; instructions: string; trimmed: boolean; from: string; cloud: string[]; local: string[]; limits?: { perTradeUsd: string; tradesPerDay: number; runEveryHours?: number }; stack?: string[] };
+type DeployDraft = { name: string; template: Template; instructions: string; trimmed: boolean; from: string; cloud: string[]; local: string[]; limits?: { perTradeUsd: string; tradesPerDay: number; runEveryHours?: number }; stack?: string[]; suggest?: string[]; link?: string; device?: string };
 
-function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: { client: Client; bal: { nomad: bigint; usdg: bigint } | null; usdOf: (n: bigint) => string; draft: DeployDraft | null; mintingOpen: boolean; onBack: () => void; onConfirm: (c: Confirm) => void }) {
+function Create({ client, bal, usdOf, draft, draftId, mintingOpen, onBack, onConfirm }: { client: Client; bal: { nomad: bigint; usdg: bigint } | null; usdOf: (n: bigint) => string; draft: DeployDraft | null; draftId: string | null; mintingOpen: boolean; onBack: () => void; onConfirm: (c: Confirm) => void }) {
   const [name, setName] = useState(draft?.name ?? "");
   const [template, setTemplate] = useState<Template>(draft?.template ?? "trader");
   const researcher = template === "researcher";
   const stocks = template === "stocks";
   const [stocksOk, setStocksOk] = useState(false);
   const [instructions, setInstructions] = useState(draft?.instructions ?? "");
+  // Linking the terminal that ran nomad deploy: on by default, since it is usually the creator's own computer.
+  const [linkTerminal, setLinkTerminal] = useState(!!draft?.link);
   const [perTrade, setPerTrade] = useState(draft?.limits?.perTradeUsd ?? "0.30");
   const [perDay, setPerDay] = useState(draft?.limits?.tradesPerDay ?? 3);
   const [every, setEvery] = useState<number>(draft?.limits?.runEveryHours ?? DEFAULT_RUN_EVERY_HOURS);
@@ -652,6 +656,7 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
             tradesPerDay: perDay,
             ...(own ? { instructions: own } : {}),
             ...(stocks ? { stocksConfirmed: true } : {}),
+            ...(linkTerminal && draft?.link && draftId ? { terminalDraft: draftId } : {}),
             runEveryHours: schedule,
             sessionEntityId: grant.entityId,
             sessionDeadline: grant.deadline,
@@ -691,7 +696,16 @@ function Create({ client, bal, usdOf, draft, mintingOpen, onBack, onConfirm }: {
           {draft.stack && draft.stack.length > 0 && <p className="acct-small">It runs with {draft.stack.join(", ")}.</p>}
           {draft.cloud.length > 0 && <p className="acct-small">It can still use {draft.cloud.join(", ")} here.</p>}
           {draft.local.length > 0 && <p className="acct-small">Not in the cloud: {draft.local.join(", ")}. Those stay on your computer.</p>}
+          {draft.suggest && draft.suggest.length > 0 && <p className="acct-small">Here instead: connect {draft.suggest.join(", ")} on this page once it is created.</p>}
           {draft.trimmed && <p className="acct-warn">Its instructions were shortened to fit 4,000 characters.</p>}
+          {draft.link && (
+            <label className="acct-confirm">
+              <input type="checkbox" checked={linkTerminal} onChange={(e) => setLinkTerminal(e.target.checked)} />
+              <span>
+                Link the terminal on {draft.device ?? "your computer"} that ran nomad deploy. It can see this agent&apos;s runs and send it new instructions and tasks, but never change its limits or move money. Only link a terminal on your own computer. You can unlink it any time.
+              </span>
+            </label>
+          )}
         </section>
       )}
       {!mintingOpen && <p className="acct-warn">Creating agents is paused right now. {draft ? "This draft is kept for 24 hours." : ""}</p>}
