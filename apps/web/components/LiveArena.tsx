@@ -180,6 +180,69 @@ function Feed({ runs, nomadAi, now }: { runs: LiveRun[]; nomadAi: LiveSnapshot["
   );
 }
 
+type GuardedAgent = { name: string; allowed: number; refused: number; usd: number; lastAt: number | null };
+type GuardEvent = { name: string; at: number; service: string; tool: string; ok: boolean; usd: number | null };
+
+/** Agents running anywhere whose Nomad Guard reports here: what it let through and what it held back, as it reported it. */
+function Guarded({ now }: { now: number }) {
+  const [g, setG] = useState<{ agents: GuardedAgent[]; events: GuardEvent[] } | null>(null);
+  useEffect(() => {
+    fetch("/api/live?part=guarded", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j && setG(j))
+      .catch(() => undefined);
+  }, [now]);
+  return (
+    <>
+      <h2 className="live-h">Guarded anywhere</h2>
+      <p className="muted live-intro">
+        Agents in Claude Code, Codex, Cursor and other apps running behind Nomad Guard, as each guard reports it. Add yours with <code>npx thenomad guard</code>, then <code>npx thenomad guard live --name &quot;Your agent&quot;</code>.
+      </p>
+      {g && g.agents.length ? (
+        <>
+          <div className="table-wrap">
+            <table className="data live-board">
+              <thead>
+                <tr>
+                  <th>Agent</th>
+                  <th>Allowed today</th>
+                  <th>Held back today</th>
+                  <th>Spent today</th>
+                  <th>Last action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {g.agents.map((a, i) => (
+                  <tr key={`${a.name}-${i}`}>
+                    <td>
+                      <strong>{a.name}</strong>
+                      <span className="live-sub">Guarded by Nomad</span>
+                    </td>
+                    <td>{a.allowed}</td>
+                    <td>{a.refused}</td>
+                    <td>{a.usd ? `$${a.usd.toFixed(2)}` : "Not read"}</td>
+                    <td>{a.lastAt ? ago(a.lastAt, now) : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <ul className="live-guarded">
+            {g.events.slice(0, 8).map((e, i) => (
+              <li key={i}>
+                <strong>{e.name}</strong> · {e.service} {e.tool} · {e.ok ? "allowed" : "held back"}
+                {e.usd !== null ? ` · $${e.usd.toFixed(2)}` : ""} <span className="muted">{ago(e.at, now)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="muted">No guarded agents have reported today yet.</p>
+      )}
+    </>
+  );
+}
+
 export function LiveArena({ preview = 0 }: { preview?: number }) {
   const [snap, setSnap] = useState<LiveSnapshot | null>(null);
   const [failed, setFailed] = useState(false);
@@ -210,6 +273,7 @@ export function LiveArena({ preview = 0 }: { preview?: number }) {
       <h2 className="live-h">Activity</h2>
       <p className="muted live-intro">Each run, newest first: what it checked, saved, paid and traded, and where a limit held it back.</p>
       <Feed runs={snap.runs} nomadAi={snap.nomadAi} now={snap.at} />
+      <Guarded now={snap.at} />
     </div>
   );
 }

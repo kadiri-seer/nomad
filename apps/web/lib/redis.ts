@@ -41,8 +41,9 @@ export class MemoryRedis implements RedisLike {
     };
     switch (op.toUpperCase()) {
       case "HSET":
-        hash().set(rest[0], rest[1]);
-        return 1;
+        // Like Redis, several field-value pairs at once.
+        for (let i = 0; i + 1 < rest.length; i += 2) hash().set(rest[i], rest[i + 1]);
+        return Math.floor(rest.length / 2);
       case "HSETNX":
         if (hash().has(rest[0])) return 0;
         hash().set(rest[0], rest[1]);

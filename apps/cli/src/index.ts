@@ -18,6 +18,7 @@ import { remoteMigrate } from "./remote";
 import { findSite, startUi } from "./ui";
 import { applyUpdate, checkForUpdate, currentInstall, runUninstaller } from "./install";
 import { registerHomeCommands } from "./home";
+import { registerGuardCommands } from "./guard";
 
 export const EXIT = { ok: 0, error: 1, usage: 2, approval: 3, invalid: 4, verification: 5, rolledBack: 6 } as const;
 
@@ -700,16 +701,18 @@ approvalOptions(
 
 /* ------------------------------ your Nomad: home and connect ------------------------------ */
 
-registerHomeCommands(program, {
+const kit = {
   run,
   out,
   confirm,
   approvalOptions,
-  bring: (nomad, agentId, to, o) => moveTo(nomad, { kind: "stored", agentId }, parseDestination(to), o),
+  bring: (nomad: Nomad, agentId: string, to: string, o: Record<string, unknown>) => moveTo(nomad, { kind: "stored", agentId }, parseDestination(to), o),
   home: () => (program.opts().home ? resolve(program.opts().home) : undefined),
   installRoot: () => currentInstall()?.root ?? null,
   EXIT
-});
+};
+registerHomeCommands(program, kit);
+registerGuardCommands(program, kit);
 
 /* ------------------------------ remote (experimental) ------------------------------ */
 

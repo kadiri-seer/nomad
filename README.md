@@ -118,6 +118,16 @@ npm install -g thenomad   # optional: then just type nomad
 
 `nomad ui` serves the dashboard from 127.0.0.1 with a one time session token; only your machine can reach it. Data lives in `~/.nomad` (override with `NOMAD_HOME`).
 
+## Nomad Guard: limits for any agent
+
+Your AI agent can move money. One command gives it limits, in any app:
+
+```
+npx thenomad guard
+```
+
+Nomad finds the MCP servers in Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes and the Claude desktop app that can move money, and starts each one through a local guard. Every money call is checked first: the most one action may spend, the most a day, and money actions a day. Transfers and withdrawals are refused unless you allow them, and keys never leave your computer. `nomad guard status` shows what it did today; `nomad guard off` puts everything back. See [docs/guides/guard.md](docs/guides/guard.md).
+
 ## Hand off a task mid-way
 
 When your agent hits its usage limit halfway through a job, hand the task to another one:

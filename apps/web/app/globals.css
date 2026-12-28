@@ -3043,3 +3043,12 @@ a.acct-quiet { display: inline-flex; align-items: center; text-decoration: none;
   border-color: var(--ok);
   color: var(--ok);
 }
+.live-guarded {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}

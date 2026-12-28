@@ -49,6 +49,14 @@ nomad restore <backup-id>            undo (the command is printed after every mo
         Add <code>--dry-run</code> to only see the summary, <code>--details</code> for every file and diff, and <code>--yes</code> in scripts. A backup is always taken before anything is written.
       </p>
 
+      <h2 id="guard">Nomad Guard</h2>
+      <p>
+        <code>nomad guard</code> puts Nomad&apos;s spending limits in front of an agent&apos;s money tools in Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes and the Claude desktop app. It finds the MCP servers that can move money (the ones Nomad knows, and any whose name says wallet, trade, swap or pay) and starts each through a local guard, with the same settings and keys, which never leave your computer. Every money call is checked first: the most one action may spend, the most a day and money actions a day (defaults $25, $100 and 20). Reads pass; transfers, withdrawals and anything that reveals a key are refused unless you allow that tool; a call whose size Nomad can&apos;t read in dollars is refused unless you allow it, counted. A refusal reaches the agent as a tool error with the reason.
+      </p>
+      <p>
+        <code>nomad guard status</code> shows what is guarded and what it did today, <code>nomad guard allow</code> lets one tool through, <code>nomad guard off</code> puts every server back as it was, and <code>nomad guard live --name</code> shows its decisions on Nomad Live. It can&apos;t see money moved by scripts with a raw key, or through a hosted server the app signs in to itself. The details are in the <a href="https://github.com/kadiri-seer/nomad/blob/main/docs/guides/guard.md">guard guide</a>.
+      </p>
+
       <h2 id="handoff">Hand off a task mid-way</h2>
       <p>
         When a coding agent hits its usage limit halfway through a job, <code>nomad handoff --to codex</code> in the project folder hands the task to the other agent. Nomad reads the agent&apos;s latest session for that folder from its own local log, with nothing sent anywhere, and writes <code>HANDOFF.md</code>: the goal, what is done and left, the next step, what you said along the way, what was tried and failed, the files changed and where it stopped. Secrets are redacted. A short note at the top of the other agent&apos;s instructions file (<code>AGENTS.md</code> or <code>CLAUDE.md</code>) tells it to read the handoff first, and the setup moves too: instructions, skills, memory and tools, with the usual summary and backup. Open the other agent in the same folder and tell it to continue; hand it back with <code>nomad handoff --to claude-code</code>.
