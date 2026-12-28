@@ -15,6 +15,7 @@ import { TOKEN_CA } from "../token";
 import type { RedisLike } from "../redis";
 import type { AgentStore } from "./agents-store";
 import type { AgentDraft } from "./agent-drafts";
+import { hostedCard } from "./score";
 
 const LIVE_SET = "nomad:live:agents";
 const RUNS_READ = 12;
@@ -182,7 +183,12 @@ export async function liveSnapshot(d: LiveDeps): Promise<LiveSnapshot> {
   if (hit) return hit;
   const agents = await liveAgents(d.store, d.redis);
   const withRuns = await Promise.all(agents.map(async (a) => ({ a, runs: await d.store.runs(a.id, RUNS_READ).catch(() => [] as RunRecord[]) })));
-  const board = withRuns.map(({ a, runs }) => scoreOf(a, runs)).sort((x, y) => Number(y.house) - Number(x.house) || (y.lastAt ?? 0) - (x.lastAt ?? 0));
+  const now = (d.now ?? Date.now)();
+  const cards = await Promise.all(withRuns.map(({ a }) => hostedCard(d.store, a, now).catch(() => null)));
+  // Ranked by Nomad Score; agents without enough history yet come after, newest activity first.
+  const board = withRuns
+    .map(({ a, runs }, i) => ({ ...scoreOf(a, runs), score: cards[i]?.value ?? null, band: cards[i]?.band }))
+    .sort((x, y) => (y.score ?? -1) - (x.score ?? -1) || Number(y.house) - Number(x.house) || (y.lastAt ?? 0) - (x.lastAt ?? 0));
   const runs: LiveRun[] = withRuns
     .flatMap(({ a, runs }) =>
       runs.map((r) => ({ id: r.id, agentId: a.id, agent: a.name, house: isHouse(a), at: r.startedAt, steps: steps(r), lines: r.lines.slice(0, 8).map((l) => l.slice(0, 400)), txs: r.txs.slice(0, 6), trades: runTrades(r) }))

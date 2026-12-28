@@ -68,6 +68,7 @@ import { robinhoodTools } from "./robinhood-tools";
 import { coinbaseTools } from "./coinbase-tools";
 import { ibkrTools } from "./ibkr-tools";
 import { runTally } from "./live";
+import { agentRunTally } from "./score";
 import { publicTools } from "./public-tools";
 import { liquidTools } from "./liquid-tools";
 import type { LqSession } from "./liquid-account";
@@ -709,6 +710,8 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
     rec.endedAt = Math.max(now, d.now());
     await d.store.addRun(agent.id, rec).catch(() => undefined);
     await d.store.tally?.(runTally(rec)).catch(() => undefined);
+    // Its own lifetime counts, which its Nomad Score reads.
+    await d.store.agentTally?.(agent.id, agentRunTally(rec)).catch(() => undefined);
     agent.lastRunAt = now;
     const merged = mergeAfterRun(agent, await d.store.get(agent.id).catch(() => null), grantAtStart);
     for (const k of [...OWNER_FIELDS, ...GRANT_FIELDS]) if (!(k in merged)) delete (agent as unknown as Record<string, unknown>)[k];

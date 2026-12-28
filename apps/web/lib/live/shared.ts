@@ -138,6 +138,9 @@ export type LiveAgent = {
   services: string[];
   lastAt: number | null;
   cloneable: boolean;
+  /** Its Nomad Score (null until it has enough history) and band. */
+  score?: number | null;
+  band?: string;
 };
 export type LiveTotals = {
   since: number | null;

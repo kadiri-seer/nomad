@@ -13,6 +13,8 @@ import { robinhoodAccounts } from "@/lib/server/robinhood-account";
 import { noteRun } from "@/lib/server/agent-health";
 import { bountyEnv } from "@/lib/server/bounty-env";
 import { telegramMorning, telegramReady } from "@/lib/server/telegram-env";
+import { liveAgents } from "@/lib/server/live";
+import { reputationChain, writeScores } from "@/lib/server/score";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -37,6 +39,8 @@ async function wake(req: Request) {
     // Bounty news: a bounty closed (its sponsor can pick), or its winners are out (everyone who handed in hears).
     await bountyEnv()?.news((key, seconds) => env.store.lock(key, seconds)).catch(() => 0);
     // Robinhood sign-ins last about a week: renew the ones near their end, so agents that run rarely keep them.
+    // Nomad Score on chain: public agents' scores as ERC-8004 feedback, weekly or when a score moves. Never fails the schedule.
+    if (process.env.NOMAD_SCORE_ONCHAIN !== "off") await writeScores({ store: env.store, agents: () => liveAgents(env.store, env.redis), chain: reputationChain(env.secret) }).catch(() => 0);
     if (process.env.AGENT_ROBINHOOD !== "off") await robinhoodAccounts({ redis: env.redis, secret: env.secret }).keepAlive(5).catch(() => 0);
     return json({ ran: ran.length });
   } finally {

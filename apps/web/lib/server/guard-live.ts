@@ -66,6 +66,9 @@ export async function reportGuard(redis: RedisLike, raw: string, signature: stri
   const e: GuardEvent = { id, name: h.name, at, service, tool, ok, usd };
   await redis.cmd(["LPUSH", K.events, JSON.stringify(e)]);
   await redis.cmd(["LTRIM", K.events, 0, 199]);
+  // Lifetime counts, which its Nomad Score reads.
+  await redis.cmd(["HINCRBY", `nomad:guard:life:${id}`, ok ? "allowed" : "refused", 1]);
+  await redis.cmd(["HSETNX", `nomad:guard:life:${id}`, "firstAt", String(at)]);
   const dk = K.day(id, day(now));
   await redis.cmd(["HINCRBY", dk, ok ? "allowed" : "refused", 1]);
   if (ok && usd) await redis.cmd(["HINCRBY", dk, "cents", Math.round(usd * 100)]);
@@ -76,7 +79,7 @@ export async function reportGuard(redis: RedisLike, raw: string, signature: stri
 
 /** What Live shows: guarded agents active today, and the latest guarded actions. */
 export async function guardedSnapshot(redis: RedisLike, now = Date.now()): Promise<{ agents: GuardedAgent[]; events: GuardEvent[] }> {
-  const events = (((await redis.cmd(["LRANGE", K.events, 0, 39])) as string[] | null) ?? []).map((s) => JSON.parse(s) as GuardEvent).map(({ id: _id, ...e }) => ({ ...e, id: "" }));
+  const events = (((await redis.cmd(["LRANGE", K.events, 0, 39])) as string[] | null) ?? []).map((s) => JSON.parse(s) as GuardEvent);
   const ids = ((await redis.cmd(["SMEMBERS", K.ids])) as string[] | null) ?? [];
   const agents: GuardedAgent[] = [];
   for (const id of ids.slice(0, 200)) {
@@ -84,7 +87,7 @@ export async function guardedSnapshot(redis: RedisLike, now = Date.now()): Promi
     const h: Record<string, string> = Array.isArray(d) ? Object.fromEntries(d.flatMap((v, i, a) => (i % 2 ? [] : [[v, a[i + 1]]]))) : (d ?? {});
     if (!h.lastAt) continue;
     const name = (await redis.cmd(["HGET", K.guard(id), "name"])) as string | null;
-    agents.push({ id: "", name: name ?? "Guarded agent", allowed: Number(h.allowed) || 0, refused: Number(h.refused) || 0, usd: (Number(h.cents) || 0) / 100, lastAt: Number(h.lastAt) || null });
+    agents.push({ id, name: name ?? "Guarded agent", allowed: Number(h.allowed) || 0, refused: Number(h.refused) || 0, usd: (Number(h.cents) || 0) / 100, lastAt: Number(h.lastAt) || null });
   }
   agents.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
   return { agents: agents.slice(0, 30), events };

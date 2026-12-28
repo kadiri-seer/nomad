@@ -8,6 +8,8 @@ import { rateLimited } from "@/lib/server/account-routes";
 import { liveSnapshot } from "@/lib/server/live";
 import { liveDeps } from "@/lib/server/live-env";
 import { checkAction, parseCheck } from "@/lib/live/shared";
+import { agentEnv } from "@/lib/server/agent-api";
+import { lookupScore } from "@/lib/server/score";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -45,6 +47,7 @@ const TOOLS = [
   { name: "live_feed", description: "Recent runs of Nomad's house agents and opted-in agents: each step with the service that did it (checks, memory, payments, trades, blocked limits), what the run did, and transaction hashes.", inputSchema: { type: "object", properties: { limit: { type: "number", description: "Runs to return, 1 to 40" } } }, annotations: { readOnlyHint: true } },
   { name: "live_agents", description: "Nomad Live's scoreboard: each agent's runs, actions, trades, blocked checks, win rate and realized result where tracked, and the services it used.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "live_totals", description: "Nomad's running totals: active agents, runs, actions, trades, blocked checks, calls by service, and $NOMAD spent on agents and burned.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  { name: "check_agent", description: "An agent's Nomad Score, the credit score for AI agents (0 to 1000, with its band and five parts: track record, discipline, results, reliability, identity), by its wallet, its Nomad id or its Nomad Guard id. Check it before your app trusts an agent with money. Read-only.", inputSchema: { type: "object", properties: { agent: { type: "string", description: "The agent's wallet (0x...), Nomad id, or guard id (g_...)" } }, required: ["agent"] }, annotations: { readOnlyHint: true } },
   { name: "check_action", description: "Checks an action against a spending policy with Nomad's guardrails (per-action limit, daily limit, venues, price impact, no shorting or leverage, recipients, no approvals). Returns allowed, the rules checked and why not. Signs and sends nothing.", inputSchema: { type: "object", properties: { policy: POLICY_SCHEMA, action: ACTION_SCHEMA }, required: ["policy", "action"] }, annotations: { readOnlyHint: true } }
 ];
 
@@ -70,6 +73,16 @@ async function handle(m: Msg): Promise<unknown> {
         const p = parseCheck(args);
         if ("error" in p) return ok({ ...text({ error: p.error }), isError: true });
         return ok(text(checkAction(p.policy, p.action)));
+      }
+      if (name === "check_agent") {
+        const env = agentEnv();
+        const who = String(args.agent ?? "").slice(0, 80);
+        if (!env || !who) return ok({ ...text({ error: env ? "Give the agent's wallet or id." : "Nomad Score isn't set up here." }), isError: true });
+        const r = await lookupScore(env.store, env.redis, who);
+        if (!r) return ok(text({ found: false, note: "No agent with that wallet or id is on Nomad. That says nothing good or bad about it." }));
+        if ("private" in r) return ok(text({ found: true, private: true, name: r.name, note: "Its creator keeps its record private." }));
+        const c = r.card;
+        return ok(text({ found: true, name: c.name, score: c.value, band: c.band, reason: c.reason ?? null, selfReported: c.selfReported, parts: c.parts.map((p) => ({ part: p.label, points: p.points, max: p.max, note: p.note })), identity: c.identity, onchain: c.onchain, page: c.page, version: c.version }));
       }
       if (name !== "live_feed" && name !== "live_agents" && name !== "live_totals") return err(-32602, "Unknown tool.");
       const d = liveDeps();

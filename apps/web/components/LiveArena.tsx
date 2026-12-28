@@ -80,6 +80,7 @@ function Board({ agents }: { agents: LiveAgent[] }) {
         <thead>
           <tr>
             <th>Agent</th>
+            <th>Score</th>
             <th>Runs</th>
             <th>Actions</th>
             <th>Trades</th>
@@ -98,6 +99,11 @@ function Board({ agents }: { agents: LiveAgent[] }) {
                 <span className="live-sub">
                   {a.house ? <span className="live-house">Nomad house agent</span> : <span>Community agent</span>} · {KIND_NAMES[a.kind] ?? a.kind}
                 </span>
+              </td>
+              <td>
+                <Link href={`/score/${a.id}`} title={a.band ? `Nomad Score: ${a.band}` : "Not enough history yet"}>
+                  {a.score ?? "New"}
+                </Link>
               </td>
               <td>{a.runs}</td>
               <td>{a.actions}</td>

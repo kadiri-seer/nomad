@@ -10,6 +10,7 @@ const LINKS = [
   { href: "/docs/adapters", label: "Platforms" },
   { href: "/docs/security", label: "Security" },
   { href: "/docs/agents", label: "Create an agent" },
+  { href: "/docs/score", label: "Nomad Score" },
   { href: "/docs/nomad-ai", label: "Nomad AI" },
   { href: "/docs/token", label: "Token and bounties" }
 ];

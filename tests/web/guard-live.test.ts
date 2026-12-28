@@ -25,12 +25,11 @@ describe("Nomad Guard on Live", () => {
     expect(await reportGuard(redis, old, sign(old), now)).toMatchObject({ status: 400 });
 
     const snap = await guardedSnapshot(redis, now);
-    expect(snap.agents).toEqual([{ id: "", name: "Kadiris Claude Code", allowed: 1, refused: 1, usd: 2.5, lastAt: now }]);
+    expect(snap.agents).toEqual([{ id: reg.id, name: "Kadiris Claude Code", allowed: 1, refused: 1, usd: 2.5, lastAt: now }]);
     expect(snap.events.map((e) => [e.service, e.tool, e.ok])).toEqual([
       ["Other", "transferfundsdrop", false],
       ["Stoa", "build_swap", true]
     ]);
     expect(JSON.stringify(snap)).not.toContain(SECRET);
-    expect(JSON.stringify(snap)).not.toContain(reg.id);
   });
 });

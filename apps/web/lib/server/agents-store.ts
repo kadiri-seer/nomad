@@ -91,6 +91,16 @@ export function agentStore(redis: RedisLike) {
       await redis.cmd(["HDEL", POSITIONS(id), token.toLowerCase()]);
     },
     /** A short lock so two runner calls never run the same agents at once. */
+    /** Adds to one agent's lifetime counts, which its Nomad Score reads. */
+    async agentTally(id: string, fields: Record<string, number>) {
+      for (const [k, v] of Object.entries(fields)) if (v) await redis.cmd(["HINCRBY", `nomad:agent:stats:${id}`, k, v]);
+    },
+    async agentStats(id: string): Promise<Record<string, string>> {
+      return hashToObject(await redis.cmd(["HGETALL", `nomad:agent:stats:${id}`]));
+    },
+    async setAgentStat(id: string, key: string, value: string) {
+      await redis.cmd(["HSET", `nomad:agent:stats:${id}`, key, value]);
+    },
     /** Adds to Nomad's running totals (runs, actions, trades, checks by service), shown on Nomad Live and Economy. */
     async tally(fields: Record<string, number>) {
       for (const [k, v] of Object.entries(fields)) if (v) await redis.cmd(["HINCRBY", PROOF, k, v]);
