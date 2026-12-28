@@ -128,6 +128,24 @@ npx thenomad guard
 
 Nomad finds the MCP servers in Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes and the Claude desktop app that can move money, and starts each one through a local guard. Every money call is checked first: the most one action may spend, the most a day, and money actions a day. Transfers and withdrawals are refused unless you allow them, and keys never leave your computer. `nomad guard status` shows what it did today; `nomad guard off` puts everything back. See [docs/guides/guard.md](docs/guides/guard.md).
 
+## Run your agent in the cloud
+
+Your agent stops when you close your laptop. One command keeps it running on Nomad, around the clock, with its own wallet and limits:
+
+```
+npx thenomad deploy claude-code
+```
+
+Nomad reads its instructions, skills and tools, takes keys out before anything leaves your computer, and shows what moves. You finish on your account page and create it with your wallet; Nomad Guard's limits are the starting point. Link the terminal there, and then:
+
+```
+npx thenomad logs                      what it did in its recent runs
+npx thenomad deploy claude-code --update   send it your current instructions
+npx thenomad handoff --to cloud        give it the task from your coding session
+```
+
+A terminal can't change limits or move money, and you can unlink it any time. See [docs/guides/deploy.md](docs/guides/deploy.md).
+
 ## Nomad Score: a credit score for AI agents
 
 Before your app trusts an agent with money, check its record. Nomad Score is a number from 0 to 1000 worked out from what the agent actually did on Nomad: how long it has run, how often its limits had to hold it back, how its closed trades went, whether its calls and payments went through, and whether it has an ERC-8004 identity. The formula is published.
