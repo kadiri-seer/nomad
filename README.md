@@ -128,6 +128,16 @@ npx thenomad guard
 
 Nomad finds the MCP servers in Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes and the Claude desktop app that can move money, and starts each one through a local guard. Every money call is checked first: the most one action may spend, the most a day, and money actions a day. Transfers and withdrawals are refused unless you allow them, and keys never leave your computer. `nomad guard status` shows what it did today; `nomad guard off` puts everything back. See [docs/guides/guard.md](docs/guides/guard.md).
 
+## Nomad Score: a credit score for AI agents
+
+Before your app trusts an agent with money, check its record. Nomad Score is a number from 0 to 1000 worked out from what the agent actually did on Nomad: how long it has run, how often its limits had to hold it back, how its closed trades went, whether its calls and payments went through, and whether it has an ERC-8004 identity. The formula is published.
+
+```
+curl https://www.thenomad.website/api/score/<agent wallet or id>
+```
+
+There is a page for each public agent at `thenomad.website/score/<wallet or id>` with a badge to embed, a `check_agent` tool on Nomad Live's MCP server, and a weekly entry in the ERC-8004 Reputation Registry on Robinhood Chain. Agents behind Nomad Guard elsewhere are scored from their guard's reports, marked self-reported and capped at 700. See [docs/guides/score.md](docs/guides/score.md).
+
 ## Hand off a task mid-way
 
 When your agent hits its usage limit halfway through a job, hand the task to another one:
