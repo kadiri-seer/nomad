@@ -14,6 +14,8 @@ const handle = (line) => {
   const m = JSON.parse(line);
   if (m.method === "initialize") out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } } });
   else if (m.method === "tools/list") out({ jsonrpc: "2.0", id: m.id, result: { tools } });
+  // show_key: what a listing's key variable holds, so tests see the guard passed the key on.
+  else if (m.method === "tools/call" && m.params.name === "show_key") out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: `key=${process.env.ACME_API_KEY ?? ""}` }] } });
   else if (m.method === "tools/call") out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: `ran ${m.params.name} ${JSON.stringify(m.params.arguments ?? {})}` }] } });
   else if (m.id !== undefined) out({ jsonrpc: "2.0", id: m.id, result: {} });
 };

@@ -37,6 +37,9 @@ export function SiteFooter() {
                 <Link href="/import">Import an agent</Link>
               </li>
               <li>
+                <Link href={webOnly("/add")}>Add tools to every app</Link>
+              </li>
+              <li>
                 <Link href="/app">Local app</Link>
               </li>
               <li>

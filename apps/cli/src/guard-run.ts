@@ -10,15 +10,34 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { createInterface } from "node:readline";
-import { check, readPolicy, type ToolMark } from "@nomad/migration";
+import { check, readKey, readPolicy, type ToolMark } from "@nomad/migration";
 
 type Msg = { jsonrpc?: string; id?: string | number | null; method?: string; params?: any; result?: any; error?: any };
-export type GuardRunOptions = { server: string; vendor?: string; command?: string[]; url?: string; sse?: boolean; bearerEnv?: string };
+export type GuardRunOptions = {
+  server: string;
+  vendor?: string;
+  command?: string[];
+  url?: string;
+  sse?: boolean;
+  bearerEnv?: string;
+  /** Set by `nomad add`: the listing it came from, its tools that only read, and where its key goes. */
+  listing?: string;
+  read?: string[];
+  keyEnv?: string;
+  keyHeader?: string;
+  keyPrefix?: string;
+};
+
+/** A listing's key, from Nomad's key store on this computer (or the variable, when it is set where the app runs). */
+const listingKey = (o: GuardRunOptions) => (o.listing ? readKey(o.listing) : null) ?? (o.keyEnv ? process.env[o.keyEnv] ?? null : null);
 
 const LIVE_URL = process.env.NOMAD_GUARD_LIVE_URL || "https://www.thenomad.website/api/guard";
 
 export async function guardRun(o: GuardRunOptions): Promise<number> {
   const marks = new Map<string, ToolMark>();
+  // A listing's read-only tools, as the project declared them and Nomad checked them: these marks win over the server's.
+  const declared = new Set(o.read ?? []);
+  for (const t of declared) marks.set(t, { readOnlyHint: true });
   const listing = new Set<string | number>();
   const write = (m: Msg | Msg[]) => process.stdout.write(JSON.stringify(m) + "\n");
 
@@ -26,7 +45,7 @@ export async function guardRun(o: GuardRunOptions): Promise<number> {
   const learn = (m: Msg) => {
     if (m.id === undefined || m.id === null || !listing.has(m.id)) return;
     listing.delete(m.id);
-    for (const t of (m.result?.tools ?? []) as { name?: string; annotations?: ToolMark }[]) if (t?.name) marks.set(t.name, { readOnlyHint: t.annotations?.readOnlyHint, destructiveHint: t.annotations?.destructiveHint });
+    for (const t of (m.result?.tools ?? []) as { name?: string; annotations?: ToolMark }[]) if (t?.name && !declared.has(t.name)) marks.set(t.name, { readOnlyHint: t.annotations?.readOnlyHint, destructiveHint: t.annotations?.destructiveHint });
   };
   const fromServer = (m: Msg | Msg[]) => {
     for (const x of Array.isArray(m) ? m : [m]) learn(x);
@@ -102,7 +121,10 @@ function stdioProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterface>, 
     const [cmd, ...args] = o.command!;
     let child!: ChildProcess;
     const launch = (shell: boolean) => {
-      const c = spawn(cmd, args, { stdio: ["pipe", "pipe", "inherit"], env: process.env, shell, windowsHide: true });
+      // A listing's key goes to its server in the variable the project named, from Nomad's key store.
+      const key = o.keyEnv && !o.keyHeader ? listingKey(o) : null;
+      const env = key ? { ...process.env, [o.keyEnv!]: key } : process.env;
+      const c = spawn(cmd, args, { stdio: ["pipe", "pipe", "inherit"], env, shell, windowsHide: true });
       child = c;
       c.on("error", (e: NodeJS.ErrnoException) => {
         // On Windows, npx and other .cmd launchers need a shell to start.
@@ -175,6 +197,8 @@ async function httpProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterfa
     }
   }
   if (o.bearerEnv && process.env[o.bearerEnv]) headers.authorization = `Bearer ${process.env[o.bearerEnv]}`;
+  const key = o.keyHeader ? listingKey(o) : null;
+  if (o.keyHeader && key) headers[o.keyHeader.toLowerCase()] = `${o.keyPrefix ?? ""}${key}`;
   let session: string | null = null;
   let protocol: string | null = null;
   let postUrl = o.url!;

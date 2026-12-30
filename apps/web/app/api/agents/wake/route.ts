@@ -15,6 +15,8 @@ import { bountyEnv } from "@/lib/server/bounty-env";
 import { telegramMorning, telegramReady } from "@/lib/server/telegram-env";
 import { liveAgents } from "@/lib/server/live";
 import { reputationChain, writeScores } from "@/lib/server/score";
+import { recheckListings } from "@/lib/server/listings";
+import { veninCheck } from "@/lib/server/venin-check";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -40,6 +42,8 @@ async function wake(req: Request) {
     await bountyEnv()?.news((key, seconds) => env.store.lock(key, seconds)).catch(() => 0);
     // Robinhood sign-ins last about a week: renew the ones near their end, so agents that run rarely keep them.
     // Nomad Score on chain: public agents' scores as ERC-8004 feedback, weekly or when a score moves. Never fails the schedule.
+    // Listings are checked again every day, a few per run. Never fails the schedule.
+    await recheckListings(env.redis, { venin: async (p, t) => (await veninCheck(p, t)).planted }).catch(() => 0);
     if (process.env.NOMAD_SCORE_ONCHAIN !== "off") await writeScores({ store: env.store, agents: () => liveAgents(env.store, env.redis), chain: reputationChain(env.secret) }).catch(() => 0);
     if (process.env.AGENT_ROBINHOOD !== "off") await robinhoodAccounts({ redis: env.redis, secret: env.secret }).keepAlive(5).catch(() => 0);
     return json({ ran: ran.length });

@@ -754,6 +754,38 @@ describe("research, reports and memory", () => {
     expect(d2.asked[0].prompt).toMatch(/projects and tokens on Robinhood Chain/);
   });
 
+  it("uses the read-only tools of listed projects its creator chose, with Venin on every answer", async () => {
+    const seen: string[][] = [];
+    let answer = "";
+    const ai: RunnerDeps["ai"] = {
+      name: "Gemini",
+      ask: async () => "RED FLAG: no\nplain answer",
+      withTools: async (_p, _s, _l, extra) => {
+        seen.push((extra ?? []).map((t) => t.declaration.name));
+        answer = (await extra?.find((t) => t.declaration.name === "acme__get_price")?.run({ token: "HUG" })) ?? "";
+        return { text: "REPORT: HUG is 0.01.", used: ["Acme"] };
+      }
+    };
+    const h = harness({ ai });
+    const listing = { manifest: { nomad: 1, id: "acme", name: "Acme", description: "x", website: "https://acme.xyz", server: { url: "https://mcp.acme.xyz/mcp" }, tools: [{ name: "get_price", does: "price" }] }, domain: "acme.xyz", addedAt: 1, checkedAt: 1, status: "listed", checks: { kind: "hosted" }, agentTools: [{ name: "get_price", description: "A price.", inputSchema: { type: "object", properties: { token: { type: "string" } } } }] } as any;
+    h.d.listings = async () => [listing];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+      const m = JSON.parse(String(init?.body));
+      if (m.method === "tools/call") return new Response(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "HUG 0.01" }] } }), { status: 200 });
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      await runAgent(h.d, agent({ template: "researcher", listings: ["acme"] }));
+      expect(seen[0]).toContain("acme__get_price");
+      expect(answer).toBe("HUG 0.01");
+      await runAgent(h.d, agent({ template: "researcher" }));
+      expect(seen[1]).not.toContain("acme__get_price");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   it("a task from its linked terminal goes first in its next run, once", async () => {
     const { ai, asked } = researching("REPORT: six launches with real volume.");
     const h = harness({ ai });

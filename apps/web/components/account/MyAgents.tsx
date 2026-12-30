@@ -27,6 +27,7 @@ import type { Portfolio } from "@/lib/server/agent-portfolio";
 type AgentView = {
   id: string;
   terminal?: { device: string; at: number };
+  listings?: string[];
   name: string;
   template: "trader" | "blank" | "researcher" | "stocks";
   status: "active" | "paused";
@@ -359,6 +360,7 @@ function AgentSheet({ client, agent, onClose, onConfirm, onChanged }: { client: 
       <RaetoEditor client={client} agent={agent} onChanged={onChanged} />
       <LiveEditor client={client} agent={agent} onChanged={onChanged} />
       {agent.terminal && <TerminalLink client={client} agent={agent} onChanged={onChanged} />}
+      {agent.template !== "trader" && <ListingsEditor client={client} agent={agent} onChanged={onChanged} />}
       <label className="acct-field">
         <span>Paid help</span>
         <select
@@ -756,6 +758,56 @@ function RaetoEditor({ client, agent, onChanged }: { client: Client; agent: Agen
       {(dirty || saved) && (
         <button type="button" className="acct-secondary" onClick={save} disabled={busy || saved}>
           {saved ? "Saved" : busy ? "Saving..." : "Save"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Read-only tools from projects listed on Nomad (thenomad.website/add) that this agent may use, signed by its creator. */
+function ListingsEditor({ client, agent, onChanged }: { client: Client; agent: AgentView; onChanged: (a: AgentView) => void }) {
+  const [all, setAll] = useState<{ id: string; name: string; domain: string; agents: boolean; status: string }[] | null>(null);
+  const [chosen, setChosen] = useState<string[]>(agent.listings ?? []);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    fetch("/api/listings")
+      .then((r) => r.json())
+      .then((j) => setAll(((j.listings ?? []) as { id: string; name: string; domain: string; agents: boolean; status: string }[]).filter((l) => l.agents && l.status === "listed")))
+      .catch(() => setAll([]));
+  }, []);
+  if (!all || (!all.length && !agent.listings?.length)) return null;
+  const save = async () => {
+    setBusy(true);
+    try {
+      const ids = [...chosen].sort();
+      const at = Date.now();
+      const signature = await client.owner.signMessage({ message: ownerActionMessage(agent.id, `listings ${ids.join(",") || "none"}`, at) });
+      const r = await fetch(`/api/agents/one/${agent.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "listings", listings: ids, at, signature }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That did not go through.");
+      onChanged({ ...agent, ...j.agent });
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const same = [...chosen].sort().join(",") === [...(agent.listings ?? [])].sort().join(",");
+  return (
+    <div className="acct-field">
+      <span>Tools from listed projects</span>
+      <p className="acct-small">Read-only tools from projects listed on Nomad, which its runs may use. Up to 3. Answers are checked by Venin, and nothing here can sign or spend.</p>
+      {all.map((l) => (
+        <label key={l.id} className="acct-confirm">
+          <input type="checkbox" checked={chosen.includes(l.id)} disabled={!chosen.includes(l.id) && chosen.length >= 3} onChange={(e) => setChosen(e.target.checked ? [...chosen, l.id] : chosen.filter((x) => x !== l.id))} />
+          <span>
+            {l.name} <span className="acct-small">({l.domain})</span>
+          </span>
+        </label>
+      ))}
+      {!same && (
+        <button type="button" className="acct-secondary" onClick={save} disabled={busy}>
+          {busy ? "Saving..." : "Save"}
         </button>
       )}
     </div>

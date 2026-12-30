@@ -3069,3 +3069,11 @@ a.acct-quiet { display: inline-flex; align-items: center; text-decoration: none;
 .score-ways .live-h { font-size: 18px; margin: 0 0 8px; }
 .score-ways p { margin: 0; }
 @media (max-width: 600px) { .score-num { font-size: 56px; } .score-search { flex-direction: column; } }
+.add-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 24px; }
+.add-list a { display: flex; gap: 10px; align-items: baseline; text-decoration: none; }
+.add-list p { margin: 6px 0 0; }
+.add-tags { font-size: 14px; }
+.add-steps { padding-left: 20px; display: flex; flex-direction: column; gap: 10px; margin: 0 0 8px; }
+.add-line { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 8px 0 12px; }
+.add-line code { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.add-tools { padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }

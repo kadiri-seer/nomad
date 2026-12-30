@@ -235,6 +235,8 @@ export type AgentRecord = {
    * on the creator's computer), the computer's name and when. It can read its runs and send it instructions and tasks.
    */
   terminal?: { hash: string; device: string; at: number };
+  /** Listed projects (by id) whose keyless read-only tools its runs may use, chosen by its creator. */
+  listings?: string[];
   /** Whether it may propose Pons launches (each approved by its creator). */
   pons?: boolean;
   /** Its closed trades that had a recorded cost: how many, how many sold for more, and totals in micro-USD. */
@@ -345,3 +347,6 @@ export const HL_MIN_PER_TRADE = 3.4;
 export const HL_MAX_PER_TRADE = 100;
 export const venueAction = (venue: "hyperliquid" | "polymarket" | "robinhood", amount?: string) =>
   venue === "hyperliquid" ? `trade on hyperliquid with ${amount} usd a trade` : venue === "polymarket" ? `bet on polymarket with ${amount} usd a bet` : "trade on robinhood chain";
+
+/** How many listed projects one agent may use tools from. */
+export const MAX_AGENT_LISTINGS = 3;

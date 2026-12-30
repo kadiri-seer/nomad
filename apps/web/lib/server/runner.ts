@@ -70,6 +70,8 @@ import { ibkrTools } from "./ibkr-tools";
 import { runTally } from "./live";
 import { agentRunTally } from "./score";
 import { taskKey, taskText, type TerminalTask } from "./terminal";
+import { listingTools } from "./listing-tools";
+import type { Listing } from "./listings";
 import { publicTools } from "./public-tools";
 import { liquidTools } from "./liquid-tools";
 import type { LqSession } from "./liquid-account";
@@ -137,6 +139,8 @@ export type RunnerDeps = {
    * images, market data) under the paid-help limits, paid from the agent's own wallet.
    */
   tensorgrid?: Pick<TensorGrid, "models" | "contractCheck" | "run"> | null;
+  /** Listed projects by id (lib/server/listings.ts), for the read-only tools a creator chose. */
+  listings?: (ids: string[]) => Promise<(Listing | null)[]>;
   /**
    * The agent's own wallet as a Stoa payer, when its session key can sign (null otherwise), and the one operation that
    * puts its signing grant on chain (false when it could not, or was already tried today).
@@ -335,7 +339,7 @@ export function parseDecision(text: string): { action: "buy" | "sell" | "hold"; 
 }
 
 /** What only the agent's creator changes; a run keeps the stored values, so a change made during the run stands. */
-const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto", "live", "pons", "lqAccount", "terminal"] as const;
+const OWNER_FIELDS = ["status", "runEveryHours", "hires", "instructions", "limits", "venue", "hlPerTradeUsd", "pmPerTradeUsd", "rhAccount", "cbAccount", "bnAccount", "ibAccount", "pbAccount", "idleCash", "borrow", "tokyoOn", "raeto", "live", "pons", "lqAccount", "terminal", "listings"] as const;
 /** The runner key's grant: changed by its creator (a new grant) or by the run (setting up paying from the wallet). */
 const GRANT_FIELDS = ["deferredAction", "sessionEntityId", "sessionDeadline", "sessionSigns", "prevSession"] as const;
 const grantOf = (a: AgentRecord) => JSON.stringify(GRANT_FIELDS.map((k) => a[k] ?? null));
@@ -369,6 +373,11 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   // A one-off task from its linked terminal (nomad handoff --to cloud), read ahead of its standing instructions.
   const task = agent.template === "trader" ? null : await d.store.cacheGet<TerminalTask>(taskKey(agent.id)).catch(() => null);
   let taskUsed = false;
+  // Read-only tools from listed projects its creator chose (never for Traders, which use Nomad's own checks).
+  const fromListings: ExtraTool[] =
+    agent.template !== "trader" && agent.listings?.length && d.listings
+      ? listingTools(await d.listings(agent.listings).catch(() => []), { venin: async (p, t) => (d.venin ? (await d.venin(p, t)).planted : 0) })
+      : [];
   const withTask = (parts: string[]) => {
     if (!task) return parts;
     taskUsed = true;
@@ -416,7 +425,7 @@ export async function runAgent(d: RunnerDeps, agent: AgentRecord): Promise<strin
   const hiring = { thisRun: 0 };
   /** One of the day's paid helps (Zero Lux hires and Stoa services share the creator's count a day). */
   const takeHelp = async (h: NonNullable<AgentRecord["hires"]>) => (await d.store.count(`paid-help:${agent.id}:${day}`, 2 * 86400)) <= h.perDay;
-  const hireTools = (): ExtraTool[] => [...zeroLuxTools(), ...stoaTools(), ...tensorGridTools()];
+  const hireTools = (): ExtraTool[] => [...zeroLuxTools(), ...stoaTools(), ...tensorGridTools(), ...fromListings];
   /** Tells the AI what paid help its owner allows, so it knows the hire tools are there to use. */
   const helpLine = () => {
     const h = agent.hires;

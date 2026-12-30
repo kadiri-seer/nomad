@@ -19,6 +19,7 @@ import { findSite, startUi } from "./ui";
 import { applyUpdate, checkForUpdate, currentInstall, runUninstaller } from "./install";
 import { registerHomeCommands } from "./home";
 import { registerGuardCommands } from "./guard";
+import { registerAddCommands } from "./add";
 
 export const EXIT = { ok: 0, error: 1, usage: 2, approval: 3, invalid: 4, verification: 5, rolledBack: 6 } as const;
 
@@ -823,6 +824,7 @@ const kit = {
 };
 registerHomeCommands(program, kit);
 registerGuardCommands(program, kit);
+registerAddCommands(program, kit);
 
 /* ------------------------------ remote (experimental) ------------------------------ */
 

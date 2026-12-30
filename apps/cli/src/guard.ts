@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { NomadError } from "@nomad/core";
 import { displayPath } from "@nomad/core/node";
-import { guardDir, guardPlan, nomadLaunch, readDay, readPolicy, unwrapEntry, usage, wrapEntry, writePolicy, writeServer, type GuardItem, type GuardPolicy } from "@nomad/migration";
+import { guardDir, guardPlan, nomadLaunch, readDay, readPolicy, unwrapEntry, usage, wrapEntry, writePolicy, writeServer, isListingEntry, type GuardItem, type GuardPolicy } from "@nomad/migration";
 import { CMD, bold, dim, green, print, red, table, yellow } from "./format";
 import type { CliKit } from "./home";
 import { guardRun } from "./guard-run";
@@ -181,7 +181,8 @@ export function registerGuardCommands(program: Command, kit: CliKit) {
       run(async () => {
         // Options named like nomad guard's own (--yes, --app, --project) are read from both.
         const o = { ...guard.opts(), ...sub };
-        const items = guardPlan({ project: o.project, apps: list(o.app), only: list(o.servers) }).filter((i) => i.state === "guarded");
+        // Tools added with nomad add start through the guard by design: nomad remove takes those out.
+        const items = guardPlan({ project: o.project, apps: list(o.app), only: list(o.servers) }).filter((i) => i.state === "guarded" && !isListingEntry(i.entry));
         if (!items.length) {
           print(out(), () => ["Nothing is guarded."], { removed: [] });
           return EXIT.ok;
@@ -243,10 +244,15 @@ export function registerGuardCommands(program: Command, kit: CliKit) {
     .option("--sse")
     .option("--bearer-env <name>")
     .option("--headers-field <name>")
+    .option("--listing <id>")
+    .option("--read <tools>")
+    .option("--key-env <name>")
+    .option("--key-header <name>")
+    .option("--key-prefix <text>")
     .allowUnknownOption(true)
     .argument("[command...]")
     .action(async (command: string[], o) => {
-      const code = await guardRun({ server: o.server, vendor: o.vendor, command: command?.length ? command : undefined, url: o.url, sse: !!o.sse, bearerEnv: o.bearerEnv });
+      const code = await guardRun({ server: o.server, vendor: o.vendor, command: command?.length ? command : undefined, url: o.url, sse: !!o.sse, bearerEnv: o.bearerEnv, listing: o.listing, read: typeof o.read === "string" ? o.read.split(",").filter(Boolean) : undefined, keyEnv: o.keyEnv, keyHeader: o.keyHeader, keyPrefix: o.keyPrefix });
       process.exit(code);
     });
 }

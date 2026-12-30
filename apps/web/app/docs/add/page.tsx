@@ -1,0 +1,78 @@
+export const metadata = { title: "List your tools", description: "How a project lists its agent tools on Nomad with one nomad.json, so one line sets them up in every agent app." };
+
+const EXAMPLE = `{
+  "nomad": 1,
+  "id": "acme",
+  "name": "Acme",
+  "description": "Quotes and swaps on Robinhood Chain.",
+  "website": "https://acme.xyz",
+  "docs": "https://acme.xyz/docs",
+  "server": { "url": "https://mcp.acme.xyz/mcp" },
+  "key": { "env": "ACME_API_KEY", "header": "Authorization", "prefix": "Bearer ", "where": "https://acme.xyz/keys" },
+  "skill": "https://acme.xyz/SKILL.md",
+  "tools": [
+    { "name": "get_price", "does": "A token's price." },
+    { "name": "quote_route", "does": "The best route for a swap, without sending it." },
+    { "name": "swap", "does": "Swaps tokens.", "money": true }
+  ]
+}`;
+
+export default function AddDocs() {
+  return (
+    <>
+      <p className="label">Documentation</p>
+      <h1>List your tools</h1>
+      <p>
+        Describe your agent tools once, in a <code>nomad.json</code> served from your own domain, and Nomad sets them up in every agent app it knows: Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes and the Claude desktop app. People add them with one line, <code>npx thenomad add &lt;id&gt;</code>, and your page on Nomad keeps the setup current for every app.
+      </p>
+
+      <h2>1. Write nomad.json</h2>
+      <pre>{EXAMPLE}</pre>
+      <ul>
+        <li>
+          <strong>id</strong>: 2 to 32 lowercase letters, digits or dashes. It is yours for as long as your domain serves the file. Integrations built into Nomad keep their own ids.
+        </li>
+        <li>
+          <strong>server</strong>: <code>{`{"url": "https://..."}`}</code> for a hosted MCP server (Streamable HTTP), or <code>{`{"package": "@acme/mcp", "version": "1.2.0", "args": []}`}</code> for an npm package people run on their computer. The version is exact, so everyone runs the version Nomad checked.
+        </li>
+        <li>
+          <strong>key</strong> (if you need one): the variable your server reads it from, or for a hosted server the header and prefix it goes in, and where people get one. Never the key itself. Nomad asks for the key once, keeps it on the person&apos;s computer, and passes it to your server when an app starts it.
+        </li>
+        <li>
+          <strong>env</strong> (npm only): plain settings your server needs. Settings that change how programs start (PATH, NODE_OPTIONS and the like) are refused.
+        </li>
+        <li>
+          <strong>skill</strong> (optional): a SKILL.md that apps with skills load next to your tools.
+        </li>
+        <li>
+          <strong>tools</strong>: each tool as your server lists it, what it does in a sentence, and <code>&quot;money&quot;: true</code> for anything that moves money. Tools named like swaps, orders, payments, bets or transfers are checked as money tools whatever the file says.
+        </li>
+      </ul>
+      <p>Every address in the file must be https on your domain or one of its subdomains. Check it before you publish it:</p>
+      <pre>npx thenomad listing check nomad.json</pre>
+
+      <h2>2. Serve it</h2>
+      <p>
+        Put it at <code>https://your-domain/.well-known/nomad.json</code>, with no redirect. Serving it there is what shows the project is yours.
+      </p>
+
+      <h2>3. List it</h2>
+      <p>
+        Give your domain at <a href="https://www.thenomad.website/add#list">thenomad.website/add</a>. Nomad checks the file against these rules, looks for keys and secrets, runs Venin over every description and the skill, and confirms your npm package exists at that version or that your server answers with the tools you listed. A listing that passes gets its page right away, and is checked again every day. One that stops passing can&apos;t be added until it passes again. Change the file and list it again to update your page.
+      </p>
+
+      <h2>What people get</h2>
+      <ul>
+        <li>One line sets your tools up in every agent app on their computer, with a backup of every file it changes. <code>npx thenomad add --update</code> brings them up to your latest checked listing, and <code>npx thenomad remove &lt;id&gt;</code> takes them out.</li>
+        <li>
+          Your server starts through <a href="/docs#guard">Nomad Guard</a>: reads go straight through, and money tools are checked against the person&apos;s limits first.
+        </li>
+        <li>For keyless hosted servers, creators can let Nomad&apos;s hosted agents use your read-only tools: the ones you declare as not moving money that your server also marks read-only.</li>
+        <li>Your page says it was listed by your domain and checked automatically. Nomad doesn&apos;t review listings by hand, and never calls a listing official or a partner.</li>
+      </ul>
+      <p>
+        A badge for your docs: <code>[![Add with Nomad](https://www.thenomad.website/api/listings/&lt;id&gt;/badge)](https://www.thenomad.website/add/&lt;id&gt;)</code>
+      </p>
+    </>
+  );
+}

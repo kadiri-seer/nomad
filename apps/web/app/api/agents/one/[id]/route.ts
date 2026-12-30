@@ -6,6 +6,7 @@
 import { HIDE_FROM_LIVE_ACTION, SHOW_ON_LIVE_ACTION } from "@/lib/live/shared";
 import { liveIndex } from "@/lib/server/live";
 import { terminalLinks } from "@/lib/server/terminal";
+import { listingStore } from "@/lib/server/listings";
 import { PB_MARKET_NAMES, PB_STOP_ACTION, pbTradeAction, validPbLimits, type PbLimits } from "@/lib/public-com/shared";
 import { LQ_STOP_ACTION, lqTradeAction, validLqLimits, type LqLimits } from "@/lib/liquid/shared";
 import { liquidAccounts } from "@/lib/server/liquid-account";
@@ -20,7 +21,7 @@ import { keccak256, toHex, verifyMessage, type Hex } from "viem";
 import { veninCheck } from "@/lib/server/venin-check";
 import { json, rateLimited } from "@/lib/server/account-routes";
 import { AgentApiError, agentEnv, applyPayGrant, ownerAgent, publicAgent } from "@/lib/server/agent-api";
-import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, ponsGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, tokyoGrantAction, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, type HireLimits } from "@/lib/agents/shared";
+import { HL_MAX_PER_TRADE, HL_MIN_PER_TRADE, hiresAction, limitsAction, validLimits, type AgentLimits, ownerActionMessage, payGrantAction, ponsGrantAction, longbowGrantAction, passportGrantAction, PASSPORT_ACTION, tokyoGrantAction, IDLE_CASH_OFF, IDLE_CASH_PCTS, idleCashAction, RUN_EVERY_HOURS_CUSTOM, runEveryOptions, everyText, validHires, venueAction, MAX_AGENT_LISTINGS, type HireLimits } from "@/lib/agents/shared";
 import { hlApi, hlLinkStatus } from "@/lib/server/hyperliquid";
 import { PM_MAX_TRADE_USD, PM_MIN_TRADE_USD, pmLinkKey } from "@/lib/server/polymarket";
 import { robinhoodAccounts } from "@/lib/server/robinhood-account";
@@ -76,6 +77,7 @@ export async function POST(req: Request, ctx: Ctx) {
     ordersPerDay?: unknown;
     maxUsd?: unknown;
     model?: unknown;
+    listings?: unknown;
   };
   try {
     b = await req.json();
@@ -83,6 +85,18 @@ export async function POST(req: Request, ctx: Ctx) {
     return json({ error: "Not JSON." }, 400);
   }
   const text = typeof b.instructions === "string" ? b.instructions.replace(/\r\n/g, "\n").trim() : "";
+  // Read-only tools from listed projects (lib/server/listings.ts) that its runs may use: up to 3, each listed and
+  // offering tools hosted agents can use.
+  let listed: string[] | null = null;
+  if (b.action === "listings") {
+    const ids = Array.isArray(b.listings) ? [...new Set((b.listings as unknown[]).map(String))] : [];
+    if (ids.length > MAX_AGENT_LISTINGS) return json({ error: `Choose up to ${MAX_AGENT_LISTINGS} projects.` }, 400);
+    if (a.template === "trader") return json({ error: "A Trader uses Nomad's own checks only." }, 400);
+    const found = await Promise.all(ids.map((x) => listingStore(env.redis).get(x).catch(() => null)));
+    const bad = ids.filter((x, i) => !found[i] || found[i]!.status !== "listed" || !found[i]!.agentTools?.length);
+    if (bad.length) return json({ error: `${bad.join(", ")} can't be used by hosted agents: it isn't listed, its check is failing, or it has no keyless read-only tools.` }, 400);
+    listed = ids.sort();
+  }
   let hires: HireLimits | null = null;
   if (b.action === "hires") {
     try {
@@ -214,7 +228,9 @@ export async function POST(req: Request, ctx: Ctx) {
             ? "view"
           : b.action === "instructions"
             ? `set instructions ${keccak256(toHex(text))}`
-            : b.action === "hires"
+            : b.action === "listings"
+              ? `listings ${(listed ?? []).join(",") || "none"}`
+              : b.action === "hires"
               ? hiresAction(hires)
               : b.action === "pay-grant" && typeof b.deferredAction === "string"
                 ? payGrantAction(b.deferredAction)
@@ -528,6 +544,13 @@ export async function POST(req: Request, ctx: Ctx) {
     await env.store.save(a);
     await env.store.addMove(id, { at: Date.now(), text: `Its creator set it to trade perpetuals on Hyperliquid, from your Hyperliquid account: up to $${amount} of margin a trade at up to 3x, with a take-profit and stop-loss on each.` });
     if (a.status === "active") await env.store.schedule(id, Date.now());
+    return json({ agent: ownerAgent(a) });
+  }
+  if (b.action === "listings") {
+    if (listed?.length) a.listings = listed;
+    else delete a.listings;
+    await env.store.save(a);
+    await env.store.addMove(id, { at: Date.now(), text: listed?.length ? `Its creator let it use read-only tools from ${listed.join(", ")} (listed projects, checked by Nomad).` : "Its creator turned tools from listed projects off." });
     return json({ agent: ownerAgent(a) });
   }
   if (b.action === "hires") {
