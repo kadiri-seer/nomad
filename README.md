@@ -128,6 +128,18 @@ npx thenomad guard
 
 Nomad finds the MCP servers in Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes and the Claude desktop app that can move money, and starts each one through a local guard. Every money call is checked first: the most one action may spend, the most a day, and money actions a day. Transfers and withdrawals are refused unless you allow them, and keys never leave your computer. `nomad guard status` shows what it did today; `nomad guard off` puts everything back. See [docs/guides/guard.md](docs/guides/guard.md).
 
+## Add a project's tools to every agent app
+
+A project describes its agent tools once, in a `nomad.json` on its own domain. One line then sets them up in every agent app on your computer: Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes and the Claude desktop app.
+
+```
+npx thenomad add acme          set it up everywhere (asks for its key once, kept on your computer)
+npx thenomad add --update      bring what you added up to date
+npx thenomad remove acme       take it out again
+```
+
+Every server starts through Nomad Guard, so money tools are checked against your limits. Projects list themselves at [thenomad.website/add](https://www.thenomad.website/add) and check their file first with `npx thenomad listing check`. Nomad checks every listing automatically and again every day; it doesn't review them by hand. See [docs/guides/listing.md](docs/guides/listing.md).
+
 ## Run your agent in the cloud
 
 Your agent stops when you close your laptop. One command keeps it running on Nomad, around the clock, with its own wallet and limits:
