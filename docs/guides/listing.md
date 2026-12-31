@@ -18,6 +18,23 @@ npx thenomad remove acme       take it out of every app, with its skill and key
 - npm packages run at the exact version Nomad checked. A listing whose daily check fails can't be added until it passes again.
 - `nomad guard off` leaves added tools alone; `nomad remove` takes them out.
 
+## Any API, with its OpenAPI file
+
+No MCP server is needed. Any API with an OpenAPI 3 file (JSON or YAML) works:
+
+```
+npx thenomad openapi tools https://api.example.com/openapi.json      the tools it gives
+npx thenomad add --openapi https://api.example.com/openapi.json --id example
+npx thenomad add --openapi ./openapi.yaml --only orders,get_price   just these operations or tags
+```
+
+- Each operation becomes a tool, named from its operationId. At most 60 per API; choose with `--only` for bigger ones.
+- Nomad's command line serves them on your computer, through Nomad Guard, from a copy kept in `~/.nomad/openapi`. GET operations count as reads; everything else is checked against your limits, so writes wait until you allow them (`nomad guard allow`).
+- Your key goes from your computer straight to the API, in the header, query parameter or bearer token its file names, and is cut from any answer that repeats it. It never reaches Nomad.
+- APIs added this way are yours alone: not listed, and never sent to Nomad. `nomad add --update` reads them again from where they came from.
+
+Projects can list an API the same way, with `"server": {"openapi": "https://their-domain/openapi.json"}` in their nomad.json. Nomad checks the file and keeps its hash, and `nomad add` refuses a copy that has changed since.
+
 ## For projects
 
 1. Write `nomad.json` (the format is at thenomad.website/docs/add). Check it with `npx thenomad listing check nomad.json`.

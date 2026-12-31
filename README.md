@@ -138,6 +138,15 @@ npx thenomad add --update      bring what you added up to date
 npx thenomad remove acme       take it out again
 ```
 
+No MCP server needed: any API with an OpenAPI 3 file works too, listed or just for you.
+
+```
+npx thenomad openapi tools https://api.example.com/openapi.json   see the tools it gives
+npx thenomad add --openapi https://api.example.com/openapi.json   add them to every app
+```
+
+Nomad serves the API's operations on your computer, and your key goes only to the API.
+
 Every server starts through Nomad Guard, so money tools are checked against your limits. Projects list themselves at [thenomad.website/add](https://www.thenomad.website/add) and check their file first with `npx thenomad listing check`. Nomad checks every listing automatically and again every day; it doesn't review them by hand. See [docs/guides/listing.md](docs/guides/listing.md).
 
 ## Run your agent in the cloud
