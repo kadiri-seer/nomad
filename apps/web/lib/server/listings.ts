@@ -10,7 +10,11 @@
  * listings by hand: each page says it was listed by the project and checked automatically.
  */
 import { createHash } from "node:crypto";
-import { parseManifest, readTools, moneyTools, validDomain, LISTING_PATH, MANIFEST_MAX_BYTES, SKILL_MAX_BYTES, type ListingManifest } from "@nomad/migration/listing-rules";
+import { onDomain, parseManifest, readTools, moneyTools, validDomain, LISTING_PATH, MANIFEST_MAX_BYTES, SKILL_MAX_BYTES, type ListingManifest } from "@nomad/migration/listing-rules";
+import { inputSchema, parseSpecText, readOperations, readSpec, MAX_OPENAPI_TOOLS, SPEC_MAX_BYTES, type ApiOperation } from "@nomad/migration/openapi";
+
+/** For hosted agents, operations named like payments or orders stay out even when they are GETs. */
+const MONEYISH_NAME = /(swap|buy|sell|trade|order|pay|stake|lend|borrow|mint|burn|deposit|withdraw|transfer|send|bet|bid|launch|execute|sign|approve|claim|bridge|redeem|fund|purchase|checkout)/i;
 import { scanText } from "@nomad/security";
 import type { RedisLike } from "../redis";
 import { mcpClient, type McpTool } from "./mcp";
@@ -26,19 +30,21 @@ export type Listing = {
   status: "listed" | "failing";
   problem?: string;
   checks: {
-    kind: "hosted" | "npm";
+    kind: "hosted" | "npm" | "openapi";
     /** Hosted: whether its server answered without a key, or asked for one. */
     server?: "answers" | "needs-key";
     /** Hosted, answered: the tools the server lists, and any it lists that nomad.json doesn't. */
     found?: string[];
     undeclared?: string[];
     npm?: { integrity: string | null };
+    /** OpenAPI: the checked file's hash (nomad add refuses a copy that differs), its server, and its reads. */
+    openapi?: { hash: string; base: string; title: string; operations: number; read: string[] };
     skill?: { bytes: number; sha256: string };
   };
   /** The checked copy of its skill, which `nomad add` writes. */
   skillText?: string;
   /** Hosted and keyless: its read-only tools as its server describes them, for Nomad's hosted agents. */
-  agentTools?: { name: string; description: string; inputSchema?: unknown }[];
+  agentTools?: { name: string; description: string; inputSchema?: unknown; op?: ApiOperation; base?: string }[];
 };
 
 const KEY = (id: string) => `nomad:listing:${id}`;
@@ -95,7 +101,7 @@ export async function checkListing(domainIn: string, deps: { fetchImpl?: FetchLi
   const say = [m.name, m.description, ...m.tools.map((t) => `${t.name}: ${t.does}`)].join("\n");
   if ((await deps.venin(`listings/${m.id}/nomad.json`, say).catch(() => 0)) > 0) p.push("Venin found what look like planted instructions in nomad.json's descriptions.");
 
-  const checks: Listing["checks"] = { kind: "url" in m.server ? "hosted" : "npm" };
+  const checks: Listing["checks"] = { kind: "url" in m.server ? "hosted" : "openapi" in m.server ? "openapi" : "npm" };
   let skillText: string | undefined;
   if (m.skill) {
     try {
@@ -125,6 +131,33 @@ export async function checkListing(domainIn: string, deps: { fetchImpl?: FetchLi
       }
     } catch {
       p.push("Nomad couldn't reach npm to check the package. Try again in a minute.");
+    }
+  } else if ("openapi" in m.server) {
+    // An API with an OpenAPI description: Nomad offers its operations as tools, from the copy it checked here.
+    try {
+      const f = await fetchText(fetchImpl, m.server.openapi, SPEC_MAX_BYTES);
+      if (f.status !== 200) p.push(`The OpenAPI file at ${m.server.openapi} answered ${f.status}.`);
+      else {
+        const spec = readSpec(parseSpecText(f.text), m.server.openapi, f.text);
+        if (!onDomain(spec.base, domain)) p.push(`The API's server address (${spec.base}) must be https on ${domain}.`);
+        const names = new Set(spec.operations.map((o) => o.name));
+        const missing = m.tools.filter((t) => !names.has(t.name)).map((t) => t.name);
+        if (missing.length) p.push(`nomad.json lists tools its OpenAPI file doesn't have: ${missing.slice(0, 8).join(", ")}. See them with npx thenomad openapi tools ${m.server.openapi}`);
+        if (m.tools.length > MAX_OPENAPI_TOOLS) p.push(`An OpenAPI listing offers at most ${MAX_OPENAPI_TOOLS} operations.`);
+        if (m.key && !spec.auth) p.push(`nomad.json says the API takes a key, but its OpenAPI file has no API key or bearer securityScheme.`);
+        const chosen = spec.operations.filter((o) => m.tools.some((t) => t.name === o.name));
+        const read = readOperations(chosen, m.tools);
+        checks.openapi = { hash: spec.hash, base: spec.base, title: spec.title, operations: spec.operations.length, read };
+        if (!m.key || m.key.optional) {
+          const readSet = new Set(read.filter((n) => !MONEYISH_NAME.test(n)));
+          agentTools = chosen
+            .filter((o) => readSet.has(o.name))
+            .slice(0, 12)
+            .map((o) => ({ name: o.name, description: `${m.tools.find((t) => t.name === o.name)?.does ?? o.summary}`.slice(0, 400), inputSchema: inputSchema(o), op: o, base: spec.base }));
+        }
+      }
+    } catch (e) {
+      p.push(e instanceof ListingError ? e.message : `Nomad couldn't read the OpenAPI file at ${m.server.openapi}: ${(e as Error).message}`);
     }
   } else {
     let tools: McpTool[] | null = null;
@@ -212,7 +245,7 @@ export function listingSummary(l: Listing) {
     website: m.website,
     kind: l.checks.kind,
     tools: m.tools.length,
-    money: moneyTools(m).length,
+    money: l.checks.openapi ? m.tools.length - l.checks.openapi.read.length : moneyTools(m).length,
     needsKey: !!m.key && !m.key.optional,
     agents: (l.agentTools?.length ?? 0) > 0,
     status: l.status,

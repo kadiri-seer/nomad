@@ -9,7 +9,7 @@
  */
 import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Option, type Command } from "commander";
 import { NomadError } from "@nomad/core";
 import { displayPath } from "@nomad/core/node";
@@ -31,6 +31,16 @@ import {
   validDomain,
   writeAdded,
   writeServer,
+  chooseOperations,
+  parseSpecText,
+  readOperations,
+  readSpec,
+  specHash,
+  specsDir,
+  ID_RE,
+  SPEC_MAX_BYTES,
+  MAX_OPENAPI_TOOLS,
+  type ApiOperation,
   type AddedRecord,
   type ConnectApp,
   type ConnectTarget,
@@ -50,7 +60,7 @@ export type SiteListing = {
   status: "listed" | "failing";
   problem?: string;
   skillText?: string;
-  checks: { kind: "hosted" | "npm" };
+  checks: { kind: "hosted" | "npm" | "openapi"; openapi?: { hash: string; base: string; read: string[] } };
 };
 
 const siteOf = (o: { site?: string }) => (typeof o.site === "string" && /^https?:\/\/[^\s/]+$/.test(o.site) ? o.site : process.env.NOMAD_SITE?.trim() || DEFAULT_SITE);
@@ -78,10 +88,10 @@ const asGuardTarget = (t: ConnectTarget): GuardTarget => ({ app: t.app, displayN
 type Step = { target: ConnectTarget; state: "add" | "update" | "same" | "skip"; why?: string; entry: Record<string, unknown> };
 
 /** What adding a listing would write, app by app. */
-export function addPlan(m: ListingManifest, launch: { command: string; args: string[] }, apps?: string[]): Step[] {
+export function addPlan(m: ListingManifest, launch: { command: string; args: string[] }, apps?: string[], api?: { specFile: string; read: string[] }): Step[] {
   const targets = connectTargets().filter((t) => (apps?.length ? apps.includes(t.app) : t.detected));
   return targets.map((target) => {
-    const entry = listingEntry(target.app, m, launch);
+    const entry = listingEntry(target.app, m, launch, process.platform, api);
     let servers: Record<string, Record<string, unknown>> | null = null;
     try {
       servers = serversAt(asGuardTarget(target));
@@ -93,6 +103,83 @@ export function addPlan(m: ListingManifest, launch: { command: string; args: str
     if (!isListingEntry(prev)) return { target, state: "skip", why: `it already has a server named ${m.id} that Nomad didn't add`, entry };
     return { target, state: JSON.stringify(prev) === JSON.stringify(entry) ? "same" : "update", entry };
   });
+}
+
+// ---- OpenAPI --------------------------------------------------------------------------------------------------
+
+export type PreparedApi = { specFile: string; read: string[]; hash: string; base: string; title: string; auth: boolean; ops: ApiOperation[] };
+
+/** An OpenAPI file's text, from an https address (no redirects) or a file on this computer. */
+export async function readSpecSource(src: string, fetchImpl: typeof fetch = fetch): Promise<{ text: string; from: string }> {
+  if (/^https:\/\//.test(src)) {
+    let r: Response;
+    try {
+      r = await fetchImpl(src, { redirect: "error", signal: AbortSignal.timeout(30_000), headers: { accept: "application/json, application/yaml, text/yaml, */*" } });
+    } catch (e) {
+      throw new NomadError(`Couldn't fetch ${src} (${(e as Error).message}).`, "network");
+    }
+    if (!r.ok) throw new NomadError(`${src} answered ${r.status}.`, "network");
+    const text = await r.text();
+    if (text.length > SPEC_MAX_BYTES) throw new NomadError("That OpenAPI file is larger than 2 MB.", "validation");
+    return { text, from: src };
+  }
+  if (/^http:\/\//.test(src)) throw new NomadError("Use the https address of the OpenAPI file.", "usage");
+  const path = resolve(src);
+  if (!existsSync(path)) throw new NomadError(`No file at ${src}.`, "not-found");
+  return { text: readFileSync(path, "utf8"), from: `file://${path}` };
+}
+
+/** Keeps the checked copy here, so every app serves the same description Nomad (or you) looked at. */
+function keepSpec(id: string, text: string): string {
+  mkdirSync(specsDir(), { recursive: true });
+  const file = join(specsDir(), `${id}.openapi`);
+  writeFileSync(file, text);
+  return file;
+}
+
+/** A listed API: its description must be exactly the one Nomad's site checked. */
+export async function listedApi(l: SiteListing, fetchImpl: typeof fetch = fetch): Promise<PreparedApi> {
+  const m = l.manifest;
+  if (!("openapi" in m.server) || !l.checks.openapi) throw new NomadError("This listing has no checked OpenAPI file.", "validation");
+  const { text, from } = await readSpecSource(m.server.openapi, fetchImpl);
+  if (specHash(text) !== l.checks.openapi.hash) throw new NomadError(`${m.name}'s OpenAPI file changed after Nomad last checked it, so it wasn't added. Nomad checks it again within a day; try then.`, "validation");
+  const spec = readSpec(parseSpecText(text), from, text);
+  const ops = spec.operations.filter((op) => m.tools.some((t) => t.name === op.name));
+  return { specFile: keepSpec(m.id, text), read: readOperations(ops, m.tools), hash: spec.hash, base: spec.base, title: spec.title, auth: !!spec.auth, ops };
+}
+
+/** Any API, for your own use: its operations as tools, nothing listed or checked by Nomad's site. */
+export async function personalApi(src: string, o: { id?: string; only?: string[] }, fetchImpl: typeof fetch = fetch): Promise<{ manifest: ListingManifest; api: PreparedApi }> {
+  const { text, from } = await readSpecSource(src, fetchImpl);
+  let spec;
+  try {
+    spec = readSpec(parseSpecText(text), from, text);
+  } catch (e) {
+    throw new NomadError((e as Error).message, "validation");
+  }
+  let ops;
+  try {
+    ops = chooseOperations(spec, o.only);
+  } catch (e) {
+    throw new NomadError((e as Error).message, "usage");
+  }
+  const id = (o.id ?? new URL(spec.base).hostname.replace(/^(api|www)\./, "").split(".")[0])
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  if (!ID_RE.test(id)) throw new NomadError("Give it a name with --id, such as --id acme.", "usage");
+  const manifest: ListingManifest = {
+    nomad: 1,
+    id,
+    name: spec.title.slice(0, 40),
+    description: `${spec.title} API, from its OpenAPI file.`.slice(0, 200),
+    website: spec.base,
+    server: { openapi: from },
+    ...(spec.auth ? { key: { env: "NOMAD_OPENAPI_KEY" } } : {}),
+    tools: ops.map((op) => ({ name: op.name, does: op.summary, ...(op.read ? {} : { money: true }) }))
+  };
+  return { manifest, api: { specFile: keepSpec(id, text), read: readOperations(ops, manifest.tools), hash: spec.hash, base: spec.base, title: spec.title, auth: !!spec.auth, ops } };
 }
 
 /** Asks for a key without showing it as it's typed. */
@@ -125,6 +212,9 @@ export function registerAddCommands(program: Command, kit: CliKit) {
     .description("set up a listed project's agent tools in every agent app on this computer (see thenomad.website/add)")
     .option("--app <ids>", "only these apps (claude-code, codex, cursor, gemini-cli, openclaw, hermes, claude-desktop)")
     .option("--key", "set or replace the project's key, and nothing else")
+    .option("--openapi <file-or-url>", "any API with an OpenAPI 3 file, for your own use (not listed on Nomad)")
+    .option("--id <name>", "with --openapi: the name it gets in your apps")
+    .option("--only <names>", "with --openapi: the operations or tags to offer (at most 60)")
     .option("--update", "bring what you added up to its latest checked listing (all of them, or the one named)")
     .option("--no-skill", "don't add the project's skill")
     .option("--dry-run", "only show what would change")
@@ -148,10 +238,24 @@ export function registerAddCommands(program: Command, kit: CliKit) {
               continue;
             }
             try {
+              if (rec.openapi) {
+                // Your own API: read again from where it came from.
+                const p = await personalApi(rec.openapi.source, { id, only: rec.openapi.only });
+                const steps = addPlan(p.manifest, nomadLaunch({ installRoot: kit.installRoot() }), rec.apps, p.api);
+                const version = listingVersion(p.manifest, Date.now(), p.api.hash);
+                if (!o.dryRun) {
+                  const backups = join(guardDir(), "backups", new Date().toISOString().replace(/[:.]/g, "-"));
+                  for (const s of steps.filter((s) => s.state === "update" || s.state === "add")) writeServer(asGuardTarget(s.target), id, s.entry, backups);
+                  added[id] = { ...rec, name: p.manifest.name, version, at: new Date().toISOString() };
+                }
+                results.push({ id, from: rec.version, to: version, apps: steps.filter((s) => s.state !== "skip").map((s) => s.target.displayName), ok: true });
+                continue;
+              }
               const l = await fetchListing(rec.site || site, id);
               if (l.status !== "listed") throw new Error(`its last check on Nomad didn't pass: ${l.problem ?? "unknown"}`);
-              const steps = addPlan(l.manifest, nomadLaunch({ installRoot: kit.installRoot() }), rec.apps);
-              const version = listingVersion(l.manifest, l.checkedAt);
+              const lapi = "openapi" in l.manifest.server ? await listedApi(l) : undefined;
+              const steps = addPlan(l.manifest, nomadLaunch({ installRoot: kit.installRoot() }), rec.apps, lapi);
+              const version = listingVersion(l.manifest, l.checkedAt, lapi?.hash);
               if (!o.dryRun) {
                 const backups = join(guardDir(), "backups", new Date().toISOString().replace(/[:.]/g, "-"));
                 for (const s of steps.filter((s) => s.state === "update" || s.state === "add")) writeServer(asGuardTarget(s.target), id, s.entry, backups);
@@ -170,11 +274,21 @@ export function registerAddCommands(program: Command, kit: CliKit) {
           print(out(), () => [...results.map((r) => (r.ok ? `${green(o.dryRun ? "would update" : "updated")}  ${r.id}${r.from !== r.to ? ` ${r.from} to ${r.to}` : ", already current"} in ${r.apps.join(", ") || "no app"}` : `${red("not updated")}  ${r.id}: ${r.why}`)), ...(o.dryRun ? [dim(`Run ${CMD} add --update without --dry-run to apply.`)] : [dim("Restart each app to load the change.")])], { updated: results });
           return results.every((r) => r.ok) ? EXIT.ok : EXIT.error;
         }
-        if (!project) throw new NomadError("Name the project to add.", "usage", `For example: ${CMD} add acme. See what is listed at ${DEFAULT_SITE}/add`);
+        if (!project && !o.openapi) throw new NomadError("Name the project to add.", "usage", `For example: ${CMD} add acme, or ${CMD} add --openapi https://api.example.com/openapi.json. See what is listed at ${DEFAULT_SITE}/add`);
 
-        const l = await fetchListing(site, project);
-        const m = l.manifest;
-        if (l.status !== "listed") throw new NomadError(`${m.name}'s last check on Nomad didn't pass, so it can't be added until it does: ${l.problem ?? ""}`.trim(), "validation");
+        let l: SiteListing | null = null;
+        let m: ListingManifest;
+        let api: PreparedApi | undefined;
+        if (o.openapi) {
+          const p = await personalApi(o.openapi, { id: o.id ?? project, only: list(o.only) });
+          m = p.manifest;
+          api = p.api;
+        } else {
+          l = await fetchListing(site, project!);
+          m = l.manifest;
+          if (l.status !== "listed") throw new NomadError(`${m.name}'s last check on Nomad didn't pass, so it can't be added until it does: ${l.problem ?? ""}`.trim(), "validation");
+          if ("openapi" in m.server && !o.key) api = await listedApi(l);
+        }
 
         if (o.key) {
           if (!m.key) throw new NomadError(`${m.name} doesn't use a key.`, "usage");
@@ -186,16 +300,17 @@ export function registerAddCommands(program: Command, kit: CliKit) {
           return EXIT.ok;
         }
 
-        const steps = addPlan(m, nomadLaunch({ installRoot: kit.installRoot() }), list(o.app));
+        const steps = addPlan(m, nomadLaunch({ installRoot: kit.installRoot() }), list(o.app), api);
         const writing = steps.filter((s) => s.state === "add" || s.state === "update");
-        const read = readTools(m);
-        const money = moneyTools(m);
-        const skills = o.skill !== false && l.skillText ? steps.filter((s) => s.state !== "skip" && skillPath(s.target, m.id)) : [];
+        const read = api ? api.read : readTools(m);
+        const money = api ? m.tools.map((t) => t.name).filter((n) => !api!.read.includes(n)) : moneyTools(m);
+        const skills = o.skill !== false && l?.skillText ? steps.filter((s) => s.state !== "skip" && skillPath(s.target, m.id)) : [];
+        const where = "package" in m.server ? `Runs on this computer: ${m.server.package}@${m.server.version} from npm.` : "url" in m.server ? `Hosted at ${m.server.url}.` : `The ${api?.title ?? "API"} API at ${api?.base}, through its OpenAPI file: Nomad serves its ${m.tools.length} operations on this computer, and your key goes only to the API.`;
         const lines = () => [
           `${bold(m.name)}: ${m.description}`,
-          dim(`Listed by ${l.domain} itself and checked automatically by Nomad on ${new Date(l.checkedAt).toISOString().slice(0, 10)}. Nomad hasn't reviewed it by hand.`),
+          dim(l ? `Listed by ${l.domain} itself and checked automatically by Nomad on ${new Date(l.checkedAt).toISOString().slice(0, 10)}. Nomad hasn't reviewed it by hand.` : "Your own API, from its OpenAPI file. It isn't listed on Nomad, and Nomad's site never sees it."),
           "",
-          `${"package" in m.server ? `Runs on this computer: ${m.server.package}@${m.server.version} from npm.` : `Hosted at ${m.server.url}.`} It starts through Nomad Guard.`,
+          `${where} It starts through Nomad Guard.`,
           ...(read.length ? [`Reads, let through: ${read.join(", ")}.`] : []),
           ...(money.length ? [`Checked against your limits by Nomad Guard: ${money.join(", ")}.`] : []),
           ...(m.key ? [m.key.optional ? `A key is optional${m.key.where ? ` (from ${m.key.where})` : ""}.` : `It needs a key${m.key.where ? ` from ${m.key.where}` : ""}${hasKey(m.id) ? ", which you've already set" : ""}.`] : []),
@@ -204,7 +319,7 @@ export function registerAddCommands(program: Command, kit: CliKit) {
           ...(skills.length ? [dim(`Its skill goes into ${skills.map((s) => s.target.displayName).join(", ")}.`)] : [])
         ];
         if (o.dryRun || !writing.length) {
-          print(out(), () => [...lines(), "", writing.length ? dim(`Preview only. Run ${CMD} add ${m.id} without --dry-run to apply.`) : "Nothing to change."], { listing: { id: m.id, name: m.name, domain: l.domain }, apps: steps.map((s) => ({ app: s.target.app, state: s.state, why: s.why ?? null })), read, money });
+          print(out(), () => [...lines(), "", writing.length ? dim(`Preview only. Run again without --dry-run to apply.`) : "Nothing to change."], { listing: { id: m.id, name: m.name, domain: l?.domain ?? null }, apps: steps.map((s) => ({ app: s.target.app, state: s.state, why: s.why ?? null })), read, money });
           return EXIT.ok;
         }
         if (!out().json) print(out(), lines, null);
@@ -226,7 +341,7 @@ export function registerAddCommands(program: Command, kit: CliKit) {
           const p = skillPath(s.target, m.id)!;
           try {
             mkdirSync(dirname(p), { recursive: true });
-            writeFileSync(p, l.skillText!);
+            writeFileSync(p, l!.skillText!);
             skillApps.push(s.target.app);
           } catch {
             // The server is what matters; the skill is a help.
@@ -234,7 +349,7 @@ export function registerAddCommands(program: Command, kit: CliKit) {
         }
         const ok = done.filter((d) => d.ok);
         const prev = readAdded();
-        const rec: AddedRecord = { id: m.id, name: m.name, version: listingVersion(m, l.checkedAt), checkedAt: l.checkedAt, apps: [...new Set([...(prev[m.id]?.apps ?? []), ...ok.map((d) => d.app)])], skillApps: [...new Set([...(prev[m.id]?.skillApps ?? []), ...skillApps])], at: new Date().toISOString(), site };
+        const rec: AddedRecord = { id: m.id, name: m.name, version: listingVersion(m, l?.checkedAt ?? Date.now(), api?.hash), checkedAt: l?.checkedAt ?? Date.now(), ...(o.openapi ? { openapi: { source: o.openapi, only: list(o.only) } } : {}), apps: [...new Set([...(prev[m.id]?.apps ?? []), ...ok.map((d) => d.app)])], skillApps: [...new Set([...(prev[m.id]?.skillApps ?? []), ...skillApps])], at: new Date().toISOString(), site: l ? site : "" };
         if (ok.length) writeAdded({ ...prev, [m.id]: rec });
 
         let keyNote: string[] = [];
@@ -302,11 +417,51 @@ export function registerAddCommands(program: Command, kit: CliKit) {
         });
         for (const p of skills) rmSync(dirname(p), { recursive: true, force: true });
         if (!o.keepKey) removeKey(id);
+        rmSync(join(specsDir(), `${id}.openapi`), { force: true });
         const rest = { ...added };
         delete rest[id];
         writeAdded(rest);
         print(out(), () => [...done.map((d) => `${d.ok ? green("removed") : red("failed")}  ${id} from ${d.app}${d.ok ? "" : `: ${d.why}`}`), dim(o.keepKey ? "Its key stays on this computer." : "Its key was deleted from this computer."), dim("Restart each app to finish.")], { removed: done, keyKept: !!o.keepKey });
         return done.every((d) => d.ok) ? EXIT.ok : EXIT.error;
+      })
+    );
+
+  const openapi = program.command("openapi").description("any API with an OpenAPI 3 file, as agent tools");
+  openapi
+    .command("tools <file-or-url>")
+    .description("the tools an OpenAPI file gives agents, as nomad.json and nomad add name them")
+    .action((src: string) =>
+      run(async () => {
+        const { text, from } = await readSpecSource(src);
+        let spec;
+        try {
+          spec = readSpec(parseSpecText(text), from, text);
+        } catch (e) {
+          throw new NomadError((e as Error).message, "validation");
+        }
+        const reads = new Set(readOperations(spec.operations));
+        print(
+          out(),
+          () => [
+            `${bold(spec.title)}${spec.version ? ` ${spec.version}` : ""} at ${spec.base}: ${spec.operations.length} operation${spec.operations.length === 1 ? "" : "s"}${spec.auth ? `, key in ${spec.auth.type === "header" ? `the ${spec.auth.name} header` : `the ${spec.auth.name} query parameter`}` : ", no key"}.`,
+            "",
+            ...spec.operations.map((op) => `${reads.has(op.name) ? dim("read   ") : yellow("guarded")}  ${op.name}  ${dim(`${op.method.toUpperCase()} ${op.path}: ${op.summary}`)}`),
+            "",
+            dim(spec.operations.length > MAX_OPENAPI_TOOLS ? `More than ${MAX_OPENAPI_TOOLS}: choose some with --only when you add it.` : `Add it for yourself: ${CMD} add --openapi ${src}`)
+          ],
+          { title: spec.title, base: spec.base, auth: spec.auth?.type ?? null, tools: spec.operations.map((op) => ({ name: op.name, method: op.method, path: op.path, summary: op.summary, read: reads.has(op.name) })) }
+        );
+        return EXIT.ok;
+      })
+    );
+  openapi
+    .command("serve", { hidden: true })
+    .requiredOption("--spec <file>")
+    .option("--only <names>")
+    .action((o) =>
+      run(async () => {
+        const { openapiServe } = await import("./openapi-serve");
+        return openapiServe({ spec: o.spec, only: list(o.only) });
       })
     );
 

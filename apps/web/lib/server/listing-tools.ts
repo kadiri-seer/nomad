@@ -7,6 +7,7 @@
  * here signs, sends or spends, and the runner's own checks decide every trade.
  */
 import { mcpClient } from "./mcp";
+import { callOperation } from "@nomad/migration/openapi";
 import { geminiSchema, MAX_TOOL_ANSWER_CHARS, type ExtraTool } from "./agent-tools";
 import type { Listing } from "./listings";
 
@@ -15,10 +16,10 @@ type Venin = (path: string, text: string) => Promise<number>;
 export function listingTools(listings: (Listing | null)[], deps: { venin: Venin; fetchImpl?: typeof fetch }): ExtraTool[] {
   const out: ExtraTool[] = [];
   for (const l of listings) {
-    if (!l || l.status !== "listed" || !("url" in l.manifest.server) || !l.agentTools?.length) continue;
-    const url = l.manifest.server.url;
+    if (!l || l.status !== "listed" || !l.agentTools?.length) continue;
+    if (!("url" in l.manifest.server) && !("openapi" in l.manifest.server)) continue;
     const id = l.manifest.id;
-    const client = mcpClient(url, { fetchImpl: deps.fetchImpl, timeoutMs: 20_000 });
+    const client = "url" in l.manifest.server ? mcpClient(l.manifest.server.url, { fetchImpl: deps.fetchImpl, timeoutMs: 20_000 }) : null;
     for (const t of l.agentTools) {
       const fn = `${id.replace(/-/g, "_")}__${t.name.replace(/[^A-Za-z0-9_]/g, "_")}`.slice(0, 64);
       out.push({
@@ -27,7 +28,12 @@ export function listingTools(listings: (Listing | null)[], deps: { venin: Venin;
         async run(args) {
           let text: string;
           try {
-            text = await client.call(t.name, args);
+            if (client) text = await client.call(t.name, args);
+            else if (t.op && t.base && t.op.read) {
+              // An API's GET operation, called directly on the address the listing check confirmed, with no key.
+              const r = await callOperation({ base: t.base, auth: null }, t.op, args ?? {}, null, deps.fetchImpl);
+              text = r.text;
+            } else return `${l.manifest.name} can't be used here.`;
           } catch (e) {
             return `${l.manifest.name} didn't answer: ${(e as Error).message}`.slice(0, 200);
           }

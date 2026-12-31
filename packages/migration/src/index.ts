@@ -10,3 +10,4 @@ export * from "./connect";
 export * from "./handoff";
 export * from "./guard";
 export * from "./listing";
+export * from "./openapi";

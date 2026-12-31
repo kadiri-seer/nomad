@@ -3,15 +3,15 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-type Summary = { id: string; name: string; description: string; domain: string; website: string; kind: "hosted" | "npm"; tools: number; money: number; needsKey: boolean; agents: boolean; status: "listed" | "failing"; checkedAt: number; page: string };
+type Summary = { id: string; name: string; description: string; domain: string; website: string; kind: "hosted" | "npm" | "openapi"; tools: number; money: number; needsKey: boolean; agents: boolean; status: "listed" | "failing"; checkedAt: number; page: string };
 type Full = {
-  manifest: { id: string; name: string; description: string; website: string; docs?: string; key?: { env: string; where?: string; optional?: boolean }; server: { url: string } | { package: string; version: string }; tools: { name: string; does: string; money?: boolean }[]; skill?: string };
+  manifest: { id: string; name: string; description: string; website: string; docs?: string; key?: { env: string; where?: string; optional?: boolean }; server: { url: string } | { package: string; version: string } | { openapi: string }; tools: { name: string; does: string; money?: boolean }[]; skill?: string };
   domain: string;
   checkedAt: number;
   addedAt: number;
   status: "listed" | "failing";
   problem?: string;
-  checks: { kind: "hosted" | "npm"; server?: "answers" | "needs-key"; found?: string[]; undeclared?: string[]; npm?: { integrity: string | null }; skill?: { bytes: number } };
+  checks: { kind: "hosted" | "npm" | "openapi"; server?: "answers" | "needs-key"; found?: string[]; undeclared?: string[]; npm?: { integrity: string | null }; skill?: { bytes: number }; openapi?: { base: string; title: string; operations: number; read: string[] } };
   summary: Summary & { money: number };
 };
 
@@ -53,7 +53,7 @@ export function AddHome() {
                 </Link>
                 <p>{l.description}</p>
                 <p className="muted add-tags">
-                  {l.kind === "hosted" ? "Hosted" : "Runs on your computer"} · {l.tools} tool{l.tools === 1 ? "" : "s"}
+                  {l.kind === "hosted" ? "Hosted" : l.kind === "openapi" ? "Straight from its API" : "Runs on your computer"} · {l.tools} tool{l.tools === 1 ? "" : "s"}
                   {l.money ? ` · ${l.money} checked by Nomad Guard` : ""}
                   {l.needsKey ? " · Needs a key" : ""}
                 </p>
@@ -140,7 +140,7 @@ export function ListingView({ id }: { id: string }) {
   const m = l.manifest;
   const line = `npx thenomad add ${m.id}`;
   const badge = `[![Add with Nomad](https://www.thenomad.website/api/listings/${m.id}/badge)](https://www.thenomad.website/add/${m.id})`;
-  const money = m.tools.filter((t) => t.money || !isRead(t));
+  const money = l.checks.openapi ? m.tools.filter((t) => !l.checks.openapi!.read.includes(t.name)) : m.tools.filter((t) => t.money || !isRead(t));
   return (
     <>
       <p className="label">Add to every agent app</p>
@@ -181,6 +181,11 @@ export function ListingView({ id }: { id: string }) {
           <li>nomad.json is served from {l.domain} and every address in it is on that domain.</li>
           <li>No keys or secrets in it{m.skill ? " or in its skill" : ""}, and Venin found no planted instructions.</li>
           {l.checks.kind === "npm" && "package" in m.server && <li>npm has {m.server.package}@{m.server.version}: that exact version is what gets added.</li>}
+          {l.checks.kind === "openapi" && l.checks.openapi && (
+            <li>
+              Its OpenAPI file is served from {l.domain}, and its API at {new URL(l.checks.openapi.base).hostname}. {m.tools.length} of its {l.checks.openapi.operations} operations are offered. Nomad serves them on your computer from the copy it checked, and your key goes only to the API.
+            </li>
+          )}
           {l.checks.kind === "hosted" && <li>{l.checks.server === "needs-key" ? "Its server answers and asks for a key." : `Its server answers with the ${l.checks.found?.length ?? 0} tools listed${l.checks.undeclared?.length ? ` (and ${l.checks.undeclared.length} more, which Nomad Guard checks by name)` : ""}.`}</li>}
           <li>It is checked again every day.</li>
         </ul>

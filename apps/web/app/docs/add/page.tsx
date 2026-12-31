@@ -33,7 +33,7 @@ export default function AddDocs() {
           <strong>id</strong>: 2 to 32 lowercase letters, digits or dashes. It is yours for as long as your domain serves the file. Integrations built into Nomad keep their own ids.
         </li>
         <li>
-          <strong>server</strong>: <code>{`{"url": "https://..."}`}</code> for a hosted MCP server (Streamable HTTP), or <code>{`{"package": "@acme/mcp", "version": "1.2.0", "args": []}`}</code> for an npm package people run on their computer. The version is exact, so everyone runs the version Nomad checked.
+          <strong>server</strong>: <code>{`{"url": "https://..."}`}</code> for a hosted MCP server (Streamable HTTP), <code>{`{"package": "@acme/mcp", "version": "1.2.0", "args": []}`}</code> for an npm package people run on their computer (the version is exact, so everyone runs the version Nomad checked), or <code>{`{"openapi": "https://acme.xyz/openapi.json"}`}</code> for an API with an OpenAPI 3 file and no MCP server at all.
         </li>
         <li>
           <strong>key</strong> (if you need one): the variable your server reads it from, or for a hosted server the header and prefix it goes in, and where people get one. Never the key itself. Nomad asks for the key once, keeps it on the person&apos;s computer, and passes it to your server when an app starts it.
@@ -48,6 +48,14 @@ export default function AddDocs() {
           <strong>tools</strong>: each tool as your server lists it, what it does in a sentence, and <code>&quot;money&quot;: true</code> for anything that moves money. Tools named like swaps, orders, payments, bets or transfers are checked as money tools whatever the file says.
         </li>
       </ul>
+      <h2 id="openapi">No MCP server? Use your API</h2>
+      <p>
+        With <code>{`"server": {"openapi": "..."}`}</code>, Nomad turns each operation in your OpenAPI file into a tool, named from its operationId, described by its summary, taking its parameters and JSON body. Nomad&apos;s command line serves them on the person&apos;s computer, through Nomad Guard, from the copy of your file Nomad checked, and the key goes from their computer straight to your API, where your securitySchemes say (an API key header or query parameter, or a bearer token). List the operations to offer in <code>tools</code>, at most 60; see what your file gives with <code>npx thenomad openapi tools https://acme.xyz/openapi.json</code>. GET operations count as reads; every other operation is checked against the person&apos;s limits. For an OpenAPI listing, <code>key</code> takes only <code>where</code> and <code>optional</code>. Your API&apos;s server address must be on your domain too.
+      </p>
+      <p>
+        Anyone can also add any API for their own use, listed or not: <code>npx thenomad add --openapi https://api.example.com/openapi.json</code>. Their copy is never sent to Nomad.
+      </p>
+
       <p>Every address in the file must be https on your domain or one of its subdomains. Check it before you publish it:</p>
       <pre>npx thenomad listing check nomad.json</pre>
 

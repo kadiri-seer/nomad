@@ -23,13 +23,24 @@ export const listingServerName = (id: string) => id;
  * The entry an app gets for a listing: Nomad Guard starting the project's server, from npm at the checked version or
  * at its hosted address. Keys aren't in it: the guard reads them from Nomad's key store when the app starts it.
  */
-export function listingEntry(app: ConnectApp, m: ListingManifest, launch: Launch, platform: NodeJS.Platform = process.platform): Record<string, unknown> {
-  const read = readTools(m);
+export function listingEntry(
+  app: ConnectApp,
+  m: ListingManifest,
+  launch: Launch,
+  platform: NodeJS.Platform = process.platform,
+  /** OpenAPI listings: the checked copy of the API's description on this computer, and its GET tools that read. */
+  api?: { specFile: string; read: string[] }
+): Record<string, unknown> {
+  const read = "openapi" in m.server ? (api?.read ?? []) : readTools(m);
   const base = [...launch.args, "guard", "run", "--server", m.id, "--vendor", m.name, "--listing", m.id, ...(read.length ? ["--read", read.join(",")] : [])];
   const keyArgs = m.key ? ["--key-env", m.key.env, ...(m.key.header ? ["--key-header", m.key.header] : []), ...(m.key.prefix !== undefined ? ["--key-prefix", m.key.prefix] : [])] : [];
   let args: string[];
   if ("url" in m.server) args = [...base, ...keyArgs, "--url", m.server.url, "--field", app === "gemini-cli" ? "httpUrl" : "url"];
-  else {
+  else if ("openapi" in m.server) {
+    if (!api) throw new Error("An OpenAPI listing needs its checked description on this computer.");
+    // The API's own tools, served by Nomad from the checked copy; the key reaches only the API.
+    args = [...base, ...(m.key ? ["--key-env", "NOMAD_OPENAPI_KEY"] : []), "--", launch.command, ...launch.args, "openapi", "serve", "--spec", api.specFile, "--only", m.tools.map((t) => t.name).join(",")];
+  } else {
     const npx = platform === "win32" ? ["cmd", "/c", "npx"] : ["npx"];
     args = [...base, ...keyArgs, "--", ...npx, "-y", `${m.server.package}@${m.server.version}`, ...(m.server.args ?? [])];
   }
@@ -71,7 +82,7 @@ export function removeKey(id: string) {
 
 // ---- What this computer added ---------------------------------------------------------------------------------
 
-export type AddedRecord = { id: string; name: string; version: string; checkedAt: number; apps: ConnectApp[]; skillApps: ConnectApp[]; at: string; site: string };
+export type AddedRecord = { id: string; name: string; version: string; checkedAt: number; apps: ConnectApp[]; skillApps: ConnectApp[]; at: string; site: string; /** Your own API, added with --openapi. */ openapi?: { source: string; only?: string[] } };
 const addedFile = () => join(nomadHome(), "added.json");
 export function readAdded(): Record<string, AddedRecord> {
   try {
@@ -87,4 +98,8 @@ export function writeAdded(all: Record<string, AddedRecord>) {
 }
 
 /** A listing's version as the site checked it: its npm version, or the date its hosted server was last checked. */
-export const listingVersion = (m: ListingManifest, checkedAt: number) => ("package" in m.server ? m.server.version : new Date(checkedAt).toISOString().slice(0, 10));
+export const listingVersion = (m: ListingManifest, checkedAt: number, specHash?: string) =>
+  "package" in m.server ? m.server.version : "openapi" in m.server && specHash ? `spec ${specHash.slice(0, 8)}` : new Date(checkedAt).toISOString().slice(0, 10);
+
+/** Where `nomad add` keeps the checked copy of an OpenAPI listing's description. */
+export const specsDir = () => join(nomadHome(), "openapi");

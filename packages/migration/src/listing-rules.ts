@@ -5,7 +5,7 @@
 import { scanText } from "@nomad/security";
 
 /** The same names Nomad Guard always treats as risky (packages/migration/src/guard.ts): never let through as reads. */
-const RISKY = /(withdraw|transfer|send(?!_?(order|tx|transaction))|export|reveal|private_?key|seed|mnemonic|set_?(owner|admin|recipient|beneficiary)|approve_?all|unlimited_?approv|bridge)/i;
+export const RISKY = /(withdraw|transfer|send(?!_?(order|tx|transaction))|export|reveal|private_?key|seed|mnemonic|set_?(owner|admin|recipient|beneficiary)|approve_?all|unlimited_?approv|bridge)/i;
 
 export const LISTING_VERSION = 1;
 export const LISTING_PATH = "/.well-known/nomad.json";
@@ -13,7 +13,8 @@ export const MANIFEST_MAX_BYTES = 64 * 1024;
 export const SKILL_MAX_BYTES = 24 * 1024;
 
 export type ListingTool = { name: string; does: string; money?: boolean };
-export type ListingServer = { url: string } | { package: string; version: string; args?: string[] };
+export type ListingServer = { url: string } | { package: string; version: string; args?: string[] } | { openapi: string };
+/** For an OpenAPI listing, the key goes where the API's own description says, so env and header are left out. */
 export type ListingKey = { env: string; header?: string; prefix?: string; where?: string; optional?: boolean };
 export type ListingManifest = {
   nomad: 1;
@@ -95,7 +96,11 @@ export function parseManifest(raw: unknown, domain: string): { manifest: Listing
 
   let server: ListingServer | null = null;
   if (!isObj(raw.server)) p.push(`"server" must say where the tools run: {"url": "https://..."} for a hosted server, or {"package": "...", "version": "1.2.3"} for an npm package.`);
-  else if (raw.server.url !== undefined) {
+  else if (raw.server.openapi !== undefined) {
+    if (!onDomain(raw.server.openapi, domain)) p.push(`"server.openapi" must be the https address of your OpenAPI file on ${domain}.`);
+    else if (raw.server.url !== undefined || raw.server.package !== undefined) p.push(`"server" takes one of "url", "package" or "openapi".`);
+    else server = { openapi: String(raw.server.openapi) };
+  } else if (raw.server.url !== undefined) {
     if (!onDomain(raw.server.url, domain)) p.push(`"server.url" must be an https address on ${domain}, with no sign-in in it.`);
     else if (raw.server.package !== undefined) p.push(`"server" takes a "url" or a "package", not both.`);
     else server = { url: String(raw.server.url) };
@@ -114,7 +119,10 @@ export function parseManifest(raw: unknown, domain: string): { manifest: Listing
     if (!isObj(raw.key)) p.push(`"key" must be an object.`);
     else {
       const env = typeof raw.key.env === "string" ? raw.key.env : "";
-      if (!ENV_NAME.test(env) || BANNED_ENV.test(env)) p.push(`"key.env" must be the variable name the key goes in, such as "ACME_API_KEY".`);
+      const viaSpec = !!server && "openapi" in server;
+      if (viaSpec) {
+        if (raw.key.env !== undefined || raw.key.header !== undefined || raw.key.prefix !== undefined) p.push(`"key" for an OpenAPI listing takes only "where" and "optional": the key goes where your OpenAPI file's securitySchemes say.`);
+      } else if (!ENV_NAME.test(env) || BANNED_ENV.test(env)) p.push(`"key.env" must be the variable name the key goes in, such as "ACME_API_KEY".`);
       const header = raw.key.header === undefined ? undefined : String(raw.key.header);
       if (header !== undefined && (!HEADER_NAME.test(header) || /^(host|cookie|content-|accept|mcp-|connection|transfer-encoding)/i.test(header))) p.push(`"key.header" must be a header name such as "Authorization" or "X-Api-Key".`);
       const prefix = raw.key.prefix === undefined ? undefined : String(raw.key.prefix);
@@ -122,7 +130,7 @@ export function parseManifest(raw: unknown, domain: string): { manifest: Listing
       const where = raw.key.where === undefined ? undefined : String(raw.key.where);
       if (where !== undefined && !onDomain(where, domain)) p.push(`"key.where" must be an https address on ${domain}.`);
       if (server && "url" in server && header === undefined) p.push(`"key.header" is needed for a hosted server: the header the key goes in.`);
-      key = { env, ...(header ? { header } : {}), ...(prefix !== undefined ? { prefix } : {}), ...(where ? { where } : {}), ...(raw.key.optional === true ? { optional: true } : {}) };
+      key = { env: viaSpec ? "NOMAD_OPENAPI_KEY" : env, ...(header ? { header } : {}), ...(prefix !== undefined ? { prefix } : {}), ...(where ? { where } : {}), ...(raw.key.optional === true ? { optional: true } : {}) };
     }
   }
 
@@ -137,7 +145,7 @@ export function parseManifest(raw: unknown, domain: string): { manifest: Listing
         else if (typeof v !== "string" || v.length > 200) p.push(`"env.${k}" must be a string of up to 200 characters.`);
         else env[k] = v;
       }
-      if (server && "url" in server && Object.keys(env).length) p.push(`"env" is for npm packages: a hosted server takes its settings in its address.`);
+      if (server && !("package" in server) && Object.keys(env).length) p.push(`"env" is for npm packages.`);
     }
   }
 
