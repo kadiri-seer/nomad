@@ -147,6 +147,15 @@ npx thenomad add --openapi https://api.example.com/openapi.json   add them to ev
 
 Nomad serves the API's operations on your computer, and your key goes only to the API.
 
+More than 2,000 public APIs can be added by name, from the APIs.guru OpenAPI Directory (API definitions supplied by [APIs.guru](https://APIs.guru)):
+
+```
+npx thenomad search payments
+npx thenomad add stripe --only charges
+```
+
+Agents can find tools themselves too: Nomad's MCP server has `find_tools` and `add_tools`, which give you the command to run. They never add anything on their own.
+
 Every server starts through Nomad Guard, so money tools are checked against your limits. Projects list themselves at [thenomad.website/add](https://www.thenomad.website/add) and check their file first with `npx thenomad listing check`. Nomad checks every listing automatically and again every day; it doesn't review them by hand. See [docs/guides/listing.md](docs/guides/listing.md).
 
 ## Run your agent in the cloud

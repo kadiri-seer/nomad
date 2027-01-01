@@ -35,6 +35,23 @@ npx thenomad add --openapi ./openapi.yaml --only orders,get_price   just these o
 
 Projects can list an API the same way, with `"server": {"openapi": "https://their-domain/openapi.json"}` in their nomad.json. Nomad checks the file and keeps its hash, and `nomad add` refuses a copy that has changed since.
 
+## Public APIs, by name
+
+More than 2,000 public APIs from the APIs.guru OpenAPI Directory can be added by name (API definitions supplied by APIs.guru):
+
+```
+npx thenomad search weather
+npx thenomad add stripe --only charges
+```
+
+- Each is pinned to the exact file Nomad checked. If the directory's copy changes, it isn't served until the index is rebuilt; `nomad add --openapi <url>` adds the current file for yourself.
+- Big APIs are narrowed with `--only` by their parts (tags, or the first part of their paths such as `charges`).
+- Keys go the way the file says: an API key, `user:password` for HTTP Basic, or an access token you already have from the API's own sign-in.
+- Pages for these say they come from the directory, not the company. A company can claim its name by listing itself from its own domain.
+- Agents can find tools themselves with `find_tools` and `add_tools` on Nomad's MCP server. They give the command for you to run; they never add anything.
+
+Nomad's team rebuilds the index with `npx tsx scripts/build-directory.ts --list list.json`.
+
 ## For projects
 
 1. Write `nomad.json` (the format is at thenomad.website/docs/add). Check it with `npx thenomad listing check nomad.json`.
