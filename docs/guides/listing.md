@@ -47,6 +47,8 @@ npx thenomad add stripe --only charges
 - Each is pinned to the exact file Nomad checked. If the directory's copy changes, it isn't served until the index is rebuilt; `nomad add --openapi <url>` adds the current file for yourself.
 - Big APIs are narrowed with `--only` by their parts (tags, or the first part of their paths such as `charges`).
 - Keys go the way the file says: an API key, `user:password` for HTTP Basic, or an access token you already have from the API's own sign-in.
+- Keys are read on every call, so `nomad add <id> --key` takes effect straight away, with no restart (npm packages, which read their key when they start, are the exception).
+- For OAuth APIs, `nomad add <id> --key` also takes a refresh token (and your app's client ID and secret, when the API needs them). When the access token runs out, Nomad renews it at the token address the API's file names and tries the call again once. If it can't, the agent gets a clear 401 with the API's answer and the command to set a new token.
 - Pages for these say they come from the directory, not the company. A company can claim its name by listing itself from its own domain.
 - Agents can find tools themselves with `find_tools` and `add_tools` on Nomad's MCP server. They give the command for you to run; they never add anything.
 
