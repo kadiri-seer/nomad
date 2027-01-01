@@ -34,7 +34,7 @@ export type ApiOperation = {
  * Where the key goes. "basic" takes "user:password" (sent as HTTP Basic). "token" is an OAuth API used with an access
  * token you already have, sent as a bearer token: Nomad doesn't run the sign-in itself.
  */
-export type ApiAuth = { type: "header"; name: string; prefix: string; token?: boolean } | { type: "query"; name: string } | { type: "basic" } | null;
+export type ApiAuth = { type: "header"; name: string; prefix: string; token?: boolean; /** OAuth: where a refresh token gets a new access token. */ tokenUrl?: string } | { type: "query"; name: string } | { type: "basic" } | null;
 export type ApiSpec = { title: string; version: string; base: string; auth: ApiAuth; operations: ApiOperation[]; hash: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -122,7 +122,7 @@ export function fromSwagger2(sw: Record<string, unknown>): Record<string, unknow
     if (!isObj(v)) continue;
     if (v.type === "apiKey") securitySchemes[k] = v;
     else if (v.type === "basic") securitySchemes[k] = { type: "http", scheme: "basic" };
-    else if (v.type === "oauth2") securitySchemes[k] = { type: "oauth2" };
+    else if (v.type === "oauth2") securitySchemes[k] = { type: "oauth2", ...(typeof v.tokenUrl === "string" ? { "x-tokenUrl": v.tokenUrl } : {}) };
   }
   const sharedParams: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(isObj(moved.parameters) ? moved.parameters : {})) if (isObj(v) && v.in !== "body") sharedParams[k] = { name: v.name, in: v.in, required: v.required === true, description: v.description, schema: asSchema(v) };
@@ -175,7 +175,11 @@ export function readSpec(raw: unknown, from: string, text: string): ApiSpec {
         }
         if (s.type === "http" && typeof s.scheme === "string" && s.scheme.toLowerCase() === "bearer") return { type: "header", name: "Authorization", prefix: "Bearer " };
         if (s.type === "http" && typeof s.scheme === "string" && s.scheme.toLowerCase() === "basic") return { type: "basic" };
-        if (s.type === "oauth2" || s.type === "openIdConnect") return { type: "header", name: "Authorization", prefix: "Bearer ", token: true };
+        if (s.type === "oauth2" || s.type === "openIdConnect") {
+          const flows = isObj(s.flows) ? Object.values(s.flows) : [];
+          const found = [s["x-tokenUrl"], ...flows.map((f) => (isObj(f) ? f.tokenUrl : undefined))].find((u): u is string => typeof u === "string" && /^https:\/\/[^\s]+$/.test(u));
+          return { type: "header", name: "Authorization", prefix: "Bearer ", token: true, ...(found ? { tokenUrl: found } : {}) };
+        }
       }
     }
     return null;
@@ -280,7 +284,7 @@ export const operationTool = (op: ApiOperation) => ({
 });
 
 /** Calls an operation on the API, with the key when there is one, and answers its reply as text. */
-export async function callOperation(spec: Pick<ApiSpec, "base" | "auth">, op: ApiOperation, args: Record<string, unknown>, key: string | null, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; text: string }> {
+export async function callOperation(spec: Pick<ApiSpec, "base" | "auth">, op: ApiOperation, args: Record<string, unknown>, key: string | null, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; text: string; status?: number }> {
   let path = op.path;
   const query = new URLSearchParams();
   const headers: Record<string, string> = { accept: "application/json, text/plain;q=0.9, */*;q=0.5", "user-agent": "nomad-openapi/1" };
@@ -318,7 +322,7 @@ export async function callOperation(spec: Pick<ApiSpec, "base" | "auth">, op: Ap
   let text = op.method === "head" ? "" : await r.text().catch(() => "");
   if (key) text = text.split(key).join("[key]");
   if (text.length > ANSWER_MAX_CHARS) text = `${text.slice(0, ANSWER_MAX_CHARS)}\n[cut at ${ANSWER_MAX_CHARS.toLocaleString("en-US")} characters]`;
-  return { ok: r.ok, text: r.ok ? text || `${r.status} ${r.statusText}`.trim() : `The API answered ${r.status}${text ? `: ${text.slice(0, 2000)}` : ""}` };
+  return { ok: r.ok, status: r.status, text: r.ok ? text || `${r.status} ${r.statusText}`.trim() : `The API answered ${r.status}${text ? `: ${text.slice(0, 2000)}` : ""}` };
 }
 
 /**

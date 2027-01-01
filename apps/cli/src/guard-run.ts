@@ -10,7 +10,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { createInterface } from "node:readline";
-import { check, readKey, readPolicy, type ToolMark } from "@nomad/migration";
+import { check, readCredential, readPolicy, type ToolMark } from "@nomad/migration";
 
 type Msg = { jsonrpc?: string; id?: string | number | null; method?: string; params?: any; result?: any; error?: any };
 export type GuardRunOptions = {
@@ -29,7 +29,10 @@ export type GuardRunOptions = {
 };
 
 /** A listing's key, from Nomad's key store on this computer (or the variable, when it is set where the app runs). */
-const listingKey = (o: GuardRunOptions) => (o.listing ? readKey(o.listing) : null) ?? (o.keyEnv ? process.env[o.keyEnv] ?? null : null);
+const listingKey = (o: GuardRunOptions) => {
+  const c = o.listing ? readCredential(o.listing) : null;
+  return (typeof c === "string" ? c : c?.access_token) ?? (o.keyEnv ? process.env[o.keyEnv] ?? null : null);
+};
 
 const LIVE_URL = process.env.NOMAD_GUARD_LIVE_URL || "https://www.thenomad.website/api/guard";
 
@@ -197,8 +200,11 @@ async function httpProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterfa
     }
   }
   if (o.bearerEnv && process.env[o.bearerEnv]) headers.authorization = `Bearer ${process.env[o.bearerEnv]}`;
-  const key = o.keyHeader ? listingKey(o) : null;
-  if (o.keyHeader && key) headers[o.keyHeader.toLowerCase()] = `${o.keyPrefix ?? ""}${key}`;
+  // A listing's key is read on every request, so a new key set with `nomad add <id> --key` works without a restart.
+  const withKey = () => {
+    const key = o.keyHeader ? listingKey(o) : null;
+    return o.keyHeader && key ? { ...headers, [o.keyHeader.toLowerCase()]: `${o.keyPrefix ?? ""}${key}` } : headers;
+  };
   let session: string | null = null;
   let protocol: string | null = null;
   let postUrl = o.url!;
@@ -208,7 +214,7 @@ async function httpProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterfa
 
   if (o.sse) {
     // The older transport: a stream gives the address to post to, and every answer comes on the stream.
-    const r = await fetch(o.url!, { headers: { ...headers, accept: "text/event-stream" } }).catch((e) => e as Error);
+    const r = await fetch(o.url!, { headers: { ...withKey(), accept: "text/event-stream" } }).catch((e) => e as Error);
     if (r instanceof Error || !r.ok || !r.body) {
       process.stderr.write(`Nomad Guard could not open ${o.url}: ${r instanceof Error ? r.message : `HTTP ${r.status}`}\n`);
       return 1;
@@ -236,7 +242,7 @@ async function httpProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterfa
   const send = async (m: Msg | Msg[]) => {
     const r = await fetch(postUrl, {
       method: "POST",
-      headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...(session ? { "mcp-session-id": session } : {}), ...(protocol ? { "mcp-protocol-version": protocol } : {}) },
+      headers: { ...withKey(), "content-type": "application/json", accept: "application/json, text/event-stream", ...(session ? { "mcp-session-id": session } : {}), ...(protocol ? { "mcp-protocol-version": protocol } : {}) },
       body: JSON.stringify(m)
     }).catch((e) => e as Error);
     if (r instanceof Error) return fail(m, r.message);
@@ -287,7 +293,7 @@ async function httpProxy(o: GuardRunOptions, rl: ReturnType<typeof createInterfa
     });
     rl.on("close", async () => {
       await Promise.allSettled([...pending]);
-      if (session && !o.sse) await fetch(postUrl, { method: "DELETE", headers: { ...headers, "mcp-session-id": session } }).catch(() => undefined);
+      if (session && !o.sse) await fetch(postUrl, { method: "DELETE", headers: { ...withKey(), "mcp-session-id": session } }).catch(() => undefined);
       done(0);
     });
   });

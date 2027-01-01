@@ -1,6 +1,6 @@
 {
   "name": "@nomad/cli",
-  "version": "0.7.22",
+  "version": "0.7.23",
   "description": "Nomad command line: export, import, migrate and manage AI agents.",
   "type": "module",
   "license": "MIT",

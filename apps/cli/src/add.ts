@@ -27,6 +27,8 @@ import {
   readTools,
   removeKey,
   saveKey,
+  saveCredential,
+  type TokenCredential,
   serversAt,
   validDomain,
   writeAdded,
@@ -115,7 +117,7 @@ export function addPlan(m: ListingManifest, launch: { command: string; args: str
 
 // ---- OpenAPI --------------------------------------------------------------------------------------------------
 
-export type PreparedApi = { specFile: string; read: string[]; hash: string; base: string; title: string; auth: boolean; ops: ApiOperation[] };
+export type PreparedApi = { specFile: string; read: string[]; hash: string; base: string; title: string; auth: boolean; authInfo?: ApiAuth; ops: ApiOperation[] };
 
 /** An OpenAPI file's text, from an https address (no redirects) or a file on this computer. */
 export async function readSpecSource(src: string, fetchImpl: typeof fetch = fetch): Promise<{ text: string; from: string }> {
@@ -153,7 +155,7 @@ export async function listedApi(l: SiteListing, fetchImpl: typeof fetch = fetch)
   if (specHash(text) !== l.checks.openapi.hash) throw new NomadError(`${m.name}'s OpenAPI file changed after Nomad last checked it, so it wasn't added. Nomad checks it again within a day; try then.`, "validation");
   const spec = readSpec(parseSpecText(text), from, text);
   const ops = spec.operations.filter((op) => m.tools.some((t) => t.name === op.name));
-  return { specFile: keepSpec(m.id, text), read: readOperations(ops, m.tools), hash: spec.hash, base: spec.base, title: spec.title, auth: !!spec.auth, ops };
+  return { specFile: keepSpec(m.id, text), read: readOperations(ops, m.tools), hash: spec.hash, base: spec.base, title: spec.title, auth: !!spec.auth, authInfo: spec.auth, ops };
 }
 
 /** A public API from the directory: only the exact file Nomad checked, narrowed with --only when it is big. */
@@ -186,7 +188,7 @@ export async function directoryApi(e: DirectoryEntry, o: { only?: string[] }, fe
     ...(spec.auth ? { key: { env: "NOMAD_OPENAPI_KEY" } } : {}),
     tools: ops.map((op) => ({ name: op.name, does: op.summary, ...(op.read ? {} : { money: true }) }))
   };
-  return { manifest, api: { specFile: keepSpec(e.id, got.text), read: readOperations(ops, manifest.tools), hash: spec.hash, base: spec.base, title: spec.title, auth: !!spec.auth, ops } };
+  return { manifest, api: { specFile: keepSpec(e.id, got.text), read: readOperations(ops, manifest.tools), hash: spec.hash, base: spec.base, title: spec.title, auth: !!spec.auth, authInfo: spec.auth, ops } };
 }
 
 /** Any API, for your own use: its operations as tools, nothing listed or checked by Nomad's site. */
@@ -220,7 +222,7 @@ export async function personalApi(src: string, o: { id?: string; only?: string[]
     ...(spec.auth ? { key: { env: "NOMAD_OPENAPI_KEY" } } : {}),
     tools: ops.map((op) => ({ name: op.name, does: op.summary, ...(op.read ? {} : { money: true }) }))
   };
-  return { manifest, api: { specFile: keepSpec(id, text), read: readOperations(ops, manifest.tools), hash: spec.hash, base: spec.base, title: spec.title, auth: !!spec.auth, ops } };
+  return { manifest, api: { specFile: keepSpec(id, text), read: readOperations(ops, manifest.tools), hash: spec.hash, base: spec.base, title: spec.title, auth: !!spec.auth, authInfo: spec.auth, ops } };
 }
 
 /** How an API takes its key, in words. */
@@ -354,16 +356,36 @@ export function registerAddCommands(program: Command, kit: CliKit) {
         if (l) {
           m = l.manifest;
           if (l.status !== "listed") throw new NomadError(`${m.name}'s last check on Nomad didn't pass, so it can't be added until it does: ${l.problem ?? ""}`.trim(), "validation");
-          if ("openapi" in m.server && !o.key) api = await listedApi(l);
+          if ("openapi" in m.server) api = await listedApi(l);
         }
 
         if (o.key) {
           if (!m.key) throw new NomadError(`${m.name} doesn't use a key.`, "usage");
           if (!process.stdin.isTTY || out().json) throw new NomadError("Setting a key needs this terminal, so the key never shows anywhere.", "approval-required", `Run ${CMD} add ${m.id} --key in a terminal.`);
-          const k = await askHidden(`${m.name} key${m.key.where ? ` (from ${m.key.where})` : ""}: `);
+          const a = api?.authInfo;
+          const restart = "package" in m.server ? " Restart each app to use it." : " It's used from the next call, with no restart.";
+          if (a && a.type === "header" && a.token) {
+            // An OAuth API: the access token, and what renews it when it runs out.
+            const access = await askHidden(`${m.name} access token: `);
+            if (!access) return EXIT.ok;
+            const refresh = await askHidden("Refresh token, so Nomad can renew the access token when it runs out (Enter to skip): ");
+            let cred: TokenCredential = { kind: "oauth", access_token: access };
+            if (refresh) {
+              let tokenUrl = a.tokenUrl ?? "";
+              if (!tokenUrl) tokenUrl = (await askHidden("The API's token address (https://...): ")).trim();
+              if (!/^https:\/\/\S+$/.test(tokenUrl)) throw new NomadError("The token address must start with https://.", "usage");
+              const clientId = await askHidden("Your app's client ID (Enter if none): ");
+              const clientSecret = await askHidden("Your app's client secret (Enter if none): ");
+              cred = { ...cred, refresh_token: refresh, token_url: tokenUrl, ...(clientId ? { client_id: clientId } : {}), ...(clientSecret ? { client_secret: clientSecret } : {}) };
+            }
+            saveCredential(m.id, cred);
+            print(out(), () => [`${green("Saved.")} ${m.name}'s sign-in is kept on this computer, readable only by you.${restart}`, dim(refresh ? "When the access token runs out, Nomad renews it with the refresh token and tries the call again." : "Without a refresh token, set a new access token with this command when it runs out.")], { key: "saved", refresh: !!refresh });
+            return EXIT.ok;
+          }
+          const k = await askHidden(`${m.name} ${a?.type === "basic" ? "user name and password, as user:password" : "key"}${m.key.where ? ` (from ${m.key.where})` : ""}: `);
           if (!k) return EXIT.ok;
           saveKey(m.id, k);
-          print(out(), () => [`${green("Saved.")} ${m.name}'s key is kept on this computer, readable only by you. Restart each app to use it.`], { key: "saved" });
+          print(out(), () => [`${green("Saved.")} ${m.name}'s key is kept on this computer, readable only by you.${restart}`], { key: "saved" });
           return EXIT.ok;
         }
 
@@ -427,14 +449,16 @@ export function registerAddCommands(program: Command, kit: CliKit) {
 
         let keyNote: string[] = [];
         if (m.key && !m.key.optional && !hasKey(m.id) && ok.length) {
-          if (process.stdin.isTTY && !out().json && !o.yes) {
-            const k = await askHidden(`${m.name} key${m.key.where ? ` (from ${m.key.where})` : ""}, or Enter to set it later: `);
+          const oauth = api?.authInfo?.type === "header" && api.authInfo.token;
+          if (oauth) keyNote = [yellow(`Set its sign-in before it works (an access token, and a refresh token so Nomad can renew it): ${CMD} add ${m.id} --key`)];
+          else if (process.stdin.isTTY && !out().json && !o.yes) {
+            const k = await askHidden(`${m.name} ${api?.authInfo?.type === "basic" ? "user name and password, as user:password" : "key"}${m.key.where ? ` (from ${m.key.where})` : ""}, or Enter to set it later: `);
             if (k) {
               saveKey(m.id, k);
               keyNote = [dim(`Its key is kept on this computer, readable only by you.`)];
             }
           }
-          if (!hasKey(m.id)) keyNote = [yellow(`It needs its key before it works: ${CMD} add ${m.id} --key`)];
+          if (!hasKey(m.id) && !oauth) keyNote = [yellow(`It needs its key before it works: ${CMD} add ${m.id} --key`)];
         }
         print(
           out(),
@@ -566,10 +590,11 @@ export function registerAddCommands(program: Command, kit: CliKit) {
     .command("serve", { hidden: true })
     .requiredOption("--spec <file>")
     .option("--only <names>")
+    .option("--key-id <id>")
     .action((o) =>
       run(async () => {
         const { openapiServe } = await import("./openapi-serve");
-        return openapiServe({ spec: o.spec, only: list(o.only) });
+        return openapiServe({ spec: o.spec, only: list(o.only), keyId: o.keyId });
       })
     );
 

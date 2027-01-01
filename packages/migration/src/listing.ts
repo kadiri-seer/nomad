@@ -39,7 +39,7 @@ export function listingEntry(
   else if ("openapi" in m.server) {
     if (!api) throw new Error("An OpenAPI listing needs its checked description on this computer.");
     // The API's own tools, served by Nomad from the checked copy; the key reaches only the API.
-    args = [...base, ...(m.key ? ["--key-env", "NOMAD_OPENAPI_KEY"] : []), "--", launch.command, ...launch.args, "openapi", "serve", "--spec", api.specFile, "--only", m.tools.map((t) => t.name).join(",")];
+    args = [...base, ...(m.key ? ["--key-env", "NOMAD_OPENAPI_KEY"] : []), "--", launch.command, ...launch.args, "openapi", "serve", "--spec", api.specFile, "--only", m.tools.map((t) => t.name).join(","), ...(m.key ? ["--key-id", m.id] : [])];
   } else {
     const npx = platform === "win32" ? ["cmd", "/c", "npx"] : ["npx"];
     args = [...base, ...keyArgs, "--", ...npx, "-y", `${m.server.package}@${m.server.version}`, ...(m.server.args ?? [])];
@@ -61,7 +61,7 @@ const okId = (id: string) => ID_RE.test(id);
 export function saveKey(id: string, key: string) {
   if (!okId(id)) throw new Error("Not a listing id.");
   const v = key.trim();
-  if (!v || v.length > 4096 || /[\r\n]/.test(v)) throw new Error("That doesn't look like a key.");
+  if (!v || v.length > 16384 || /[\r\n]/.test(v)) throw new Error("That doesn't look like a key.");
   mkdirSync(keysDir(), { recursive: true, mode: 0o700 });
   writeFileSync(keyFile(id), v, { mode: 0o600 });
   try {
@@ -76,6 +76,62 @@ export function readKey(id: string): string | null {
   return v || null;
 }
 export const hasKey = (id: string) => readKey(id) !== null;
+
+/**
+ * An OAuth sign-in kept on this computer: the access token, and, when given, what gets a new one when it runs out
+ * (the refresh token, the API's token address and the app's client ID and secret). Kept in the same key store, as
+ * one line of JSON, readable only by you.
+ */
+export type TokenCredential = { kind: "oauth"; access_token: string; refresh_token?: string; token_url?: string; client_id?: string; client_secret?: string; expires_at?: number };
+
+/** A listing's key as a plain key, or its OAuth sign-in. Read fresh each time, so a new key works without a restart. */
+export function readCredential(id: string): string | TokenCredential | null {
+  const v = readKey(id);
+  if (!v) return null;
+  if (v.startsWith("{")) {
+    try {
+      const c = JSON.parse(v) as TokenCredential;
+      if (c?.kind === "oauth" && typeof c.access_token === "string") return c;
+    } catch {
+      // A key that happens to start with a brace.
+    }
+  }
+  return v;
+}
+export const saveCredential = (id: string, c: TokenCredential) => saveKey(id, JSON.stringify(c));
+
+/** Gets a new access token with the refresh token, and keeps it. Throws with the API's own answer when it can't. */
+export async function refreshCredential(id: string, c: TokenCredential, fetchImpl: typeof fetch = fetch): Promise<TokenCredential> {
+  if (!c.refresh_token || !c.token_url || !/^https:\/\//.test(c.token_url)) throw new Error("No refresh token is set for it.");
+  const body = new URLSearchParams({ grant_type: "refresh_token", refresh_token: c.refresh_token, ...(c.client_id ? { client_id: c.client_id } : {}), ...(c.client_secret ? { client_secret: c.client_secret } : {}) });
+  const r = await fetchImpl(c.token_url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body, redirect: "error", signal: AbortSignal.timeout(20_000) });
+  const j = (await r.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string; error_description?: string };
+  if (!r.ok || typeof j.access_token !== "string") throw new Error(`the token address answered ${r.status}${j.error ? ` (${j.error}${j.error_description ? `: ${j.error_description}` : ""})` : ""}`);
+  const next: TokenCredential = { ...c, access_token: j.access_token, ...(j.refresh_token ? { refresh_token: j.refresh_token } : {}), ...(typeof j.expires_in === "number" ? { expires_at: Date.now() + j.expires_in * 1000 } : { expires_at: undefined }) };
+  saveCredential(id, next);
+  return next;
+}
+
+/**
+ * The key to send now: read fresh from the key store, with an OAuth access token renewed first when it has run out
+ * (or when `force` is set, after the API said 401). Null when no key is set.
+ */
+export async function currentKey(id: string, o: { force?: boolean; fetchImpl?: typeof fetch } = {}): Promise<{ key: string | null; canRefresh: boolean; refreshed?: boolean; error?: string }> {
+  const c = readCredential(id);
+  if (!c) return { key: null, canRefresh: false };
+  if (typeof c === "string") return { key: c, canRefresh: false };
+  const canRefresh = !!(c.refresh_token && c.token_url);
+  const due = !!c.expires_at && c.expires_at - 60_000 < Date.now();
+  if (canRefresh && (o.force || due)) {
+    try {
+      const next = await refreshCredential(id, c, o.fetchImpl);
+      return { key: next.access_token, canRefresh, refreshed: true };
+    } catch (e) {
+      return { key: c.access_token, canRefresh, error: (e as Error).message };
+    }
+  }
+  return { key: c.access_token, canRefresh };
+}
 export function removeKey(id: string) {
   if (okId(id)) rmSync(keyFile(id), { force: true });
 }
