@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { parse as parseYaml } from "yaml";
 import { RISKY } from "./listing-rules";
 
-export const SPEC_MAX_BYTES = 2 * 1024 * 1024;
+export const SPEC_MAX_BYTES = 16 * 1024 * 1024;
 export const MAX_OPENAPI_TOOLS = 60;
 export const ANSWER_MAX_CHARS = 20_000;
 const METHODS = ["get", "head", "post", "put", "patch", "delete"] as const;
@@ -30,7 +30,11 @@ export type ApiOperation = {
   body?: { schema: unknown; required: boolean };
   read: boolean;
 };
-export type ApiAuth = { type: "header"; name: string; prefix: string } | { type: "query"; name: string } | null;
+/**
+ * Where the key goes. "basic" takes "user:password" (sent as HTTP Basic). "token" is an OAuth API used with an access
+ * token you already have, sent as a bearer token: Nomad doesn't run the sign-in itself.
+ */
+export type ApiAuth = { type: "header"; name: string; prefix: string; token?: boolean } | { type: "query"; name: string } | { type: "basic" } | null;
 export type ApiSpec = { title: string; version: string; base: string; auth: ApiAuth; operations: ApiOperation[]; hash: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -72,11 +76,74 @@ const toolName = (s: string) =>
     .slice(0, 64) || "operation";
 
 /**
+ * Swagger 2.0, as OpenAPI 3: its host and basePath become the server (https only), its definitions and shared
+ * parameters become components, body parameters become the JSON body, and its security definitions the schemes.
+ */
+export function fromSwagger2(sw: Record<string, unknown>): Record<string, unknown> {
+  const moved = JSON.parse(JSON.stringify(sw).replace(/"#\/definitions\//g, '"#/components/schemas/').replace(/"#\/parameters\//g, '"#/components/parameters/').replace(/"#\/responses\//g, '"#/components/responses/')) as Record<string, unknown>;
+  const schemes = Array.isArray(moved.schemes) ? moved.schemes.map(String) : [];
+  const host = typeof moved.host === "string" ? moved.host : "";
+  const basePath = typeof moved.basePath === "string" ? moved.basePath.replace(/\/+$/, "") : "";
+  const scheme = !schemes.length || schemes.includes("https") ? "https" : String(schemes[0]);
+  const asSchema = (p: Record<string, unknown>) => {
+    if (isObj(p.schema)) return p.schema;
+    const out: Record<string, unknown> = {};
+    for (const k of ["type", "format", "enum", "items", "default", "minimum", "maximum", "pattern"]) if (p[k] !== undefined) out[k] = p[k];
+    return Object.keys(out).length ? out : { type: "string" };
+  };
+  const convertParams = (list: unknown): { params: unknown[]; body?: { schema: unknown; required: boolean } } => {
+    const params: unknown[] = [];
+    let body: { schema: unknown; required: boolean } | undefined;
+    for (const p of Array.isArray(list) ? list : []) {
+      if (!isObj(p)) continue;
+      if (typeof p.$ref === "string") params.push(p);
+      else if (p.in === "body") body = { schema: isObj(p.schema) ? p.schema : { type: "object" }, required: p.required === true };
+      else if (p.in === "path" || p.in === "query" || p.in === "header") params.push({ name: p.name, in: p.in, required: p.required === true, description: p.description, schema: asSchema(p) });
+    }
+    return { params, ...(body ? { body } : {}) };
+  };
+  const paths: Record<string, unknown> = {};
+  for (const [path, item] of Object.entries(isObj(moved.paths) ? moved.paths : {})) {
+    if (!isObj(item)) continue;
+    const out: Record<string, unknown> = {};
+    const shared = convertParams(item.parameters);
+    if (shared.params.length) out.parameters = shared.params;
+    for (const m of METHODS) {
+      const op = item[m];
+      if (!isObj(op)) continue;
+      const { params, body } = convertParams(op.parameters);
+      const b = body ?? shared.body;
+      out[m] = { ...op, parameters: params, ...(b ? { requestBody: { required: b.required, content: { "application/json": { schema: b.schema } } } } : {}) };
+    }
+    paths[path] = out;
+  }
+  const securitySchemes: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(isObj(moved.securityDefinitions) ? moved.securityDefinitions : {})) {
+    if (!isObj(v)) continue;
+    if (v.type === "apiKey") securitySchemes[k] = v;
+    else if (v.type === "basic") securitySchemes[k] = { type: "http", scheme: "basic" };
+    else if (v.type === "oauth2") securitySchemes[k] = { type: "oauth2" };
+  }
+  const sharedParams: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(isObj(moved.parameters) ? moved.parameters : {})) if (isObj(v) && v.in !== "body") sharedParams[k] = { name: v.name, in: v.in, required: v.required === true, description: v.description, schema: asSchema(v) };
+  return {
+    openapi: "3.0.0",
+    info: moved.info,
+    servers: host ? [{ url: `${scheme}://${host}${basePath}` }] : [],
+    ...(moved.security ? { security: moved.security } : {}),
+    components: { schemas: isObj(moved.definitions) ? moved.definitions : {}, parameters: sharedParams, securitySchemes },
+    paths
+  };
+}
+
+/**
  * Reads an OpenAPI 3 document into the operations Nomad can offer. `from` is where the file came from, so a relative
  * server address resolves against it. Throws when the document isn't OpenAPI 3 or has no https server.
  */
 export function readSpec(raw: unknown, from: string, text: string): ApiSpec {
-  if (!isObj(raw) || typeof raw.openapi !== "string" || !/^3\./.test(raw.openapi)) throw new Error("That isn't an OpenAPI 3 document. (Swagger 2 files can be converted with any OpenAPI converter.)");
+  // A Swagger 2.0 file is read as the OpenAPI 3 it converts to.
+  if (isObj(raw) && raw.swagger === "2.0") raw = fromSwagger2(raw);
+  if (!isObj(raw) || typeof raw.openapi !== "string" || !/^3\./.test(raw.openapi)) throw new Error("That isn't an OpenAPI 3 or Swagger 2.0 document.");
   const info = isObj(raw.info) ? raw.info : {};
   const servers = Array.isArray(raw.servers) ? raw.servers : [];
   let base = "";
@@ -107,6 +174,8 @@ export function readSpec(raw: unknown, from: string, text: string): ApiSpec {
           if (s.in === "query") return { type: "query", name: s.name };
         }
         if (s.type === "http" && typeof s.scheme === "string" && s.scheme.toLowerCase() === "bearer") return { type: "header", name: "Authorization", prefix: "Bearer " };
+        if (s.type === "http" && typeof s.scheme === "string" && s.scheme.toLowerCase() === "basic") return { type: "basic" };
+        if (s.type === "oauth2" || s.type === "openIdConnect") return { type: "header", name: "Authorization", prefix: "Bearer ", token: true };
       }
     }
     return null;
@@ -160,18 +229,29 @@ export function readSpec(raw: unknown, from: string, text: string): ApiSpec {
   return { title: clip(info.title, 60) || "API", version: clip(info.version, 30), base, auth, operations: ops, hash: specHash(text) };
 }
 
-/** The operations to offer: the names or tags asked for, or all of them when there are few enough. */
+/** An operation's group: the first part of its path that isn't a version or a parameter, such as "charges". */
+export const opGroup = (op: Pick<ApiOperation, "path">) => op.path.split("/").find((seg) => seg && !/^v\d+(\.\d+)?$/i.test(seg) && !seg.startsWith("{"))?.toLowerCase() ?? "";
+
+/** What a big API can be narrowed to: its tags, or else its path groups, most used first. */
+export function apiGroups(spec: Pick<ApiSpec, "operations">, max = 20): string[] {
+  const count = new Map<string, number>();
+  const tagged = spec.operations.some((o) => o.tags.length);
+  for (const o of spec.operations) for (const g of tagged ? o.tags : [opGroup(o)]) if (g) count.set(g, (count.get(g) ?? 0) + 1);
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, max).map(([g]) => g);
+}
+
+/** The operations to offer: the names, tags or path groups asked for, or all of them when there are few enough. */
 export function chooseOperations(spec: ApiSpec, only?: string[]): ApiOperation[] {
   if (only?.length) {
     const want = new Set(only.map((s) => s.toLowerCase()));
-    const out = spec.operations.filter((o) => want.has(o.name) || o.tags.some((t) => want.has(t.toLowerCase())));
+    const out = spec.operations.filter((o) => want.has(o.name) || o.tags.some((t) => want.has(t.toLowerCase())) || want.has(opGroup(o)));
     if (!out.length) throw new Error(`None of ${only.join(", ")} is an operation or tag in this API.`);
     if (out.length > MAX_OPENAPI_TOOLS) throw new Error(`That picks ${out.length} operations; agents work best with at most ${MAX_OPENAPI_TOOLS}. Pick fewer.`);
     return out;
   }
   if (spec.operations.length > MAX_OPENAPI_TOOLS) {
-    const tags = [...new Set(spec.operations.flatMap((o) => o.tags))].slice(0, 30);
-    throw new Error(`This API has ${spec.operations.length} operations; agents work best with at most ${MAX_OPENAPI_TOOLS}. Choose some with --only${tags.length ? ` (its tags: ${tags.join(", ")})` : ""}.`);
+    const groups = apiGroups(spec, 30);
+    throw new Error(`This API has ${spec.operations.length} operations; agents work best with at most ${MAX_OPENAPI_TOOLS}. Choose some with --only${groups.length ? `, such as --only ${groups.slice(0, 2).join(",")} (its parts: ${groups.join(", ")})` : ""}.`);
   }
   return spec.operations;
 }
@@ -219,6 +299,7 @@ export async function callOperation(spec: Pick<ApiSpec, "base" | "auth">, op: Ap
   }
   if (/\{[^}]+\}/.test(path)) return { ok: false, text: `Missing ${path.match(/\{([^}]+)\}/)![1]}.` };
   if (key && spec.auth?.type === "header") headers[spec.auth.name] = `${spec.auth.prefix}${key}`;
+  if (key && spec.auth?.type === "basic") headers.Authorization = `Basic ${Buffer.from(key).toString("base64")}`;
   if (key && spec.auth?.type === "query") query.set(spec.auth.name, key);
   let body: string | undefined;
   if (op.body && args.body !== undefined) {

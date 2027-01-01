@@ -7,6 +7,8 @@ import { HIDE_FROM_LIVE_ACTION, SHOW_ON_LIVE_ACTION } from "@/lib/live/shared";
 import { liveIndex } from "@/lib/server/live";
 import { terminalLinks } from "@/lib/server/terminal";
 import { listingStore } from "@/lib/server/listings";
+import { agentReady } from "@/lib/server/directory-tools";
+import { directoryApi } from "@/lib/directory";
 import { PB_MARKET_NAMES, PB_STOP_ACTION, pbTradeAction, validPbLimits, type PbLimits } from "@/lib/public-com/shared";
 import { LQ_STOP_ACTION, lqTradeAction, validLqLimits, type LqLimits } from "@/lib/liquid/shared";
 import { liquidAccounts } from "@/lib/server/liquid-account";
@@ -93,8 +95,9 @@ export async function POST(req: Request, ctx: Ctx) {
     if (ids.length > MAX_AGENT_LISTINGS) return json({ error: `Choose up to ${MAX_AGENT_LISTINGS} projects.` }, 400);
     if (a.template === "trader") return json({ error: "A Trader uses Nomad's own checks only." }, 400);
     const found = await Promise.all(ids.map((x) => listingStore(env.redis).get(x).catch(() => null)));
-    const bad = ids.filter((x, i) => !found[i] || found[i]!.status !== "listed" || !found[i]!.agentTools?.length);
-    if (bad.length) return json({ error: `${bad.join(", ")} can't be used by hosted agents: it isn't listed, its check is failing, or it has no keyless read-only tools.` }, 400);
+    // Not listed by a project: a keyless public API from the directory (checked when a run first uses it).
+    const bad = ids.filter((x, i) => (!found[i] || found[i]!.status !== "listed" || !found[i]!.agentTools?.length) && !agentReady(directoryApi(x)));
+    if (bad.length) return json({ error: `${bad.join(", ")} can't be used by hosted agents: it isn't listed, its check is failing, or it has no keyless read-only tools (public APIs must need no key and have at most 60 operations).` }, 400);
     listed = ids.sort();
   }
   let hires: HireLimits | null = null;

@@ -26,6 +26,14 @@ export default function AddDocs() {
         Describe your agent tools once, in a <code>nomad.json</code> served from your own domain, and Nomad sets them up in every agent app it knows: Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes and the Claude desktop app. People add them with one line, <code>npx thenomad add &lt;id&gt;</code>, and your page on Nomad keeps the setup current for every app.
       </p>
 
+      <h2 id="public">Public APIs, by name</h2>
+      <p>
+        More than 2,000 public APIs from the APIs.guru OpenAPI Directory can be added by name, with no listing needed: <code>npx thenomad add stripe --only charges</code>. Find them by what they do with <code>npx thenomad search weather</code> or on <a href="https://www.thenomad.website/add#apis">thenomad.website/add</a>. Nomad read every one with its own OpenAPI reader (Swagger 2.0 files are converted) and pinned each to the exact file it checked, so a file that has changed since isn&apos;t served until it is checked again. Big APIs are narrowed with <code>--only</code> by their parts. APIs that need a key take it the way their file says: an API key, a user name and password, or an access token you already have from the API&apos;s own sign-in. These pages say they come from the directory, not from the company, and a company can claim its page by listing itself under the same name from its own domain. API definitions supplied by <a href="https://APIs.guru">APIs.guru</a>.
+      </p>
+      <p>
+        Agents can find tools themselves: Nomad&apos;s MCP server (<code>nomad connect</code>) has <code>find_tools</code>, which searches by what a tool should do, and <code>add_tools</code>, which checks one and gives the command for you to run. An agent never adds anything itself. Hosted agents can use keyless public APIs with at most 60 operations, from their settings on the account page.
+      </p>
+
       <h2>1. Write nomad.json</h2>
       <pre>{EXAMPLE}</pre>
       <ul>

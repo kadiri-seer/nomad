@@ -3077,3 +3077,4 @@ a.acct-quiet { display: inline-flex; align-items: center; text-decoration: none;
 .add-line { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 8px 0 12px; }
 .add-line code { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; }
 .add-tools { padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.add-attrib a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }

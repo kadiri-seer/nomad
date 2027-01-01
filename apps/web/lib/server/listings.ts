@@ -18,6 +18,7 @@ const MONEYISH_NAME = /(swap|buy|sell|trade|order|pay|stake|lend|borrow|mint|bur
 import { scanText } from "@nomad/security";
 import type { RedisLike } from "../redis";
 import { mcpClient, type McpTool } from "./mcp";
+import { directoryApi, directoryDomain } from "../directory";
 
 type FetchLike = typeof fetch;
 type Venin = (path: string, text: string) => Promise<number>;
@@ -211,6 +212,9 @@ export function listingStore(redis: RedisLike) {
     },
     /** Saves a checked listing. An id belongs to the domain that first listed it, and a domain keeps its one id. */
     async save(l: Omit<Listing, "addedAt">, now = Date.now()): Promise<Listing> {
+      // A name from the public directory belongs to that API's own domain: only it can list under that name.
+      const dir = directoryApi(l.manifest.id);
+      if (dir && l.domain !== directoryDomain(dir) && !l.domain.endsWith(`.${directoryDomain(dir)}`)) throw new ListingError([`"${l.manifest.id}" is the name of ${dir.title} in the public API directory. Pick another id.`], 409);
       const prev = await get(l.manifest.id);
       if (prev && prev.domain !== l.domain) throw new ListingError([`"${l.manifest.id}" is listed by another domain. Pick another id.`], 409);
       const mine = (await redis.cmd(["GET", DOMAIN(l.domain)])) as string | null;

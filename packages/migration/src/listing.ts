@@ -82,7 +82,7 @@ export function removeKey(id: string) {
 
 // ---- What this computer added ---------------------------------------------------------------------------------
 
-export type AddedRecord = { id: string; name: string; version: string; checkedAt: number; apps: ConnectApp[]; skillApps: ConnectApp[]; at: string; site: string; /** Your own API, added with --openapi. */ openapi?: { source: string; only?: string[] } };
+export type AddedRecord = { id: string; name: string; version: string; checkedAt: number; apps: ConnectApp[]; skillApps: ConnectApp[]; at: string; site: string; /** Your own API, added with --openapi. */ openapi?: { source: string; only?: string[] }; /** A public API from the directory. */ directory?: { key: string; only?: string[] } };
 const addedFile = () => join(nomadHome(), "added.json");
 export function readAdded(): Record<string, AddedRecord> {
   try {

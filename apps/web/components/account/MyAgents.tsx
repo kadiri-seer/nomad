@@ -769,13 +769,25 @@ function ListingsEditor({ client, agent, onChanged }: { client: Client; agent: A
   const [all, setAll] = useState<{ id: string; name: string; domain: string; agents: boolean; status: string }[] | null>(null);
   const [chosen, setChosen] = useState<string[]>(agent.listings ?? []);
   const [busy, setBusy] = useState(false);
+  const [pub, setPub] = useState("");
+  const [pubNote, setPubNote] = useState("");
   useEffect(() => {
     fetch("/api/listings")
       .then((r) => r.json())
       .then((j) => setAll(((j.listings ?? []) as { id: string; name: string; domain: string; agents: boolean; status: string }[]).filter((l) => l.agents && l.status === "listed")))
       .catch(() => setAll([]));
   }, []);
-  if (!all || (!all.length && !agent.listings?.length)) return null;
+  if (!all) return null;
+  const addPublic = async () => {
+    const id = pub.trim().toLowerCase();
+    setPubNote("");
+    const j = await (await fetch(`/api/listings/${encodeURIComponent(id)}`)).json().catch(() => ({}));
+    const d = j.directory as { auth?: string; ops: number; reads: number; title: string } | undefined;
+    if (!d) return setPubNote("No public API by that name. Find names at thenomad.website/add.");
+    if (d.auth || d.ops > 60 || !d.reads) return setPubNote(`${d.title} can't be used by hosted agents: it needs a key or has more than 60 operations.`);
+    if (!chosen.includes(id) && chosen.length < 3) setChosen([...chosen, id]);
+    setPub("");
+  };
   const save = async () => {
     setBusy(true);
     try {
@@ -796,7 +808,17 @@ function ListingsEditor({ client, agent, onChanged }: { client: Client; agent: A
   return (
     <div className="acct-field">
       <span>Tools from listed projects</span>
-      <p className="acct-small">Read-only tools from projects listed on Nomad, which its runs may use. Up to 3. Answers are checked by Venin, and nothing here can sign or spend.</p>
+      <p className="acct-small">Read-only tools from projects listed on Nomad or keyless public APIs, which its runs may use. Up to 3. Answers are checked by Venin, and nothing here can sign or spend.</p>
+      {chosen
+        .filter((id) => !all.some((l) => l.id === id))
+        .map((id) => (
+          <label key={id} className="acct-confirm">
+            <input type="checkbox" checked onChange={() => setChosen(chosen.filter((x) => x !== id))} />
+            <span>
+              {id} <span className="acct-small">(public API)</span>
+            </span>
+          </label>
+        ))}
       {all.map((l) => (
         <label key={l.id} className="acct-confirm">
           <input type="checkbox" checked={chosen.includes(l.id)} disabled={!chosen.includes(l.id) && chosen.length >= 3} onChange={(e) => setChosen(e.target.checked ? [...chosen, l.id] : chosen.filter((x) => x !== l.id))} />
@@ -805,6 +827,15 @@ function ListingsEditor({ client, agent, onChanged }: { client: Client; agent: A
           </span>
         </label>
       ))}
+      {chosen.length < 3 && (
+        <div className="add-line">
+          <input className="acct-input" value={pub} onChange={(e) => setPub(e.target.value)} placeholder="Or a public API by name" aria-label="Public API name" />
+          <button type="button" className="acct-secondary" onClick={addPublic} disabled={!pub.trim()}>
+            Add
+          </button>
+        </div>
+      )}
+      {pubNote && <p className="acct-small">{pubNote}</p>}
       {!same && (
         <button type="button" className="acct-secondary" onClick={save} disabled={busy}>
           {busy ? "Saving..." : "Save"}

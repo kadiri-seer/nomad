@@ -62,7 +62,104 @@ export function AddHome() {
           </ul>
         )}
       </section>
+      <PublicApis />
       <ListForm />
+    </>
+  );
+}
+
+type Dir = { id: string; name: string; description: string; domain: string; tools: number; needsKey: boolean; parts: string[] };
+
+/** Public APIs from the APIs.guru directory, searchable by what they do. */
+function PublicApis() {
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState<{ apis: Dir[]; total: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    fetch("/api/directory?q=")
+      .then((r) => r.json())
+      .then((j) => setRes((prev) => prev ?? { apis: [], total: j.total ?? 0 }))
+      .catch(() => undefined);
+  }, []);
+  const search = async () => {
+    setBusy(true);
+    try {
+      const j = await (await fetch(`/api/directory?q=${encodeURIComponent(q)}&limit=12`)).json();
+      setRes({ apis: j.apis ?? [], total: j.total ?? 0 });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="live-section" id="apis">
+      <h2 className="live-h">Public APIs</h2>
+      <p className="muted">{res?.total ? `${res.total.toLocaleString("en-US")} public APIs` : "Public APIs"} you can add by name, straight from their OpenAPI files, such as <code>npx thenomad add stripe --only charges</code>.</p>
+      <form
+        className="score-search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (q.trim()) search();
+        }}
+      >
+        <input className="acct-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="What should it do? Weather, payments, email..." aria-label="Search public APIs" />
+        <button type="submit" className="btn btn-lime" disabled={busy || !q.trim()}>
+          {busy ? "Searching..." : "Search"}
+        </button>
+      </form>
+      {res && res.apis.length > 0 && (
+        <ul className="add-list">
+          {res.apis.map((a) => (
+            <li key={a.id}>
+              <Link href={`/add/${a.id}`}>
+                <strong>{a.name}</strong>
+                <span className="muted">{a.id}</span>
+              </Link>
+              {a.description && <p>{a.description}</p>}
+              <p className="muted add-tags">
+                {a.tools} tool{a.tools === 1 ? "" : "s"} · {a.needsKey ? "Needs a key" : "No key"}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Attribution />
+    </section>
+  );
+}
+
+/** APIs.guru asks every page showing its directory to credit it. */
+function Attribution() {
+  return (
+    <p className="muted add-attrib">
+      <a href="https://APIs.guru" target="_blank" rel="noopener noreferrer">
+        API definitions supplied by {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="https://apis.guru/branding/logo_horizontal.svg" alt="APIs.guru" height={16} />
+      </a>
+    </p>
+  );
+}
+
+function DirectoryView({ d }: { d: { id: string; key: string; title: string; description: string; base: string; auth?: string; ops: number; reads: number; tags: string[] } }) {
+  const big = d.ops > 60;
+  const line = `npx thenomad add ${d.id}${big && d.tags.length ? ` --only ${d.tags[0]}` : ""}`;
+  const keyText = !d.auth ? "No key needed." : d.auth === "basic" ? "It signs in with a user name and password (give them as user:password); Nomad asks once and keeps them on your computer." : d.auth === "token" ? "It takes an access token from the API's own sign-in; Nomad asks for it once and keeps it on your computer." : "It needs a key from the company; Nomad asks for it once and keeps it on your computer.";
+  return (
+    <>
+      <p className="label">Public API</p>
+      <h1 className="ai-title">{d.title}</h1>
+      {d.description && <p className="lede ai-lede">{d.description}</p>}
+      <p className="muted">From the public APIs.guru directory, not listed by {d.key.split(":")[0]} itself. Nomad checked this exact OpenAPI file automatically. {d.key.split(":")[0]} can claim this page by listing itself.</p>
+      <section className="live-section">
+        <h2 className="live-h">Add it</h2>
+        <div className="add-line">
+          <code>{line}</code>
+          <Copy text={line} />
+        </div>
+        <p className="muted">
+          {d.ops} operations at {new URL(d.base).hostname}, {d.reads} of them reads. {big ? `That's more than agents work well with, so choose parts with --only: ${d.tags.join(", ")}.` : ""} {keyText} Reads go straight through; everything else is checked by Nomad Guard against your limits. Your key goes only to the API.
+        </p>
+      </section>
+      <Attribution />
     </>
   );
 }
@@ -129,12 +226,17 @@ function ListForm() {
 
 export function ListingView({ id }: { id: string }) {
   const [l, setL] = useState<Full | null | "missing">(null);
+  const [dir, setDir] = useState<Parameters<typeof DirectoryView>[0]["d"] | null>(null);
   useEffect(() => {
     fetch(`/api/listings/${encodeURIComponent(id)}`, { cache: "no-store" })
-      .then(async (r) => (r.ok ? ((await r.json()) as Full) : "missing"))
-      .then(setL)
+      .then(async (r) => (r.ok ? ((await r.json()) as Full & { directory?: Parameters<typeof DirectoryView>[0]["d"] }) : "missing"))
+      .then((j) => {
+        if (j !== "missing" && j.directory) setDir(j.directory);
+        else setL(j);
+      })
       .catch(() => setL("missing"));
   }, [id]);
+  if (dir) return <DirectoryView d={dir} />;
   if (!l) return <p className="muted">Loading...</p>;
   if (l === "missing") return <p className="muted">Nothing is listed as &quot;{id}&quot; on Nomad.</p>;
   const m = l.manifest;

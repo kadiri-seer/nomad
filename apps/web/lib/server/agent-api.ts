@@ -10,6 +10,7 @@ import { redisFromEnv, type RedisLike } from "../redis";
 import { balanceOf as creditBalance, chargeRun, gasCharge, refundRun } from "./credits";
 import { ethUsd, sponsorDeps } from "./account-routes";
 import { listingStore } from "./listings";
+import { directoryListing } from "./directory-tools";
 import { agentStore, type AgentStore } from "./agents-store";
 import { alertWorthy } from "./telegram";
 import { hlApi, type HlApi } from "./hyperliquid";
@@ -201,7 +202,7 @@ export function runnerDeps(env: NonNullable<ReturnType<typeof agentEnv>>, now = 
     ...(b ? { bounties: { tasks: (a: AgentRecord) => b.tasks(a), submit: (a: AgentRecord, id: string, text: string, rec: RunRecord) => b.submitHosted(a, id, text, rec) } } : {}),
     venin: (path, text) => veninCheck(path, text),
     // Read-only tools from listed projects, for agents whose creators chose them; AGENT_LISTINGS=off turns it off.
-    ...(process.env.AGENT_LISTINGS === "off" ? {} : { listings: (ids: string[]) => Promise.all(ids.slice(0, 3).map((id) => listingStore(env.redis).get(id).catch(() => null))) }),
+    ...(process.env.AGENT_LISTINGS === "off" ? {} : { listings: (ids: string[]) => Promise.all(ids.slice(0, 3).map(async (id) => (await listingStore(env.redis).get(id).catch(() => null)) ?? (await directoryListing(env.redis, id).catch(() => null)))) }),
     ...(process.env.ODDSENGINE_API_KEY?.trim() ? { oddsEngine: cappedOddsEngine(env.store, oddsEngine(process.env.ODDSENGINE_API_KEY.trim())) } : {}),
     idlex: idlexOn ? idlex(idlexPayer(env.secret)) : null,
     // Hires are paid from the same small x402 wallet as Idlex jobs, and taken from the creator's credits first.

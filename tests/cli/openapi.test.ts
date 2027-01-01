@@ -49,7 +49,8 @@ describe("Reading an OpenAPI file", () => {
   it("reads YAML too, and refuses files it can't use safely", () => {
     const yaml = `openapi: 3.0.3\ninfo: {title: Y}\nservers: [{url: "https://y.dev"}]\npaths:\n  /a:\n    get: {operationId: a}\n`;
     expect(readSpec(parseSpecText(yaml), "https://y.dev/o.yaml", yaml).operations[0].name).toBe("a");
-    expect(() => readSpec({ swagger: "2.0" }, "x", "")).toThrow(/OpenAPI 3/);
+    expect(() => readSpec({ openapi: "2.5" }, "x", "")).toThrow(/OpenAPI 3/);
+    expect(() => readSpec({ swagger: "2.0", paths: {} }, "x", "")).toThrow(/https server/);
     expect(() => readSpec({ ...SPEC, servers: [{ url: "http://api.acme.xyz" }] }, "x", "")).toThrow(/https server/);
   });
 
@@ -58,7 +59,7 @@ describe("Reading an OpenAPI file", () => {
     expect(chooseOperations(spec, ["market"]).map((o) => o.name)).toEqual(["get_price"]);
     const many = { ...SPEC, paths: Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`/p${i}`, { get: { operationId: `op${i}`, tags: [i < 10 ? "small" : "big"] } }])) };
     const big = readSpec(many, "x", "");
-    expect(() => chooseOperations(big)).toThrow(/70 operations.*small, big/);
+    expect(() => chooseOperations(big)).toThrow(/70 operations.*big, small/);
     expect(chooseOperations(big, ["small"])).toHaveLength(10);
   });
 
